@@ -5,7 +5,8 @@
  * the game settles) or cached (the Play blade's Details popup, game/postGameCache.ts). Every ruling in the
  * markup/CSS is carried over verbatim; live-only motion (the MVP roulette) arrives through `mvpRoll`.
  */
-import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch, watchEffect } from 'vue';
+import { setGameOverlayOwner } from '../game/inputTrail';
 import D6Face from './D6Face.vue';
 import { blockDieFaceArt, markBlockDiePackFaceFailed } from '../game/blockDieFaceArt';
 import PlayerDetailSkillList from './PlayerDetailSkillList.vue';
@@ -418,6 +419,11 @@ watch(diceHelpOpen, (on) => {
 }, { flush: 'sync' });
 watch([diceModalOpen, () => props.showStats], closeDiceHelp);
 onBeforeUnmount(() => { closeDiceHelp(); });
+// Sol r2 P1 (input trail): the subpanes that own their keys (luck chart, action rolls, dice help) stop the bug-report
+// trail's keystroke count, via the same shared flag the game view publishes (game/inputTrail.ts).
+// Sol r3 LOW: the main Dice Statistics dialog too.
+watchEffect(() => setGameOverlayOwner('postgame', diceModalOpen.value || luckChartOpen.value || actionRollsOpen.value || diceHelpOpen.value));
+onBeforeUnmount(() => setGameOverlayOwner('postgame', false));
 
 defineExpose({ openDice: () => { diceModalOpen.value = true; } });
 </script>

@@ -13,6 +13,7 @@ import { FORK_EDITION } from '../game/edition';
 import { bugReportBaseUrl, resolveJoinCreds, serializeSettingsForFile, settings } from '../game/settings';
 import { coachPassword } from '../game/credentials';
 import {
+  BUG_REPORT_APP_LOG_ENTRIES,
   BUG_REPORT_DESCRIPTION_MAX,
   buildBugReportPayload,
   formatAppLog,
@@ -23,6 +24,7 @@ import {
 } from '../game/bugReport';
 import { captureClientWindowInBrowser, reportCaptureUnsettled, screenshotAttachment, type ReportCaptureResult } from '../game/bugReportScreenshot';
 import type { BugReportHost } from '../game/bugReportHost';
+import { inputTrailLines } from '../game/inputTrail';
 import { bugReportSettingsSnapshot, collectBugReportEnv } from '../game/bugReportSettings';
 import { bugReportOsDisplayLabel, bugReportOsNow, loadBugReportOs, type BugReportOs, type BugReportOsPhrases } from '../game/bugReportOs';
 import { focusReportDialogIn, onReportModalKeydown } from '../game/reportModalKeys';
@@ -236,7 +238,7 @@ async function submitReport() {
       clientVersion: APP_VERSION,
       creds,
       wireLog,
-      appLog: formatAppLog(props.host.logEntries(), props.host.devLogEntries()),
+      appLog: formatAppLog(props.host.logEntries(), props.host.devLogEntries(), BUG_REPORT_APP_LOG_ENTRIES, inputTrailLines()),
       // Owner 08-19: triage sees settings instantly. Secret-free by the serializer's construction.
       settingsJson: serializeSettingsForFile(settings),
       // Owner 10-13: the picture taken when Report was opened, only while the coach left it ticked (frozen above).

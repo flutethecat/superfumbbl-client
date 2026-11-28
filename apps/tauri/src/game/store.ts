@@ -3466,6 +3466,9 @@ function surfacePastriesSplash(lane: 'live' | 'review', before: PastriesOffer | 
  *  figure. Once per report occurrence (game + command + player: a rewind / re-sync does not re-fire); never during
  *  catch-up. The keyword waiting notice dies on the same frame (the choice has resolved). Fire-and-forget. */
 const GETTING_EVEN_SPLASH_QUEUE_CAP = 4;
+/** Owner 11-28: "extend the getting even splash by 5 seconds" - the Pastries toast's 2 s hold + 5 s. Matches the
+ *  .getting-even-toast animation length (--p-7000) in SpectateView.vue. */
+const GETTING_EVEN_SPLASH_HOLD_MS = PASTRIES_SPLASH_HOLD_MS + 5000;
 let gettingEvenSplashQueue: { playerId: string; side: 'home' | 'away'; outcome: 'success' | 'failed'; text: string; gameId: string }[] = [];
 let gettingEvenSplashTimer: ReturnType<typeof setTimeout> | null = null;
 let gettingEvenSplashSeq = 0;
@@ -3505,7 +3508,7 @@ function pumpGettingEvenSplash(): void {
   gettingEvenSplashTimer = scheduleGameTimeout(() => {
     state.gettingEvenSplash = null;
     gettingEvenSplashTimer = scheduleGameTimeout(() => { gettingEvenSplashTimer = null; pumpGettingEvenSplash(); pumpPastriesSplash(); }, PASTRIES_SPLASH_GAP_MS);
-  }, Math.max(450, presentationMs(PASTRIES_SPLASH_HOLD_MS)));
+  }, Math.max(450, presentationMs(GETTING_EVEN_SPLASH_HOLD_MS)));
 }
 function surfaceGettingEvenSplash(reports: readonly Record<string, unknown>[], g: GameJson | null, commandNr: number | null): void {
   const splashes = gettingEvenSplashes(reports, g);

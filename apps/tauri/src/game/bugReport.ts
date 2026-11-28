@@ -170,7 +170,7 @@ export function wireLogBasename(absolutePath: string): string {
 }
 
 /**
- * Render the tail of the in-app log buffers as text. Returns null when there is genuinely nothing to
+ * Render the tail of the in-app log buffers (plus the input trail, when there is one) as text. Returns null when there is genuinely nothing to
  * attach — the client has no dedicated app-log ring beyond these, and an empty `appLog` field is a
  * truthful "we have nothing" rather than an invented file.
  */
@@ -178,6 +178,7 @@ export function formatAppLog(
   entries: readonly BugReportLogEntry[] = [],
   devEntries: readonly BugReportDevLogEntry[] = [],
   limit = BUG_REPORT_APP_LOG_ENTRIES,
+  inputTrail: readonly string[] = [],
 ): string | null {
   const sections: string[] = [];
   const textEntries = entries.filter((e) => !e.upstreamOnly);
@@ -192,6 +193,12 @@ export function formatAppLog(
   if (devTail.length) {
     sections.push('', `--- dev log (last ${devTail.length} of ${devEntries.length}) ---`);
     for (const e of devTail) sections.push(`${e.t} [${e.cat}] ${e.label}${e.detail ? ` ${e.detail}` : ''}`);
+  }
+  // Owner 11-28 (spec-input-trail-2026-11-28.md): the in-memory ring of the last clicks / taps / pad presses /
+  // keystroke counts (game/inputTrail.ts), oldest first. Last section, so a tail-keeping truncation keeps it.
+  if (inputTrail.length) {
+    if (sections.length) sections.push('');
+    sections.push(`--- input trail (last ${inputTrail.length}) ---`, ...inputTrail);
   }
   if (!sections.length) return null;
   return truncateKeepingTail(sections.join('\n'));

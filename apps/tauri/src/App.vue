@@ -82,7 +82,8 @@ import { CONTROLLER_SUPPORT_NOTICE, CONTROLLER_SUPPORT_NOTICE_BUTTON, CONTROLLER
 import { cornerNotice, hideControllerNotices, hideCornerNotice, showCornerNotice } from './game/cornerNotice';
 import PadOverlay from './components/PadOverlay.vue';
 import { browserHapticPads, hapticForSound } from './game/haptics';
-import { STICK_DEADZONE_MAX, STICK_DEADZONE_MIN, type PadEvent } from './game/gamepad';
+import { STICK_DEADZONE_MAX, STICK_DEADZONE_MIN, onAction as onPadAction, type PadEvent } from './game/gamepad';
+import { gameOverlayOwnsKeyboard, gameViewIsActiveSurface, installInputTrail } from './game/inputTrail';
 import { applyServerTarget, noteForkUrlEdited, onServerTargetSwitch, realignServerConnection, rebaseSettingsSnapshotConnection, serverSwitchGenerationNow, serverTargets, botConfigBaseUrl, controlBindingConflict, flushSettingsFile, secondClientEnabled, secondClientEnabledElsewhere, setAllowSecondClient, hotkeyConflict, keyLabel, settings, type RebindableKey, resolveJoinCreds, prepareSelectedSpectateConnection, turfCatalog, TURF_LABELS, BACKDROP_OPTIONS, GALAXY_BACKDROP_CREDIT, GALAXY_BACKDROP_URL, iconBehaviourDefault, MARKER_BEHAVIOUR_DEFAULT, type SkillBehaviour, type SkillRenderPosition } from './game/settings';
 import { setLowPerformanceMode } from './game/lowPerformanceMode';
 import { clearPlayerCardOverride, clearPlayerCardOverrideOnSavedChange, playerCardOverride } from './game/playerCards'; // owner 11-07: Settings overrides a temporary middle-click flip
@@ -1221,6 +1222,43 @@ function cancelAmbiguousJnlp(): void {
 const liveGameMode = computed<'spectate' | 'play' | 'replay'>(() =>
   gameStore.isReplay.value ? 'replay' : gameStore.isPlaying.value ? 'play' : 'spectate',
 );
+// Owner 11-28 (spec-input-trail-2026-11-28.md): the in-memory input trail a bug report attaches (game/inputTrail.ts).
+// Passive capture-phase listeners, installed once. Keystrokes are COUNTED only while the game view is THE active surface
+// (Sol 6.1 review P1): SpectateView is drawn (the template's own `gameStore.game && artPack.ready`) and none of the
+// existing keyboard owners is up — the Game Menu, Settings, the setup wizard (first launch or rerun), the legal /
+// contributions gate, the in-game or shell Report, the game browser, the login + registration dialogs, a key / button
+// capture, the game view's own keyboard owners (gameOverlayOwnsKeyboard: SpectateView's context menu / notice cards /
+// connection + shutdown overlays / spectator list / create-game / mark label, PostGamePanel's subpanes, the rejoin
+// modal), or any overlay on SETTINGS_OVERLAYS (update / version / leave prompts, onboarding, Field Manual, ...).
+// Sol r2 P2: read in order, cheapest first, stopping at the first blocker; the SETTINGS_OVERLAYS scan runs last and
+// skips its rejoin entry (a DOM query) - the rejoin modal publishes reactive state through gameOverlayOwnsKeyboard.
+let removeInputTrail: (() => void) | null = null;
+function inputTrailGameViewActive(): boolean {
+  return gameViewIsActiveSurface(!!gameStore.game.value && artPack.ready, {
+    gameMenu: ui.gameMenuOpen,
+    settings: ui.settingsOpen,
+    setupWizardRerun: ui.setupWizardRerunOpen,
+    setupWizard: setupWizardOpen.value,
+    legalNotice: legalNoticeOpen.value,
+    contributions: contributionsOpen.value,
+    gameReport: ui.reportOpen,
+    shellReport: shellReportOpen.value,
+    browser: ui.browserOpen,
+    login: credsMenuOpen.value,
+    registration: registerModalOpen.value,
+    capture: !!capturingKey.value || !!capturingBinding.value || !!capturingFumbblKey.value,
+    gameOverlay: gameOverlayOwnsKeyboard,
+    overlay: () => SETTINGS_OVERLAYS.some((overlay) => overlay.key !== 'RejoinProgressModal' && overlay.shown()),
+  });
+}
+onMounted(() => {
+  removeInputTrail = installInputTrail({
+    inGame: inputTrailGameViewActive,
+    screen: () => `${gameStore.game.value ? liveGameMode.value : view.value}${ui.settingsOpen ? ' settings' : ''}`,
+    hasFocus: () => typeof document !== 'undefined' && document.hasFocus(),
+  }, window, onPadAction);
+});
+onBeforeUnmount(() => { removeInputTrail?.(); removeInputTrail = null; });
 const gameSessionActive = computed(() => !!gameStore.game.value || gameStore.state.sessionState === 'joined');
 watchEffect(() => {
   if (gameSessionActive.value && ui.browserOpen) ui.browserOpen = false;

@@ -4,7 +4,7 @@
 // overlays never mount when the join fails before a game arrives). State = pure mapping in
 // rejoinFlow.ts over the store's reactive join signals; success (game arrived) maps to 'closed'
 // and the game view takes over. Visual idiom: the W30 save-prompt family (App.vue global styles).
-import { computed } from 'vue';
+import { computed, onBeforeUnmount, watchEffect } from 'vue';
 import { deriveRejoinModal, dismissRejoin, rejoinFlow, retryOfficialJoin, storeRejoinSnapshot } from '../../../game/rejoinFlow';
 import { formatTeamValue } from '../../../game/teamChoice';
 import { ui } from '../../../game/ui';
@@ -13,8 +13,12 @@ import WaitingVsBanner from '../../../components/WaitingVsBanner.vue';
 import HeadToHeadLine from '../../../components/HeadToHeadLine.vue';
 import { gameStore } from '../../../game/store';
 import { $t, terms } from '../../../i18n';
+import { setGameOverlayOwner } from '../../../game/inputTrail';
 
 const modal = computed(() => deriveRejoinModal(rejoinFlow.launch, storeRejoinSnapshot()));
+// Sol r2 P2 (input trail): publish open/closed as reactive state so the App's keystroke gate needs no DOM query.
+watchEffect(() => setGameOverlayOwner('rejoin', modal.value.kind !== 'closed'));
+onBeforeUnmount(() => setGameOverlayOwner('rejoin', false));
 
 // Bug report JLeav 10-08 (1.0.136): "The esc menu pops up behind the waiting for opponent to connect pop up. Making
 // the esc menu inaccessible then". This modal is z 200; the Esc game menu and Settings are z 100. While either is

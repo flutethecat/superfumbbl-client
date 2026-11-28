@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { updateHintAfterReport } from '../game/updateSignal';
+import { dodgePills, type PillBounds, type PillBox } from '../game/pillDodge';
 import { interceptionPlayerName, interceptionTagSquare, isKaboomSkill, kaboomBlastShown, kaboomBombHolder, kaboomDecorationReady } from '../game/interceptionTag';
 import { actingMenuHasOptions, ffbLacksRow, ffbSafePathToPlayer, fumbblStepKeyEffect, fumbblTileIsPassTarget, ttmMateAdjacent, ffbClientAction, ffbMenuLetter, ffbOrderedRows, ffbSafePath, fumbblPlayerClick, fumbblSquareClick, isAdjacent as fumbblAdjacent, rightClickEffect, stepSquareForDirection, type FumbblRuleset, type StepDirection } from '../game/logic/fumbblControls';
 import { rightClickBehaviourFor } from '../game/controlLayer';
@@ -559,6 +560,7 @@ import { FONT_DISPLAY_FAMILY } from '../game/fontStacks';
 import { nextSpectatorTackleZoneMode, rendererSpectatorTackleZoneMode as spectatorTzForRenderer, spectatorTackleZoneTitle, usesSpectatorTackleZones, type SpectatorTackleZoneMode } from '../game/tackleZoneQuickBar';
 import { gameServiceFromTarget, resolveReportGameId, wireLogBasename } from '../game/bugReport';
 import type { BugReportHost } from '../game/bugReportHost';
+import { createDeferredRect, setGameOverlayOwner, setPitchTargetResolver } from '../game/inputTrail';
 import BugReportModal from '../components/BugReportModal.vue';
 import MatchNoticeCard from '../components/MatchNoticeCard.vue';
 import { acknowledgeBetaNotice, betaNoticeDue, BETA_NOTICE_BUTTON, BETA_NOTICE_TEXT, BETA_NOTICE_TITLE } from '../game/betaNotice';
@@ -2376,6 +2378,42 @@ function pitchCanvasEl(): HTMLCanvasElement | null {
   if (typeof HTMLCanvasElement !== 'undefined' && own instanceof HTMLCanvasElement) return own;
   return pitchHost.value?.querySelector<HTMLCanvasElement>(':scope > canvas') ?? null;
 }
+// Owner 11-28 (spec-input-trail-2026-11-28.md): a click on the pitch canvas names its square in the bug-report input
+// trail. Read-only, and no layout read inside the capture handler (Sol r2 P3): the canvas origin is cached by
+// createDeferredRect (read in a rAF on mount, resize, scroll, a pitch-host size change and after each pitch click), and
+// the square comes from the renderer's pure localToWorld + worldToSquare. No player name (Sol r1 P2: no direct
+// square→player index, and names are user content).
+const pitchRectCache = createDeferredRect(
+  () => renderer?.pitchCanvas()?.getBoundingClientRect() ?? null,
+  (fn) => { requestAnimationFrame(fn); },
+);
+let pitchRectObserver: ResizeObserver | null = null;
+const refreshPitchRect = (): void => pitchRectCache.refresh();
+onMounted(() => {
+  setPitchTargetResolver((target, clientX, clientY) => {
+    if (!renderer || target !== (renderer.pitchCanvas() as unknown)) return null;
+    const origin = pitchRectCache.get();
+    pitchRectCache.refresh(); // keep the cached origin current for the next click, outside this handler
+    if (!origin) return 'pitch';
+    const world = renderer.localToWorld(clientX - origin.left, clientY - origin.top);
+    const sq = telestratorSquareAt(world.x, world.y);
+    return sq ? `pitch ${sq[0]},${sq[1]}` : 'pitch (off)';
+  });
+  window.addEventListener('resize', refreshPitchRect, { passive: true });
+  window.addEventListener('scroll', refreshPitchRect, { capture: true, passive: true });
+  if (typeof ResizeObserver !== 'undefined' && pitchHost.value) {
+    pitchRectObserver = new ResizeObserver(refreshPitchRect);
+    pitchRectObserver.observe(pitchHost.value);
+  }
+  refreshPitchRect();
+});
+onBeforeUnmount(() => {
+  setPitchTargetResolver(null);
+  window.removeEventListener('resize', refreshPitchRect);
+  window.removeEventListener('scroll', refreshPitchRect, { capture: true });
+  pitchRectObserver?.disconnect();
+  pitchRectObserver = null;
+});
 const reportHost: BugReportHost = {
   // Read when Report is pressed: the mounted renderer's frame + its canvas, punched out of the DOM snapshot.
   pitch: () => {
@@ -4633,7 +4671,40 @@ const injuryPillViews = computed<InjuryPillView[]>(() => gameStore.state.injuryP
 })));
 /** `below`: the point is directly below his armour dice (renderer.armourPillAnchor) - the pill's top sits there; else
  *  the token square (the pill floats 58 px above it, as before: crowd push, rock, the pill-only paths). */
-const koToastPositions = reactive<Record<string, { x: number; y: number; below: boolean }>>({});
+const koToastPositions = reactive<Record<string, { x: number; y: number; below: boolean; dy?: number }>>({});
+/** Owner 11-28: the drawn pill elements by player id, measured each frame so overlapping pills dodge (pillDodge.ts). */
+const koToastEls = new Map<string, HTMLElement>();
+function setKoToastEl(id: string, el: unknown): void {
+  if (el instanceof HTMLElement) koToastEls.set(id, el); else koToastEls.delete(id);
+}
+/** tan(1.5deg): the skewY in the ko-toast-in pop-in keyframes. */
+const KO_TOAST_SKEW_TAN = Math.tan((1.5 * Math.PI) / 180);
+/** Pill top edge before dodging: the point itself under the armour dice, else 58 px above the token square. */
+function koToastBaseTop(pos: { y: number; below: boolean }): number { return pos.y - (pos.below ? 0 : 58); }
+function dodgeKoToasts(order: readonly string[]): void {
+  const boxes: PillBox[] = [];
+  let bounds: PillBounds | null = null; // Sol r1 P2-2: the overlay the pills are positioned in (no dodging off screen)
+  for (const id of order) {
+    const pos = koToastPositions[id];
+    const el = koToastEls.get(id);
+    if (!pos) continue;
+    // offsetWidth / offsetHeight: the layout box, unaffected by the translateX(-50%) and the pop-in animation's scale.
+    // A pill not yet in the DOM (first frame) is skipped this frame and dodges from the next one.
+    if (!el || !el.offsetWidth) { if (pos.dy) pos.dy = 0; continue; }
+    // Sol r1 P2-1: a pill below its armour dice dodges DOWN (never over the dice); one above its token dodges UP.
+    // Sol r2 P2-2: ko-toast-in pops the pill in with skewY(-1.5deg), which lifts one end and drops the other by up to
+    // width/2 * tan(1.5deg) (~4 px on a 300 px pill); the box is padded by that so pills stay clear while entering too.
+    const skewPad = (el.offsetWidth / 2) * KO_TOAST_SKEW_TAN;
+    boxes.push({ id, x: pos.x, top: koToastBaseTop(pos) - skewPad, width: el.offsetWidth, height: el.offsetHeight + 2 * skewPad, dir: pos.below ? 'down' : 'up' });
+    const host = el.offsetParent;
+    if (!bounds && host instanceof HTMLElement && host.clientHeight) bounds = { top: 0, bottom: host.clientHeight };
+  }
+  const shifts = dodgePills(boxes, bounds);
+  for (const [id, dy] of Object.entries(shifts)) {
+    const pos = koToastPositions[id];
+    if (pos && pos.dy !== dy) pos.dy = dy;
+  }
+}
 let koToastRaf = 0;
 const pillsGreeted = new WeakSet<object>();
 watch(
@@ -4667,10 +4738,12 @@ watch(
         // Owner 10-20 (Astra round 4 P2): a thrown team-mate's crowd injury pill rides his crowd square
         const square = renderer.injuryPillSquare(ev);
         const p = under ?? (square ? renderer.screenPosOf(square) : null) ?? renderer.playerScreenPos(ev.playerId, ev.square);
-        if (p) koToastPositions[ev.playerId] = { x: p.x, y: p.y, below: !!under };
+        if (p) koToastPositions[ev.playerId] = { x: p.x, y: p.y, below: !!under, dy: koToastPositions[ev.playerId]?.dy ?? 0 };
         // Owner 10-30 (Sol r1 P2-1): where this occurrence's pill is drawn - its Regeneration line takes this place
         notePillPresentationSquare(ev, square, under && ev.square ? ev.square : null);
       }
+      // Owner 11-28: overlapping pills dodge each other (the earliest keeps its place, later ones step clear).
+      dodgeKoToasts(current.map((ev) => ev.playerId));
       koToastRaf = requestAnimationFrame(follow);
     };
     follow();
@@ -8850,7 +8923,7 @@ const presentationCssVars = computed<Record<string, string>>(() => {
     '--p-900': ms(900), '--p-950': ms(950), '--p-1000': ms(1000), '--p-1200': ms(1200),
     '--p-1600': ms(1600), '--p-1800': ms(1800), '--p-2000': ms(2000), '--p-2400': ms(2400), '--p-2500': ms(2500),
     '--p-3000': ms(3000), '--p-3200': ms(3200), '--p-3800': ms(3800),
-    '--p-5600': ms(5600), '--p-6200': ms(6200), '--p-6400': ms(6400),
+    '--p-5600': ms(5600), '--p-6200': ms(6200), '--p-6400': ms(6400), '--p-7000': ms(7000),
   };
 });
 // Owner 2026-07-04: path-trail colour applies live
@@ -13577,6 +13650,7 @@ onMounted(async () => {
     () => rendererMountActive && renderer === mountedRenderer,
   )) return;
   rendererReady.value++;
+  pitchRectCache.refresh(); // input trail: the pitch canvas now exists - cache its origin (outside any capture handler)
   refreshApothecarySubject();
   // The confirmation dialog and its armed renderer chips consume the same BB2025 Pass projection as hover and
   // committed destination cues (including Nerves of Steel), never ffb-pitch's standalone fallback formula.
@@ -17342,6 +17416,23 @@ watch(() => [
   refusedEndRearmFor.value = null;
   rearmO66MovementSurface();
 });
+// Sol r2 P1 (input trail): the game view's own keyboard-owning surfaces, published as one flag the App gate reads
+// (game/inputTrail.ts setGameOverlayOwner). Registered last: it reads view state declared throughout this script.
+watchEffect(() => setGameOverlayOwner('spectate', !!(
+  ctxMenu.visible
+  || betaNoticeOpen.value
+  || (switchWatcherCard.value && !reportOpen.value)
+  || gameStore.state.joinError
+  || gameStore.state.connectionClosed
+  || gameStore.state.waitingForMatch
+  || visibleConcedeNotice.value
+  || gameStore.state.gameShutdown
+  || rejoinBrowserVisible.value
+  || createGameOpen.value
+  || (liveSpectatorsExpanded.value && gameStore.state.spectatorCount > 0)
+  || markLabelField.value
+)));
+onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
 </script>
 
 <template>
@@ -19751,7 +19842,8 @@ watch(() => [
         <div v-if="koToastPositions[view.key]" class="ko-toast"
           :class="{ 'is-casualty': view.casualty, 'is-reserves': view.reserves }"
           :data-side="view.pill.side" :data-below="koToastPositions[view.key]!.below ? 'true' : 'false'"
-          :style="{ left: koToastPositions[view.key]!.x + 'px', top: (koToastPositions[view.key]!.y - (koToastPositions[view.key]!.below ? 0 : 58)) + 'px' }">
+          :ref="(el) => setKoToastEl(view.key, el)" data-testid="ko-toast" :data-pill-key="view.key"
+          :style="{ left: koToastPositions[view.key]!.x + 'px', top: (koToastBaseTop(koToastPositions[view.key]!) + (koToastPositions[view.key]!.dy ?? 0)) + 'px' }">
           <!-- Owner 2026-07-08: a CASUALTY names the specific injury (server-resolved result);
                KO keeps the compact K.O. + name. -->
           <template v-if="view.rock">
@@ -23642,7 +23734,7 @@ watch(() => [
   border: 2px solid #e03030cc;
   box-shadow: 0 6px 26px #000b, 0 0 22px #e0303044;
   pointer-events: none;
-  animation: injury-in var(--p-280) ease-out;
+  animation: ko-toast-in var(--p-280) ease-out; /* owner 11-28: keeps the translateX(-50%) centring while it pops in */
   white-space: nowrap;
 }
 .ko-toast-type {
@@ -23805,6 +23897,13 @@ watch(() => [
   text-shadow: 0 1px 3px #000c;
 }
 .injury-splash[data-side='home'] .injury-player { color: #dfe6ff; }
+/* Owner 11-28 (Sol r1 P2-3 on the pill dodge): the injury pill's pop-in. injury-in replaced the pill's
+   translateX(-50%), so a pill drew off-centre (left edge at its anchor) while entering and the dodge layout's centred
+   boxes were wrong for those frames. Same skew + scale, centred. */
+@keyframes ko-toast-in {
+  from { opacity: 0; transform: translateX(-50%) skewY(-1.5deg) scaleX(0.6); }
+  to { opacity: 1; transform: translateX(-50%) skewY(-1.5deg) scaleX(1); }
+}
 @keyframes injury-in {
   from { opacity: 0; transform: skewY(-1.5deg) scaleX(0.6); }
   to { opacity: 1; transform: skewY(-1.5deg) scaleX(1); }
@@ -24498,6 +24597,15 @@ watch(() => [
   background: linear-gradient(120deg, rgba(150, 26, 26, 0.95), rgba(70, 10, 10, 0.92));
   border-color: rgba(255, 120, 120, 0.6);
   box-shadow: 0 6px 20px #000b, 0 0 16px rgba(120, 0, 0, 0.6);
+}
+/* Owner 11-28: the Getting Even toast holds 5 s longer (7 s, = GETTING_EVEN_SPLASH_HOLD_MS in store.ts). Its own
+   keyframes keep the reroll toast's 240 ms drop-in and 300 ms fade-out instead of stretching them 3.5x. */
+.reroll-toast.getting-even-toast { animation: getting-even-toast-drop var(--p-7000) ease-in-out forwards; }
+@keyframes getting-even-toast-drop {
+  0% { opacity: 0; transform: translate(-50%, -8px); }
+  3.43% { opacity: 1; transform: translate(-50%, 0); }
+  95.71% { opacity: 1; transform: translate(-50%, 0); }
+  100% { opacity: 0; transform: translate(-50%, -4px); }
 }
 .pastries-toast-icon { width: 32px; height: 32px; }
 .pastries-toast-lines { display: flex; flex-direction: column; align-items: center; gap: 1px; }
