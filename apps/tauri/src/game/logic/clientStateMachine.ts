@@ -95,6 +95,9 @@ export interface ClientStateContext {
   bigGuyActivateRollPlayerId?: string | null;
   /** A gameplay command is out and unanswered: the model may be about to change, so the End row never reads "Cancel". */
   commandUnanswered?: boolean;
+  /** Owner 11-29: a gameplay send is out and unanswered, bounded in time (a lost reply fails open): a declared Block is
+   *  then the server's, never a refund for the friendly click-to-switch. */
+  blockSendPending?: boolean;
   /** True while a skill lets this player block two foes at once (MULTIPLE_BLOCK → multi-block state). */
   canBlockTwoAtOnce?: boolean;
   /** Gameplay preference: a friendly-player click may leave the current movement activation. */

@@ -7,6 +7,7 @@
 import type { GameJson } from '@fumbbl40k/ffb-protocol';
 import { statsMechanicFor } from '@fumbbl40k/ffb-protocol';
 import { POSTGAME_STATS, teamLogo } from './gameStatRows';
+import { permanentInjuryKeys, type PermanentInjuryKey } from './permanentInjuries';
 import { DICE_COVERAGE_TEXT, TWO_D6_SHARE, actionFaces, actionLikelihood, allDiceLikelihood, armourLikelihood, blockLikelihood, diceCoverageNote, diceFacts, emptyTally, turnsLikelihood, oneInOdds, twoD6Totals, type DiceCoverage, type DiceCoverageNote, type DiceFact, type DiceTally, type Likelihood, type TurnsAttackRecord } from './diceStats';
 import { normalCdf, normalInv, KIND_MAX_COUNT, LUCK_ODDS_CAP, NOT_MEASURED } from './diceLuck';
 import { emptyBreaks, oneInX, type BreakEntry, type LuckBreaks } from './luckBreaks';
@@ -83,6 +84,8 @@ export type PostGamePlayer = {
   injuryNew?: boolean;
   /** Owner 10-02: advancements taken (the "LVL n" badge; 0 = rookie, no badge) */
   advancements: number;
+  /** Owner 11-28: the player's permanent injuries (lastingInjuries), shown as stat-down icons ahead of the skills. */
+  permanentInjuries?: PermanentInjuryKey[];
 }; // #25-v2 per-player roster/SPP row (+ owner 09-14 added skills, 09-15 player number)
 export interface PostGameSide {
   which: Side;
@@ -225,6 +228,7 @@ export function postGameSide(game: GameJson, side: Side): PostGameSide {
         position: rosterPositionLabel(posName(p?.positionId as string | undefined), (team as { race?: string }).race),
         spp: sppEarnedThisGame(r, teamSpecialRules(team)), addedSkills, addedSkillList, skillList, value: progress.value, advancements: progress.advancements,
         injury, injuryNew: rosterInjuryIsNew(game, String(r.playerId ?? ''), injury),
+        permanentInjuries: permanentInjuryKeys((p as { lastingInjuries?: readonly unknown[] } | undefined)?.lastingInjuries),
         positionId: (p?.positionId as string | undefined) ?? null,
       };
     })

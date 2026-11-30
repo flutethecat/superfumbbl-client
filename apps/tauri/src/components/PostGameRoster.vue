@@ -12,6 +12,7 @@
 import { computed, nextTick } from 'vue';
 import type { SkillIconStyle } from '@fumbbl40k/ffb-pitch';
 import { playerSkillCategoryClass } from '../game/skillCategory';
+import { permanentInjuryIconUrl, permanentInjuryText, permanentInjuryTitle } from '../game/permanentInjuries';
 import { reactiveSkillIconUrl } from '../game/assetModUi';
 import { rosterTeamSubtext, type PostGamePlayer, type PostGameSide, type RosterPick, type RosterRowExtra, type Side } from '../game/postGameProjection';
 import { formatPlayerValue } from '../game/playerValue';
@@ -180,7 +181,15 @@ function onBoxKeydown(event: KeyboardEvent, playerId: string) {
           <!-- Owner 10-02: every skill, sorted like the player portrait - base first, added last (added icons ringed gold). -->
           <!-- Owner 10-10: "Hide innate skills" (default on) leaves only the gained ones; a player with none has no
                skill cell, exactly like a skill-less player before (the value column keeps the row's right edge). -->
-          <span v-if="rowSkills(pl).length" class="pg-roster-skills" :data-mode="skillMode">
+          <span v-if="rowSkills(pl).length || pl.permanentInjuries?.length" class="pg-roster-skills" :data-mode="skillMode">
+            <!-- Owner 11-28: permanent injuries (server lastingInjuries) lead the cell as the stat-down icons, never hidden
+                 by "Hide innate skills"; with skill names instead of icons they read "-MA" / "NI" in injury red. -->
+            <template v-for="(inj, i) in pl.permanentInjuries ?? []" :key="`inj:${inj}:${i}`">
+              <img v-if="skillMode === 'icons'" class="pg-roster-skill-icon pg-roster-perm-inj" data-testid="roster-permanent-injury" :data-injury="inj"
+                tabindex="0" :src="permanentInjuryIconUrl(inj)" :alt="permanentInjuryText(inj)" :title="permanentInjuryTitle(inj)" />
+              <span v-else class="pg-roster-skill pg-roster-perm-inj-text" data-testid="roster-permanent-injury" :data-injury="inj"
+                :title="permanentInjuryTitle(inj)">{{ permanentInjuryText(inj) }}</span>
+            </template>
             <!-- Astra review: two Hatred keywords share a name - the key carries the label and the index. -->
             <template v-for="(skill, i) in rowSkills(pl)" :key="`${skill.name}:${skill.label}:${i}`">
               <!-- Owner 10-02: with skill icons enabled, the icon replaces the name (name on hover). -->
@@ -312,6 +321,8 @@ function onBoxKeydown(event: KeyboardEvent, playerId: string) {
    overflowing row grows taller instead of clipping. */
 .pg-roster-skills { flex: 1 1 0; min-width: 0; display: inline-flex; flex-wrap: wrap; column-gap: calc(6px * var(--roster-scale)); row-gap: 0.1em; font-size: 0.9em; line-height: 1.2; padding: 0.15em calc(6px * var(--roster-scale)) 0.15em 0; }
 .pg-roster-skill { font-weight: 700; white-space: nowrap; }
+/* Owner 11-28: a permanent injury chip (skill names mode) in the injury badge's crimson. */
+.pg-roster-perm-inj-text { color: #ff6b6b; }
 /* Owner 10-02: skill icons in the roster row - about the portrait's height, so a full row of them reads; they wrap
    at the value column like the names. */
 .pg-roster-skill-icon { width: 2em; height: 2em; object-fit: contain; border: 1px solid var(--ui-border); border-radius: 3px; background: var(--ui-surface); align-self: center; }

@@ -16189,6 +16189,13 @@ let bigGuyActivateIntent: BigGuyActivateIntent | null = null;
 /** Astra 10-10: a gameplay command went out and no server frame has been applied since. The model on screen may be
  *  about to change (a sent Jump reads unmoved until the reply), so the End row must not promise a cancel. */
 let gameplaySendUnanswered = false;
+let gameplaySendUnansweredAt = 0; // owner 11-29: when it was set (the Block switch reads it time-bounded)
+/** Owner 11-29 (Sol r2): a Block send counts as on the wire only for this long - a lost reply never blocks the
+ *  friendly Block switch for good (latches fail open, owner P0 10-16). */
+const BLOCK_SEND_PENDING_MS = 3000;
+function blockSendPendingNow(): boolean {
+  return gameplaySendUnanswered && Date.now() - gameplaySendUnansweredAt < BLOCK_SEND_PENDING_MS;
+}
 /** Owner 10-19 (Astra r2): every gameplay command that actually left, counted - a view compares it across a call to
  *  learn whether that call sent anything (a refused end sends nothing). Presentation-only, never reset. */
 let gameplaySendCount = 0;
@@ -24622,7 +24629,7 @@ function sendCommand(cmd: Record<string, unknown>): boolean {
     if (outgoingSendProbe && outgoingSendProbe.matches(cmd)) outgoingSendProbe.sent = true;
     // Spec S15B: any accepted GAMEPLAY command consumes a live Activate intent (declareAction arms it only after ITS
     // send). Always-allowed commands (concede, time-out call, chat, ping ...) say nothing about the activation.
-    if (!ALWAYS_ALLOWED_COMMANDS.has(String(cmd.netCommandId ?? ''))) { bigGuyActivateIntent = null; gameplaySendUnanswered = true; gameplaySendCount += 1; }
+    if (!ALWAYS_ALLOWED_COMMANDS.has(String(cmd.netCommandId ?? ''))) { bigGuyActivateIntent = null; gameplaySendUnanswered = true; gameplaySendUnansweredAt = Date.now(); gameplaySendCount += 1; }
     return true;
   } catch (e) {
     // connection dropped between the state update and the send — ignore.
@@ -34138,6 +34145,7 @@ export const gameStore = {
       const ctx: ClientStateContext = {
         mode: 'player', loggedIn: true, myIsHome: myPlayTeam(game.value) === game.value.teamHome,
         friendlyPlayerSwitch: true,
+        blockSendPending: blockSendPendingNow(), // a Block on the wire is no refund (owner 11-29), time-bounded
       };
       const actual = friendlyActivationSwitchDisposition(game.value, ctx, playerId);
       if (!actual || (requireExpected && actual !== expected)) return false;
@@ -34365,6 +34373,8 @@ export const gameStore = {
   },
   /** True from an accepted gameplay send until the next applied server frame (the End row label reads it). */
   gameplaySendUnanswered(): boolean { return gameplaySendUnanswered; },
+  /** Owner 11-29: a gameplay send is out, unanswered, and recent (BLOCK_SEND_PENDING_MS) - the friendly Block switch. */
+  blockSendPending(): boolean { return blockSendPendingNow(); },
   gameplaySendCount(): number { return gameplaySendCount; },
   /** Owner 11-25 (Sol r3 #1): the installed server dialog's occurrence (currentDialogOccurrence); reactive through game. */
   dialogOccurrence(): number { return currentDialogOccurrence(); },

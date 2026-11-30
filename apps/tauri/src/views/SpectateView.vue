@@ -9786,6 +9786,7 @@ function o66Ctx(): ClientStateContext {
     mode: 'player', loggedIn: true, myIsHome: gameStore.myTeamIsHome.value ?? true,
     friendlyPlayerSwitch: settings.friendlyPlayerSwitch,
     commandUnanswered: gameStore.gameplaySendUnanswered(), // Astra 10-10: no 'Cancel Activation' while a send is unanswered
+    blockSendPending: gameStore.blockSendPending(), // owner 11-29: a Block on the wire is no friendly-switch refund (bounded)
     bigGuyActivateRollPlayerId: gameStore.bigGuyActivateRollPlayerId(), // Spec S15B/S23: labels End Activation 'Roll <Negatrait> & End Activation'
     foulVariants: true, // S42: the main view offers Foul / Foul - Chainsaw; Classic's o66Ctx does not
     blastinReportedTargetId: gameStore.state.blastinBeat?.targetPlayerId ?? null, // S46: second-beat range origin fallback
@@ -11798,6 +11799,40 @@ function openActingRushPromptMenu(actingId: string) {
   if (!target) return;
   const at = renderer?.playerScreenPos(actingId);
   openO66Menu(target, at?.x ?? 200, at?.y ?? 200);
+}
+/** Owner 11-28 (g1968308): what a click on the mover clears - the plotted route and every target armed on it (the pass,
+ *  hand-off, punt, foul, gaze, block and blitz arms, an armed card), nothing sent. Unlike clearO66Arms it keeps the
+ *  mover selected (Sol r3: clearing the selection dropped an undeclared mover and, in touch mode, the menu just opened)
+ *  and keeps a team-mate the server holds for a Throw Team-Mate (Sol r3: the landing picker went with it). */
+function clearPlannedRouteKeepActor(): void {
+  if (o66PendingMove.value) { o66PendingMove.value = null; renderer?.setO66Path([]); }
+  o66PendingPunt.value = null; o66PendingHandOff.value = null; o66PendingFoul.value = null;
+  gameStore.clearGazeVictim();
+  o66PendingGaze.value = null; o66PendingBlitzTarget.value = null; retireStoredBlitzRoute();
+  o66PendingBlock.value = null; o66AggroStage.value = null; o66PendingBlitzBlockKind.value = null;
+  o66ExplicitBlockChoice.value = null;
+  if (!o66ThrownMate.value) {
+    // A pass / bomb nomination (and its card) belongs to the route's destination; a held team-mate's landing does not.
+    o66PendingPass.value = null; o66PendingThrowKind.value = null;
+    if (actionModal.value) { actionModal.value = null; actionTip.visible = false; renderer?.cancelArmedAction(); }
+  }
+}
+/** Owner 11-28 (RickWreckless g1968308): with a route plotted, a click on the mover himself cancels the plan and opens
+ *  his context menu (the right-click menu: its rows act only when picked). The plan is cleared first (the route and its
+ *  armed targets, clearPlannedRouteKeepActor; nothing is sent; he stays selected), so no menu row can act on a route the
+ *  coach backed out of. It never runs the general self-click, which can end an activation (an unmoved gazer)
+ *  or do nothing (a nominated blitzer, an untouched fouler). True when the click was taken. */
+function plannerActorClickOpensMenu(playerId: string): boolean {
+  const g = gameStore.game.value;
+  if (!g || fumbblControls() || !(o66PendingMove.value?.route.length)) return false; // fumbbl-gate:planner-preview
+  if (playerId !== o66ActorId(g)) return false;
+  const target = renderer?.contextTargetFor(playerId);
+  if (!target) return false;
+  clearPlannedRouteKeepActor();
+  playCancelCue();
+  const at = renderer?.playerScreenPos(playerId);
+  openO66Menu(target, at?.x ?? 200, at?.y ?? 200);
+  return true;
 }
 /** P0 g1963245: the Blitz block is not available - the blitzer has no square left to spend on it (upstream
  *  BlockLogicExtension.java:189). The unavailable-action toast on the target; nothing is sent. */
@@ -13885,6 +13920,9 @@ onMounted(async () => {
         const inspectedActingId = String((g.actingPlayer as { playerId?: string | null } | undefined)?.playerId ?? '');
         if (inspectedOpponent && playerId === inspectedActingId) {
           dismissO66OpponentInspection(g);
+          // Owner 11-28 (g1968308; Sol/Astra r2): with a route plotted, this click on the mover still cancels the plan
+          // and opens his menu - an open opponent inspection must not change what it does.
+          plannerActorClickOpensMenu(playerId);
           return;
         }
         // Any non-dismiss player click leaves the previous inspection. A later residual opponent route can arm
@@ -13902,6 +13940,8 @@ onMounted(async () => {
         // two-click bomb rail. The existing confirm path remains the only caller of sendBombTarget.
         // Owner 11-03 (match upstream BombLogicModule.playerInteraction): the thrower's own token is the action menu,
         // never a bomb target (a Hail Mary Bomb's any-square template included), so it falls through to the router.
+        // Owner 11-28 (g1968308): with a route plotted, a click on the mover opens his menu and nothing else.
+        if (plannerActorClickOpensMenu(playerId)) return;
         const bombRoute = bombPlayerClickRoute(g, o66Ctx(), playerId);
         if (bombRoute.kind === 'nominate' && fumbblControls()) { fumbblThrowAt(bombRoute.square, 'bomb'); return; } // fumbbl-gate:two-click-target (one click throws)
         if (bombRoute.kind === 'nominate') { nominateOrConfirmThrow(bombRoute.square, 'bomb'); return; }
@@ -13953,7 +13993,8 @@ onMounted(async () => {
           // without the End Blitz card (switched off, that card's gesture goes straight out), and under the deferred
           // two-click switch too (Sol r1: the store refuses an unconfirmed Blitz end, which left the surface torn
           // down). The clicked teammate's card still opens (the coach clicked to read it). A Foul keeps its card.
-          if (ix.disposition === 'end' && (!settings.deferFriendlySwitchEnd || requiresBlitzEndConfirmation(clickState))) {
+          // Owner 11-29 (Sol r1): an acted Block is never ended by this click either, deferred two-click switch or not.
+          if (ix.disposition === 'end' && (!settings.deferFriendlySwitchEnd || requiresBlitzEndConfirmation(clickState) || clickState === 'BLOCK')) {
             if (clickState === 'FOUL' && endActivationConfirmEnabled('foul', settings)) { requestEndActivation(); return; }
             renderer?.selectPlayer(clickActingId);
             showMidActivationToast(g, clickActingId);
@@ -14617,7 +14658,18 @@ onMounted(async () => {
   // behaviour (empty-square reset camera) handled by the renderer when this hook takes no action.
   // Owner 10-08: a presentation-only pre-setup formation token (the other team while a coach sets up) is inert for
   // play but still shows its card.
-  renderer.onInspectPlayer = (playerId) => { autoShowPopup(playerId); };
+  renderer.onInspectPlayer = (playerId) => {
+    // Owner 11-28 (g1968308; Sol r4): a Pass / Hand-off card armed on the plotted route belongs to that route. When
+    // it is the ONLY open confirmation, a click on the mover cancels the route with its card and opens his menu, as
+    // without a card; any other open confirmation keeps the click an inspection (the card's lock, owner 10-15).
+    // Sol r5: only a card armed ON the route (renderer.armedActionOnPlannedRoute); a card armed from the current square
+    // is its own decision and keeps the lock.
+    if (actionModal.value && !o66ThrownMate.value && renderer?.armedActionOnPlannedRoute?.()) {
+      const cards = openConfirmCards(confirmCardLockInput());
+      if (cards.length === 1 && cards[0] === 'actionTarget' && plannerActorClickOpensMenu(playerId)) return;
+    }
+    autoShowPopup(playerId);
+  };
   renderer.onPlayerDoubleClick = () => {
     /* o66: intentionally inert — single-click declares Move (#5). */
   };
@@ -14715,7 +14767,15 @@ onMounted(async () => {
     if (o66PendingLeftClickBlitzPlan.value) return;
     if (gameStore.isPlaying.value && o66InspectedOpponent.value) {
       const inspectingGame = gameStore.game.value;
-      if (inspectingGame) dismissO66OpponentInspection(inspectingGame);
+      if (inspectingGame) {
+        dismissO66OpponentInspection(inspectingGame);
+        // Owner 11-28 (g1968308; Sol/Astra r2): a tap on the mover's own square (a stale tile set) still cancels the
+        // plotted plan and opens his menu while an opponent inspection is open.
+        const moverId = o66ActorId(inspectingGame);
+        const moverSquare = moverId ? playerSquareById(moverId) : null;
+        const tapped = coord as [number, number];
+        if (moverSquare && moverSquare[0] === tapped[0] && moverSquare[1] === tapped[1]) plannerActorClickOpensMenu(moverId);
+      }
       return;
     }
     // Owner 09-28 (S6 follow-up, Sol review round 2, item 3/5): the pure gate itself checks for a SERVER-owned
@@ -14931,6 +14991,17 @@ onMounted(async () => {
           if (fumbblControls() && fumbblTeammatePass) { fumbblHeldThrow(c, walkStillOnScreen); return; } // fumbbl-gate:two-click-target
           if (fumbblControls()) { fumbblMoveFamilyClick(g, st, actingId, c, isBlitzMovementState(st) || fumblerooskieBlitzWalk, walkStillOnScreen); return; } // fumbbl-gate:planner-preview
           if (walkStillOnScreen()) return;
+          // Owner 11-28 (RickWreckless g1968308): once a route is plotted, the mover's own square reads as a free square
+          // he could walk back to, and the tile pick takes the tap before his token does. A misclick, then two clicks on
+          // the player to back out, extended the route back onto him and confirmed it (a dodge out and a dodge back,
+          // turnover). The planner never takes the mover's own square (the renderer no longer offers it once a route is
+          // plotted; this guards any stale tile set): the tap cancels the plan and opens his menu.
+          const moverSquare = normSquare((g.fieldModel.playerDataArray as { playerId: string; playerCoordinate?: unknown }[])
+            .find((d) => d.playerId === actingId)?.playerCoordinate);
+          if (moverSquare && moverSquare[0] === c[0] && moverSquare[1] === c[1]) {
+            plannerActorClickOpensMenu(actingId);
+            return;
+          }
           // Same waypoint-anchored reach the overlay paints (owner 08-18) — the click gate can never admit a square
           //   the tint says is out of budget, and the plotted squares stay clickable (confirm / truncate).
           const inReach = (renderer?.o66Reach(actingId, o66PendingMove.value?.route ?? [])?.squares ?? []).some((s) => s[0] === c[0] && s[1] === c[1]);

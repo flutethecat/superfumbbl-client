@@ -2152,6 +2152,16 @@ export interface RetentionCounters {
  *  glide was re-based from and the (linear) time fraction it happened at. */
 type CameraTweenLegal = { legalKey?: string; legalDest?: CameraView; legalRebase?: { from: CameraView; t0: number } };
 
+/** Owner 11-28 (g1968308): with a route plotted, the mover's own square (where the walk starts, and the model's square
+ *  for him) is a blocker for the rest of the route: the planner never plots back over the token's own square. */
+function blockMoverOwnSquare(occupied: Set<string>, from: Square, modelCoordinate: unknown): void {
+  occupied.add(squareKey(from[0], from[1]));
+  if (isOnPitch((modelCoordinate ?? null) as Square | null)) {
+    const c = modelCoordinate as Square;
+    occupied.add(squareKey(c[0], c[1]));
+  }
+}
+
 export class PitchRenderer {
   /** ms per block-die face — UI-7 study Option A (700ms, recommended);
    *  Option B = 1000ms. See docs/dice-timing-study.md. */
@@ -4482,6 +4492,11 @@ export class PitchRenderer {
     this.o66PathMover = squares.length > 1 ? (moverId ?? null) : null;
     this.o66PathIsHover = squares.length > 1;
     this.redrawOverlays();
+  }
+  /** Owner 11-28 (g1968308; Sol r5): true when the armed Pass / Hand-off card was armed on the plotted route (it acts from
+   *  the route's destination: plannedOrigin set), false for a card armed from the player's current square or none. */
+  armedActionOnPlannedRoute(): boolean {
+    return !!this.armedAction?.plannedOrigin;
   }
   plannedPassOrigin(): Square | null {
     if (!this.order66 || this.o66PathSquares.length < 2 || !this.selectedPlayerId || this.o66PathIsHover) return null;
@@ -9516,6 +9531,8 @@ export class PitchRenderer {
     if (isOnPitch(modelCoordinate ?? null)) occupied.delete(squareKey(modelCoordinate![0], modelCoordinate![1]));
     // plotted squares are empties the mover walks THROUGH — never blockers (mirrors o66ExtendPath)
     for (const s of plannedRoute) occupied.delete(squareKey(s[0], s[1]));
+    // Owner 11-28 (g1968308): a plotted route never comes back over the mover's own square (mirrors o66ExtendPath).
+    if (plannedRoute.length) blockMoverOwnSquare(occupied, b.from, modelCoordinate);
     this.blockIllegalO66WindowSquares(occupied);
     const reach = reachableSquares(occupied, from, budget.normal + budget.rushes);
     const routeKeys = new Set(plannedRoute.map((s) => squareKey(s[0], s[1])));
@@ -9585,6 +9602,13 @@ export class PitchRenderer {
     this.blockIllegalO66WindowSquares(occupied);
     // the already-planned squares are empties the player walks THROUGH — never treat them as blockers
     for (const s of priorRoute) occupied.delete(squareKey(s[0], s[1]));
+    // Owner 11-28 (RickWreckless g1968308): a plotted route never comes back over the mover's own square - not as a
+    // waypoint, not as a square a later segment walks through. A misclick plus two clicks on the player plotted a
+    // dodge out and a dodge back onto his own square and confirmed it.
+    if (priorRoute.length) {
+      blockMoverOwnSquare(occupied, b.from, this.game?.fieldModel.playerDataArray.find((d) => d.playerId === playerId)?.playerCoordinate);
+      if (occupied.has(toKey)) return null;
+    }
     const total = Math.max(0, b.normal + b.rushes - (opts?.reserveForBlock ? 1 : 0)); // P0 g1963245: see o66AutoPath
     const seg = planPath(occupied, this.markedSquaresFor(playerId), start, to, priorRoute.length, b.normal, total);
     if (!seg || seg.length === 0) return null;

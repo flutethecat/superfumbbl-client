@@ -663,7 +663,9 @@ const OPPONENT_INSPECTION_STATES = new Set<ClientStateId>([
 
 /** Friendly-player switching is deliberately limited to declared movement rails where another friendly token is
  * not itself a terminal target. PASS/HAND_OVER/TTM keep their receiver/mate click semantics. */
-const FRIENDLY_SWITCH_STATES = new Set<ClientStateId>(['MOVE', 'BLITZ', 'SELECT_BLITZ_TARGET', 'FOUL', 'GAZE_MOVE']);
+// Owner 11-29 (breakmonker g1968493): a declared, untouched Block switches too - a click on another own player (a
+// hypnotized team-mate he meant to Recover) was silently ignored behind it. Own players are never plain-Block targets.
+const FRIENDLY_SWITCH_STATES = new Set<ClientStateId>(['MOVE', 'BLITZ', 'SELECT_BLITZ_TARGET', 'FOUL', 'GAZE_MOVE', 'BLOCK']);
 
 /** SR-244 RG-3: declared-action states which do not reach the shared WALK self-click/menu branch. Keep this
  *  explicit: MAXIMUM_CARNAGE is server-derived, has END_MOVE only upstream, and must remain a bare endMove. */
@@ -1018,6 +1020,10 @@ export function friendlyActivationSwitchDisposition(
       || !Number.isFinite(playerState)
       || (playerState & 0xff) !== PLAYER_BASE_STANDING
       || (playerState & PLAYER_FLAG_ACTIVE) === 0) return null;
+  // Owner 11-29 (Sol r1, g1968493 follow-up): a Block whose command is on the wire is the server's - its flags still read
+  // untouched until the reply. It is no refund: the click shows the mid-activation notice and sends nothing. Time-bounded
+  // (blockSendPending, Sol r2): a reply that never comes does not block the switch for good.
+  if (state === 'BLOCK' && ctx.blockSendPending) return 'end';
   const currentMove = Number(acting.currentMove ?? 0);
   const standUpOnly = standUpOnlyMove(acting); // the server's hasOnlyStandingUpMove (shared with blitzEndRefunds)
   const consumed = (currentMove !== 0 && !standUpOnly)
