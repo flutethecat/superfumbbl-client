@@ -8,7 +8,8 @@ import { COACH_CORNER_COUNTS_HIDDEN_NOTICE } from '../game/dugoutCounts';
 import { $t } from '../i18n';
 
 const props = defineProps<{
-  side: 'home' | 'away';
+  /** Owner 12-02: the plate's SCREEN slot (left / right), whichever team sits there; the tab hangs off its outer side. */
+  edge: 'left' | 'right';
   reserves: number;
   out: number;
   /** Short non-blocking notice (SpectateView passes its chat-toast-stack helper). */
@@ -24,7 +25,7 @@ function hide(): void {
 <template>
   <!-- data-panel-overhang: the panel's move/resize clamps include this tab (SpectateView panelOverhang).
        pointerdown.prevent keeps focus where it was (a left-click must not blur the chat input). -->
-  <div v-if="settings.coachCornerCounts" class="coach-corner-counts" :data-side="side" data-panel-overhang
+  <div v-if="settings.coachCornerCounts" class="coach-corner-counts" :data-edge="edge" data-panel-overhang
     role="status" :aria-label="$t('hud.coachCornerCounts.reservesInReservesOut', { reserves, out })"
     :title="$t('hud.coachCornerCounts.reservesOutOfThe')"
     @click.stop.prevent @pointerdown.stop.prevent @contextmenu.stop.prevent="hide">
@@ -62,9 +63,9 @@ function hide(): void {
   cursor: default;
   user-select: none;
 }
-/* Hangs off the panel's outer side, overlapping the panel border by 2 px (home: right, away: mirrored left). */
-.coach-corner-counts[data-side='home'] { left: calc(100% - 2px); border-left-width: 1px; border-radius: 0 4px 4px 0; }
-.coach-corner-counts[data-side='away'] { right: calc(100% - 2px); border-right-width: 1px; border-radius: 4px 0 0 4px; }
+/* Hangs off the panel's outer side, overlapping the panel border by 2 px (left plate: its right side; right plate: mirrored left). */
+.coach-corner-counts[data-edge='left'] { left: calc(100% - 2px); border-left-width: 1px; border-radius: 0 4px 4px 0; }
+.coach-corner-counts[data-edge='right'] { right: calc(100% - 2px); border-right-width: 1px; border-radius: 4px 0 0 4px; }
 .ccc-row { display: contents; }
 .ccc-n {
   text-align: right;
@@ -94,8 +95,8 @@ function hide(): void {
     rgb(36 42 49 / var(--hud-coach-opacity, 0.9)) 82%);
   box-shadow: inset 0 2px 3px #000, inset 0 -1px 0 #727b8555, 0 2px 0 #030405, 0 5px 10px #000b;
 }
-:global(.pitch-host.hud-chrome .coach-corner-counts[data-side='home']) { left: calc(100% - 1px); border-left-width: 1px; border-radius: 0 5px 2px 0; }
-:global(.pitch-host.hud-chrome .coach-corner-counts[data-side='away']) { right: calc(100% - 1px); border-right-width: 1px; border-radius: 5px 0 0 2px; }
+:global(.pitch-host.hud-chrome .coach-corner-counts[data-edge='left']) { left: calc(100% - 1px); border-left-width: 1px; border-radius: 0 5px 2px 0; }
+:global(.pitch-host.hud-chrome .coach-corner-counts[data-edge='right']) { right: calc(100% - 1px); border-right-width: 1px; border-radius: 5px 0 0 2px; }
 /* Minimalist: the flatter, tighter HUD. */
 :global(.pitch-host.hud-minimalist .coach-corner-counts) { padding: 2px 4px 2px 3px; box-shadow: inset 0 1px 0 #626a75, 0 2px 4px #0009; }
 </style>

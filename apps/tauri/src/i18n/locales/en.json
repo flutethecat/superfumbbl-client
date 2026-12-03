@@ -4601,6 +4601,7 @@
   "lmBlades.group.other": "Other",
   "lmBlades.group.inLeague": "{name} (League)",
   "lmBlades.replay.team": "Team",
+  "lmBlades.replay.you": "You",
   "lmBlades.replay.opponent": "Opponent",
   "settings.controlLayer.legend": "Control layer",
   "settings.controlLayer.label": "Controls",

@@ -5,7 +5,8 @@ import superFumbblLogoUrl from '../../assets/resources/super-fumbbl-logo.png';
 import { FUMBBL_SITE, activeServerTarget, applyServerTarget, settings } from '../../game/settings';
 import { lmGameRootClass, lmRootClass } from '../../game/lmTheme';
 import { gameClockLabel } from '../../game/gameClock';
-import LmResultCard from '../../components/lm/LmResultCard.vue';
+import LmResultCard, { type LmCardSide } from '../../components/lm/LmResultCard.vue';
+import type { TeamSide } from '../../game/viewSides';
 import DisplayCaps from '../../components/DisplayCaps.vue';
 import MatchRow from '../../components/MatchRow.vue';
 import {
@@ -266,6 +267,8 @@ const opponentTeam = computed<TeamPreview | null>(() => {
   if (!fetched) return listed;
   return { ...listed, ...fetched, name: fetched.name || listed.name, teamId: fetched.teamId || listed.teamId, coach: fetched.coach || listed.coach };
 });
+/** The loaded JNLP's own side in the selected listed game; null = not known (no listing yet). */
+const jnlpOwnSide = computed<TeamSide | null>(() => (selectedEntry.value ? ownSide(selectedEntry.value) : null));
 const lobbyReady = computed(() => fumbblLobbyState.value === 'ready');
 const lobbyStatus = computed(() => {
   switch (fumbblLobbyState.value) {
@@ -392,11 +395,20 @@ function coachRank(name: string): { coachTitle?: string; coachCr?: number } {
   return profile ? { coachTitle: profile.title, coachCr: profile.cr } : {};
 }
 
-// Owner 10-02: My Active Games rows get the Recent/Spectate row treatment — MY team in the left box, the opponent in
-// the right box, status over turn over score in the centre, and Join/Rejoin in the right action slot. The game id
+// Owner 10-02: My Active Games rows get the Recent/Spectate row treatment (owner 12-02: the opponent in the left box,
+// MY team in the right box), status over turn over score in the centre, and Join/Rejoin in the right action slot. The game id
 // stays out of the visible text (tooltip only; owner removed ids from the Spectate page).
 function myTeam(game: FumbblActiveGame): FumbblActiveTeam { return game.mine === 'away' ? game.away : game.home; }
 function theirTeam(game: FumbblActiveGame): FumbblActiveTeam { return game.mine === 'away' ? game.home : game.away; }
+/** Sol 12-02 (owner 12-02: "Right side becomes the default Home position"): a Modern card's props from MY team and the
+ *  opponent - each goes to its REAL side (its crest wears that kit) and my team is drawn on the right. `mySide` null =
+ *  the real side is unknown: my team is taken as home (the kit it wore before), still on the right. */
+function cardPair(mine: LmCardSide | null, theirs: LmCardSide | null, mySide: TeamSide | null, theirPlaceholder?: string) {
+  const side: TeamSide = mySide ?? 'home';
+  return side === 'home'
+    ? { home: mine, away: theirs, rightSide: side, awayPlaceholder: theirPlaceholder }
+    : { home: theirs, away: mine, rightSide: side, homePlaceholder: theirPlaceholder };
+}
 
 /** One side of a lobby-listed game, enriched only from data already on this page (no extra API calls). */
 interface ListedTeam { name: string; coach: string; race?: string; tv?: number; logoUrl?: string; baseIconPath?: string; side: 'home' | 'away' }
@@ -484,10 +496,10 @@ function crestFailed(url: string | null): void {
           <template v-if="fumbblLobby">
             <div v-if="!fumbblLobby.password" class="lm-well" data-testid="lm-loaded-jnlp">
               <p class="sf-notice">{{ checkmark }} {{ fumbblLobby.sourceName || $t('play.listCard.jnlpLoaded') }}<template v-if="fumbblLobby.gameId"> {{ $t('play.listCard.gameGameid', { gameId: fumbblLobby.gameId }) }}</template></p>
-              <LmResultCard
-                :home="{ name: ownTeam?.name || '', coach: ownTeam?.coach || $t('play.listCard.coachUnavailable'), race: ownTeam?.race, tv: formatTeamValue(ownTeam?.teamValue), logoUrl: ownTeam?.logoUrl, baseIconPath: ownTeam?.baseIconPath }"
-                :away="opponentTeam ? { name: opponentTeam.name, coach: opponentTeam.coach || $t('play.listCard.coachUnavailable'), race: opponentTeam.race, tv: formatTeamValue(opponentTeam.teamValue), logoUrl: opponentTeam.logoUrl, baseIconPath: opponentTeam.baseIconPath } : null"
-                :away-placeholder="$t('play.listCard.opponentUnavailable')" score-mode="vs">
+              <LmResultCard v-bind="cardPair(
+                  { name: ownTeam?.name || '', coach: ownTeam?.coach || $t('play.listCard.coachUnavailable'), race: ownTeam?.race, tv: formatTeamValue(ownTeam?.teamValue), logoUrl: ownTeam?.logoUrl, baseIconPath: ownTeam?.baseIconPath },
+                  opponentTeam ? { name: opponentTeam.name, coach: opponentTeam.coach || $t('play.listCard.coachUnavailable'), race: opponentTeam.race, tv: formatTeamValue(opponentTeam.teamValue), logoUrl: opponentTeam.logoUrl, baseIconPath: opponentTeam.baseIconPath } : null,
+                  jnlpOwnSide, $t('play.listCard.opponentUnavailable'))" score-mode="vs">
                 <template #actions>
                   <button v-if="fumbblLobby.gameId" class="sf-btn primary" type="button" :disabled="!lobbyReady" @click="fumbblJoinLoaded(fumbblLobby.gameId)">{{ $t('play.listCard.play') }}</button>
                 </template>
@@ -518,9 +530,10 @@ function crestFailed(url: string | null): void {
             <template v-if="fumbblLobbyListRequested">
               <p v-if="!fumbblLobby.password && !fumbblLobbyGames.length" class="lm-empty">{{ $t('play.listCard.youDoNotHave') }}</p>
               <LmResultCard v-for="{ entry, row: lr } in lobbyRows" :key="entry.gameId"
-                :home="{ name: lr.own.name, coach: lr.own.coach, race: lr.own.race, tv: formatTeamValue(lr.own.tv), logoUrl: lr.own.logoUrl, baseIconPath: lr.own.baseIconPath }"
-                :away="lr.opponent ? { name: lr.opponent.name, coach: lr.opponent.coach, race: lr.opponent.race, tv: formatTeamValue(lr.opponent.tv), logoUrl: lr.opponent.logoUrl, baseIconPath: lr.opponent.baseIconPath } : null"
-                :away-placeholder="$t('play.listCard.waitingForOpponent')"
+                v-bind="cardPair(
+                  { name: lr.own.name, coach: lr.own.coach, race: lr.own.race, tv: formatTeamValue(lr.own.tv), logoUrl: lr.own.logoUrl, baseIconPath: lr.own.baseIconPath },
+                  lr.opponent ? { name: lr.opponent.name, coach: lr.opponent.coach, race: lr.opponent.race, tv: formatTeamValue(lr.opponent.tv), logoUrl: lr.opponent.logoUrl, baseIconPath: lr.opponent.baseIconPath } : null,
+                  lr.own.side, $t('play.listCard.waitingForOpponent'))"
                 :clock="lr.started ? $t('play.listCard.inProgress') : $t('play.listCard.waiting')" score-mode="vs" :title="$t('play.listCard.gameGameid2', { gameId: entry.gameId })">
                 <template #actions>
                   <span class="sf-chip" :data-tone="lr.started ? 'soon' : 'muted'">{{ lr.started ? $t('play.listCard.inProgress') : $t('play.listCard.waiting') }}</span>
@@ -533,8 +546,10 @@ function crestFailed(url: string | null): void {
           </template>
 
           <LmResultCard v-for="game in activeGames" :key="game.id" :title="$t('play.listCard.gameId', { id: game.id })"
-            :home="{ name: myTeam(game).name, coach: myTeam(game).coach, race: myTeam(game).race || undefined, tv: formatTeamValue(myTeam(game).tv), score: myTeam(game).score }"
-            :away="{ name: theirTeam(game).name, coach: theirTeam(game).coach, race: theirTeam(game).race || undefined, tv: formatTeamValue(theirTeam(game).tv), score: theirTeam(game).score }"
+            v-bind="cardPair(
+              { name: myTeam(game).name, coach: myTeam(game).coach, race: myTeam(game).race || undefined, tv: formatTeamValue(myTeam(game).tv), score: myTeam(game).score },
+              { name: theirTeam(game).name, coach: theirTeam(game).coach, race: theirTeam(game).race || undefined, tv: formatTeamValue(theirTeam(game).tv), score: theirTeam(game).score },
+              game.mine)"
             :clock="gameClockLabel(game)">
             <template #actions>
               <span class="sf-chip" data-tone="soon">{{ $t('play.listCard.inProgress') }}</span>
@@ -563,8 +578,10 @@ function crestFailed(url: string | null): void {
           <p v-else-if="!recent.length" class="lm-empty">{{ $t('play.listCard.noRecentGames') }}</p>
           <template v-else>
           <LmResultCard v-for="row in recent" :key="row.matchId" size="sm" :data-cached="hasDetails(row)"
-            :home="{ name: row.myTeam, coach, race: row.myRace, tv: formatTeamValue(row.myTv), score: row.myScore, ...coachRank(coach) }"
-            :away="{ name: row.opponentTeam, coach: row.opponentCoach, race: row.opponentRace, tv: formatTeamValue(row.opponentTv), score: row.opponentScore, ...coachRank(row.opponentCoach) }">
+            v-bind="cardPair(
+              { name: row.myTeam, coach, race: row.myRace, tv: formatTeamValue(row.myTv), score: row.myScore, ...coachRank(coach) },
+              { name: row.opponentTeam, coach: row.opponentCoach, race: row.opponentRace, tv: formatTeamValue(row.opponentTv), score: row.opponentScore, ...coachRank(row.opponentCoach) },
+              row.mySide ?? null)">
             <template #actions>
               <span class="lm-res" :data-result="myRecent(row)" :aria-label="$t('lmBlades.play.result', { r: myRecent(row) })">{{ myRecent(row) }}</span>
               <button class="sf-btn small" type="button" :data-tour="row === recent[0] ? 'play-details' : undefined" :title="hasDetails(row) ? $t('play.listCard.endOfGameDetails', { matchId: row.matchId }) : $t('play.listCard.noStoredDetailsFor', { matchId: row.matchId })" @click="openDetails(row)">{{ $t('play.listCard.details') }}</button>
@@ -656,17 +673,7 @@ function crestFailed(url: string | null): void {
               <template v-if="fumbblLobby.gameId"> {{ $t('play.listCard.gameGameid', { gameId: fumbblLobby.gameId }) }}</template>
             </p>
             <div class="match-grid">
-              <div class="team-side" data-team-side="own">
-                <span class="team-coach">{{ ownTeam?.coach || $t('play.listCard.coachUnavailable') }}</span>
-                <span class="team-logo-frame">
-                  <img v-if="logo(ownTeam, 'own')" class="race-logo" :src="logo(ownTeam, 'own')!" :alt="$t('play.listCard.p0Logo', { p0: ownTeam?.name || $t('ui.playView.listCard.team') })" @error="markLogoFailed('own')" />
-                  <span v-else class="logo-fallback" aria-hidden="true">{{ initials(ownTeam?.name) }}</span>
-                </span>
-                <strong class="team-name">{{ ownTeam?.name || '—' }}</strong>
-                <small v-if="ownTeam?.race" class="team-race">{{ terms(ownTeam.race) }}</small>
-                <small v-if="formatTeamValue(ownTeam?.teamValue)" class="team-tv">{{ formatTeamValue(ownTeam?.teamValue) }}</small>
-              </div>
-              <span class="versus">VS</span>
+              <!-- Owner 12-02 (Sol 12-02): the opponent on the left, my team on the right. -->
               <div class="team-side" data-team-side="opponent">
                 <span class="team-coach">{{ opponentTeam?.coach || $t('play.listCard.coachUnavailable') }}</span>
                 <span class="team-logo-frame">
@@ -676,6 +683,17 @@ function crestFailed(url: string | null): void {
                 <strong class="team-name">{{ opponentTeam?.name || $t('play.listCard.opponentUnavailable') }}</strong>
                 <small v-if="opponentTeam?.race" class="team-race">{{ terms(opponentTeam.race) }}</small>
                 <small v-if="formatTeamValue(opponentTeam?.teamValue)" class="team-tv">{{ formatTeamValue(opponentTeam?.teamValue) }}</small>
+              </div>
+              <span class="versus">VS</span>
+              <div class="team-side" data-team-side="own">
+                <span class="team-coach">{{ ownTeam?.coach || $t('play.listCard.coachUnavailable') }}</span>
+                <span class="team-logo-frame">
+                  <img v-if="logo(ownTeam, 'own')" class="race-logo" :src="logo(ownTeam, 'own')!" :alt="$t('play.listCard.p0Logo', { p0: ownTeam?.name || $t('ui.playView.listCard.team') })" @error="markLogoFailed('own')" />
+                  <span v-else class="logo-fallback" aria-hidden="true">{{ initials(ownTeam?.name) }}</span>
+                </span>
+                <strong class="team-name">{{ ownTeam?.name || '—' }}</strong>
+                <small v-if="ownTeam?.race" class="team-race">{{ terms(ownTeam.race) }}</small>
+                <small v-if="formatTeamValue(ownTeam?.teamValue)" class="team-tv">{{ formatTeamValue(ownTeam?.teamValue) }}</small>
               </div>
               <button v-if="fumbblLobby.gameId" class="bevel play-button" type="button" :disabled="!lobbyReady" @click="fumbblJoinLoaded(fumbblLobby.gameId)">
                 {{ playGlyph }} <DisplayCaps :text="$t('play.listCard.play')" />
@@ -707,7 +725,8 @@ function crestFailed(url: string | null): void {
           <p v-if="fumbblLobbyError" class="load-error" role="alert">{{ fumbblLobbyError }}</p>
           <div v-if="fumbblLobbyListRequested" class="game-list" aria-live="polite">
             <p v-if="!fumbblLobby.password && !fumbblLobbyGames.length" class="empty">{{ $t('play.listCard.youDoNotHave') }}</p>
-            <!-- Owner 10-02: a lobby-listed game is a full game row - my team | status | opponent + Join/Rejoin
+            <!-- Owner 10-02: a lobby-listed game is a full game row - opponent | status | my team + Join/Rejoin (owner
+                 12-02: my team on the right)
                  (Rejoin when FFB's list says the game has started). The list carries no race/TV/score: those come
                  only from teams already on this page (live games, recent games, the JNLP preview), else omitted. -->
             <article
@@ -716,34 +735,34 @@ function crestFailed(url: string | null): void {
               class="game-row lobby-row"
               :data-started="lr.started"
             >
-              <div class="row-team home">
-                <img v-if="listedCrest(lr.own)" class="row-logo" :src="listedCrest(lr.own)!" alt="" @error="crestFailed(listedCrest(lr.own))" />
-                <span v-else class="row-logo logo-fallback" aria-hidden="true">{{ initials(lr.own.name) }}</span>
+              <div v-if="lr.opponent" class="row-team home">
+                <img v-if="listedCrest(lr.opponent)" class="row-logo" :src="listedCrest(lr.opponent)!" alt="" @error="crestFailed(listedCrest(lr.opponent))" />
+                <span v-else class="row-logo logo-fallback" aria-hidden="true">{{ initials(lr.opponent!.name || lr.opponent!.coach) }}</span>
                 <span class="row-text">
-                  <strong class="row-name">{{ lr.own.name || '—' }}</strong>
-                  <small v-if="lr.own.coach" class="row-meta row-coach">{{ lr.own.coach }}</small>
-                  <small v-if="lr.own.race" class="row-meta row-race">{{ terms(lr.own.race) }}</small>
-                  <small v-if="formatTeamValue(lr.own.tv)" class="row-meta row-tv">{{ formatTeamValue(lr.own.tv) }}</small>
+                  <strong class="row-name">{{ lr.opponent!.name || $t('play.listCard.opponent') }}</strong>
+                  <small v-if="lr.opponent!.coach" class="row-meta row-coach">{{ lr.opponent!.coach }}</small>
+                  <small v-if="lr.opponent!.race" class="row-meta row-race">{{ lr.opponent!.race }}</small>
+                  <small v-if="formatTeamValue(lr.opponent!.tv)" class="row-meta row-tv">{{ formatTeamValue(lr.opponent!.tv) }}</small>
                 </span>
+              </div>
+              <div v-else class="row-team home row-team-empty">
+                <span class="row-logo logo-fallback" aria-hidden="true">?</span>
+                <span class="row-text"><strong class="row-name row-waiting">{{ $t('play.listCard.waitingForOpponent') }}</strong></span>
               </div>
               <div class="row-centre" :title="$t('play.listCard.gameGameid2', { gameId: entry.gameId })">
                 <span class="row-status">{{ lr.started ? $t('play.listCard.inProgress') : $t('play.listCard.waiting') }}</span>
                 <span class="row-score row-score-vs">vs</span>
               </div>
               <div class="row-right">
-                <div v-if="lr.opponent" class="row-team away">
-                  <img v-if="listedCrest(lr.opponent)" class="row-logo" :src="listedCrest(lr.opponent)!" alt="" @error="crestFailed(listedCrest(lr.opponent))" />
-                  <span v-else class="row-logo logo-fallback" aria-hidden="true">{{ initials(lr.opponent!.name || lr.opponent!.coach) }}</span>
+                <div class="row-team away">
+                  <img v-if="listedCrest(lr.own)" class="row-logo" :src="listedCrest(lr.own)!" alt="" @error="crestFailed(listedCrest(lr.own))" />
+                  <span v-else class="row-logo logo-fallback" aria-hidden="true">{{ initials(lr.own.name) }}</span>
                   <span class="row-text">
-                    <strong class="row-name">{{ lr.opponent!.name || $t('play.listCard.opponent') }}</strong>
-                    <small v-if="lr.opponent!.coach" class="row-meta row-coach">{{ lr.opponent!.coach }}</small>
-                    <small v-if="lr.opponent!.race" class="row-meta row-race">{{ lr.opponent!.race }}</small>
-                    <small v-if="formatTeamValue(lr.opponent!.tv)" class="row-meta row-tv">{{ formatTeamValue(lr.opponent!.tv) }}</small>
+                    <strong class="row-name">{{ lr.own.name || '—' }}</strong>
+                    <small v-if="lr.own.coach" class="row-meta row-coach">{{ lr.own.coach }}</small>
+                    <small v-if="lr.own.race" class="row-meta row-race">{{ terms(lr.own.race) }}</small>
+                    <small v-if="formatTeamValue(lr.own.tv)" class="row-meta row-tv">{{ formatTeamValue(lr.own.tv) }}</small>
                   </span>
-                </div>
-                <div v-else class="row-team away row-team-empty">
-                  <span class="row-logo logo-fallback" aria-hidden="true">?</span>
-                  <span class="row-text"><strong class="row-name row-waiting">{{ $t('play.listCard.waitingForOpponent') }}</strong></span>
                 </div>
                 <button
                   class="bevel resume-button join-button"
@@ -759,33 +778,34 @@ function crestFailed(url: string | null): void {
         </template>
 
         <!-- Owner 10-02: a live game (/api/match/current) is one the coach is already in, so its action is Rejoin
-             (same handler + enable rule as the old Resume). My team on the left, the opponent on the right; the
-             centre mirrors a live Spectate row: status, then the turn, then my score - their score. -->
+             (same handler + enable rule as the old Resume). Owner 12-02 ("Right side becomes the default Home
+             position"): the opponent on the left, my team on the right; the centre mirrors a live Spectate row:
+             status, then the turn, then their score - my score. -->
         <article v-for="game in activeGames" :key="game.id" class="game-row active-row" :data-mine="game.mine">
           <div class="row-team home">
-            <img v-if="crest(myTeam(game))" class="row-logo" :src="crest(myTeam(game))!" alt="" />
-            <span v-else class="row-logo logo-fallback" aria-hidden="true">{{ initials(myTeam(game).name) }}</span>
+            <img v-if="crest(theirTeam(game))" class="row-logo" :src="crest(theirTeam(game))!" alt="" />
+            <span v-else class="row-logo logo-fallback" aria-hidden="true">{{ initials(theirTeam(game).name) }}</span>
             <span class="row-text">
-              <strong class="row-name">{{ myTeam(game).name }}</strong>
-              <small class="row-meta row-coach">{{ myTeam(game).coach }}</small>
-              <small v-if="myTeam(game).race" class="row-meta row-race">{{ terms(myTeam(game).race) }}</small>
-              <small v-if="formatTeamValue(myTeam(game).tv)" class="row-meta row-tv">{{ formatTeamValue(myTeam(game).tv) }}</small>
+              <strong class="row-name">{{ theirTeam(game).name }}</strong>
+              <small class="row-meta row-coach">{{ theirTeam(game).coach }}</small>
+              <small v-if="theirTeam(game).race" class="row-meta row-race">{{ terms(theirTeam(game).race) }}</small>
+              <small v-if="formatTeamValue(theirTeam(game).tv)" class="row-meta row-tv">{{ formatTeamValue(theirTeam(game).tv) }}</small>
             </span>
           </div>
           <div class="row-centre" :title="$t('play.listCard.gameId', { id: game.id })">
             <span class="row-status">{{ $t('play.listCard.inProgress') }}</span>
             <span class="row-phase">{{ phaseLabel(game) }}</span>
-            <span class="row-score"><span class="row-score-n">{{ myTeam(game).score }}</span><span class="row-score-dash">&ndash;</span><span class="row-score-n">{{ theirTeam(game).score }}</span></span>
+            <span class="row-score"><span class="row-score-n">{{ theirTeam(game).score }}</span><span class="row-score-dash">&ndash;</span><span class="row-score-n">{{ myTeam(game).score }}</span></span>
           </div>
           <div class="row-right">
             <div class="row-team away">
-              <img v-if="crest(theirTeam(game))" class="row-logo" :src="crest(theirTeam(game))!" alt="" />
-              <span v-else class="row-logo logo-fallback" aria-hidden="true">{{ initials(theirTeam(game).name) }}</span>
+              <img v-if="crest(myTeam(game))" class="row-logo" :src="crest(myTeam(game))!" alt="" />
+              <span v-else class="row-logo logo-fallback" aria-hidden="true">{{ initials(myTeam(game).name) }}</span>
               <span class="row-text">
-                <strong class="row-name">{{ theirTeam(game).name }}</strong>
-                <small class="row-meta row-coach">{{ theirTeam(game).coach }}</small>
-                <small v-if="theirTeam(game).race" class="row-meta row-race">{{ terms(theirTeam(game).race) }}</small>
-                <small v-if="formatTeamValue(theirTeam(game).tv)" class="row-meta row-tv">{{ formatTeamValue(theirTeam(game).tv) }}</small>
+                <strong class="row-name">{{ myTeam(game).name }}</strong>
+                <small class="row-meta row-coach">{{ myTeam(game).coach }}</small>
+                <small v-if="myTeam(game).race" class="row-meta row-race">{{ terms(myTeam(game).race) }}</small>
+                <small v-if="formatTeamValue(myTeam(game).tv)" class="row-meta row-tv">{{ formatTeamValue(myTeam(game).tv) }}</small>
               </span>
             </div>
             <button
@@ -821,9 +841,9 @@ function crestFailed(url: string | null): void {
             :key="row.matchId"
             class="recent-row"
             :data-cached="hasDetails(row)"
-            :left="{ name: row.myTeam, coach, race: row.myRace, tv: row.myTv }"
-            :right="{ name: row.opponentTeam, coach: row.opponentCoach, race: row.opponentRace, tv: row.opponentTv }"
-            :score="{ left: row.myScore, right: row.opponentScore }"
+            :right="{ name: row.myTeam, coach, race: row.myRace, tv: row.myTv, side: row.mySide }"
+            :left="{ name: row.opponentTeam, coach: row.opponentCoach, race: row.opponentRace, tv: row.opponentTv, side: row.mySide ? (row.mySide === 'home' ? 'away' : 'home') : undefined }"
+            :score="{ left: row.opponentScore, right: row.myScore }"
             :result="myRecent(row)"
           >
             <template #actions>
@@ -957,12 +977,12 @@ h2 { display: flex; align-items: center; gap: 10px; color: var(--pb-carmine); fo
 .team-tv { grid-column: 4; grid-row: 2; }
 .team-coach, .team-race, .team-tv { color: var(--pb-muted); font-size: 18px; line-height: 1.2; white-space: nowrap; }
 .team-race::before, .team-tv::before { content: '\00b7\00a0'; }
-[data-team-side="opponent"] { grid-template-columns: minmax(0, 1fr) auto auto auto 128px; text-align: right; }
-[data-team-side="opponent"] .team-logo-frame { grid-column: 5; }
-[data-team-side="opponent"] .team-name { grid-column: 1 / 5; }
-[data-team-side="opponent"] .team-coach { grid-column: 2; }
-[data-team-side="opponent"] .team-race { grid-column: 3; }
-[data-team-side="opponent"] .team-tv { grid-column: 4; }
+[data-team-side="own"] { grid-template-columns: minmax(0, 1fr) auto auto auto 128px; text-align: right; } /* owner 12-02: the right box mirrors */
+[data-team-side="own"] .team-logo-frame { grid-column: 5; }
+[data-team-side="own"] .team-name { grid-column: 1 / 5; }
+[data-team-side="own"] .team-coach { grid-column: 2; }
+[data-team-side="own"] .team-race { grid-column: 3; }
+[data-team-side="own"] .team-tv { grid-column: 4; }
 .race-logo, .logo-fallback { box-sizing: border-box; width: 128px; height: 128px; }
 .race-logo { object-fit: contain; image-rendering: pixelated; }
 .logo-fallback { display: grid; place-items: center; border: 1px solid var(--pb-line); border-radius: 4px; color: var(--pb-text); background: var(--ui-old-lace, #F8F5E7); font-size: 28px; letter-spacing: .06em; }
@@ -1074,8 +1094,8 @@ h2 { display: flex; align-items: center; gap: 10px; color: var(--pb-carmine); fo
   .row-right > .bevel { align-self: stretch; }
   .row-logo, .race-logo, .logo-fallback, .team-logo-frame { width: 64px; height: 64px; flex-basis: 64px; }
   .team-side { grid-template-columns: 64px auto auto auto minmax(0, 1fr); }
-  [data-team-side="opponent"] { grid-template-columns: minmax(0, 1fr) auto auto auto 64px; }
-  .team-side, [data-team-side="opponent"] { text-align: left; }
+  [data-team-side="own"] { grid-template-columns: minmax(0, 1fr) auto auto auto 64px; }
+  .team-side, [data-team-side="own"] { text-align: left; }
   .row-team.away { flex-direction: row; text-align: left; }
   .versus { justify-self: center; }
 }

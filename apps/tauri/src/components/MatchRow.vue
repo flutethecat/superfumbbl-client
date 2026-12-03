@@ -7,33 +7,38 @@ import { t } from '../i18n';
 
 /**
  * Owner 10-06 (spec-replay-pane-revamp.md): the finished-game row the Play blade's "My Recent Games" draws, extracted
- * so the Replay pane's search results render the same three bevelled boxes - MY / left team | result + score |
- * opponent / right team + the caller's action column (the `actions` slot). Markup and sizes are the S77-S85 recent
- * row unchanged; the Play blade's own active / lobby rows keep their inline markup and the shared CSS in PlayView.
- * Colours come from the --pb-* / --ui-* variables the host pane defines (FUMBBL scheme).
+ * so the Replay pane's search results render the same three bevelled boxes - left team | result + score | right team
+ * + the caller's action column (the `actions` slot). Owner 12-02 ("Right side becomes the default Home position";
+ * game/viewSides.ts): the row is POSITIONAL - the caller puts the viewer's team (else the real home team) on the
+ * right. Each team carries its real `side`, so its crest wears its own kit wherever it is drawn (Sol 12-02 P2).
+ * Markup and sizes are the S77-S85 recent row unchanged; the Play blade's own active / lobby rows keep their inline
+ * markup and the shared CSS in PlayView. Colours come from the --pb-* / --ui-* variables the host pane defines.
  */
 export interface MatchRowTeam {
   name: string;
   coach: string;
   race?: string;
   tv?: number;
+  /** the team's real side in the match (its crest kit); absent = not known (left box away kit, right box home kit) */
+  side?: 'home' | 'away';
 }
 
 const props = defineProps<{
-  left: MatchRowTeam;
-  /** null = the teams are unknown (a bare FFB replay id) */
-  right: MatchRowTeam | null;
+  /** the LEFT box; null = the teams are unknown (a bare FFB replay id) */
+  left: MatchRowTeam | null;
+  /** the RIGHT box: the viewer's team, else the real home team */
+  right: MatchRowTeam;
   /** null = no score to show (hidden or unknown): the centre reads "vs" */
   score: { left: number; right: number } | null;
-  /** the result label art, from the LEFT side; null = none (hidden, or no score) */
+  /** the result label art (the caller decides whose result it is); null = none (hidden, or no score) */
   result: MatchResult | null;
 }>();
 
-function crest(team: MatchRowTeam | null, side: 'home' | 'away'): string | null {
-  return team?.race ? teamLogoUrl({ race: team.race, side }) : null;
+function crest(team: MatchRowTeam | null, fallback: 'home' | 'away'): string | null {
+  return team?.race ? teamLogoUrl({ race: team.race, side: team.side ?? fallback }) : null;
 }
-const leftCrest = computed(() => crest(props.left, 'home'));
-const rightCrest = computed(() => crest(props.right, 'away'));
+const leftCrest = computed(() => crest(props.left, 'away'));
+const rightCrest = computed(() => crest(props.right, 'home'));
 const art = computed(() => (props.result ? matchResultArt(props.result) : null));
 function initials(name: string | undefined): string {
   const words = (name ?? '').trim().split(/\s+/).filter(Boolean);
@@ -49,7 +54,8 @@ function formatTeamValue(value: number | undefined): string | undefined {
 
 <template>
   <article class="game-row">
-    <div class="row-team home">
+    <!-- Owner 12-02: the row-team home / away classes are the box POSITIONS (left / right); data-side is the team. -->
+    <div v-if="left" class="row-team home" :data-side="left.side">
       <img v-if="leftCrest" class="row-logo" :src="leftCrest" alt="" />
       <span v-else class="row-logo logo-fallback" aria-hidden="true">{{ initials(left.name) }}</span>
       <span class="row-text">
@@ -59,9 +65,13 @@ function formatTeamValue(value: number | undefined): string | undefined {
         <small v-if="formatTeamValue(left.tv)" class="row-meta">{{ formatTeamValue(left.tv) }}</small>
       </span>
     </div>
+    <div v-else class="row-team home row-team-empty">
+      <span class="row-logo logo-fallback" aria-hidden="true">?</span>
+      <span class="row-text"><strong class="row-name row-waiting">{{ $t('waitingBoard.gameRow.teamsUnknown') }}</strong></span>
+    </div>
     <div class="row-centre">
       <!-- Owner 09-25: the result above the score. Owner 10-01 (S77): the result is the WIN / LOSS / DRAW label art
-           (alt text names it), from the LEFT (my) side of the match. -->
+           (alt text names it). -->
       <template v-if="score">
         <img v-if="art" class="row-result-art" :data-result="result" :src="art.src" :srcset="art.srcset"
           :width="art.width" :height="art.height" :alt="art.alt" />
@@ -70,7 +80,7 @@ function formatTeamValue(value: number | undefined): string | undefined {
       <span v-else class="row-score row-score-vs">vs</span>
     </div>
     <div class="row-right">
-      <div v-if="right" class="row-team away">
+      <div class="row-team away" :data-side="right.side">
         <img v-if="rightCrest" class="row-logo" :src="rightCrest" alt="" />
         <span v-else class="row-logo logo-fallback" aria-hidden="true">{{ initials(right.name) }}</span>
         <span class="row-text">
@@ -79,10 +89,6 @@ function formatTeamValue(value: number | undefined): string | undefined {
           <small v-if="right.race" class="row-meta row-race">{{ terms(right.race) }}</small>
           <small v-if="formatTeamValue(right.tv)" class="row-meta">{{ formatTeamValue(right.tv) }}</small>
         </span>
-      </div>
-      <div v-else class="row-team away row-team-empty">
-        <span class="row-logo logo-fallback" aria-hidden="true">?</span>
-        <span class="row-text"><strong class="row-name row-waiting">{{ $t('waitingBoard.gameRow.teamsUnknown') }}</strong></span>
       </div>
       <slot name="actions" />
     </div>

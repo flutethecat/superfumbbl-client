@@ -2,6 +2,7 @@ import { ref, shallowRef, watch, type Ref } from 'vue';
 import { fetchFumbblCoachProfile, type CoachProfileFetch, type FumbblCoachProfile } from './fumbblCoachProfile';
 import { FUMBBL_WS_URL } from './settings';
 import { patchCoachGameOpponentCr, type CoachOpponentCr } from './coachGameHistory';
+import { rightSideTeam, sideSlots } from './viewSides';
 
 /**
  * Game-load rank panel (owner 10-20: "a small panel like this appear at game load showing both your local rank panel
@@ -13,7 +14,8 @@ import { patchCoachGameOpponentCr, type CoachOpponentCr } from './coachGameHisto
  *   catch-up shows it when the catch-up ends, if the first interactive phase has not surfaced yet. The key is
  *   the mode + gameId and is remembered for the session, so a reconnect to the same game, a replay seek, or a
  *   catch-up pass never re-shows it. Event splashes do not re-fire for past events on a reconnect either.
- * - Sides: home left / away right; on a coach seat the LOCAL coach is on the left and the opponent on the right.
+ * - Sides (owner 12-02, "Right side becomes the default Home position"; viewSides.ts): away left / home right; on a
+ *   coach seat the LOCAL coach is on the right and the opponent on the left.
  * - Only for a game from the official FUMBBL server (lookupAllowed: the live/spectate connect URL or the server-replay
  *   URL is FUMBBL's game server; file replays, demo and fork/test servers get name + team only, zero requests).
  * - Data: fetchFumbblCoachProfile for both coach names (the same module and session cache as the Play screen coach
@@ -332,9 +334,9 @@ export function useGameLoadRankPanel(deps: GameLoadRankPanelDeps): {
   function refreshSides(panelState: RankPanelState): void {
     const teams = deps.teams();
     if (!teams) return;
-    const awayLeft = panelState.left.side === 'away';
+    const awayLeft = panelState.left.side === 'away'; // the sides were fixed at create(); a late name fills its own side
     let next = panelState;
-    const started: ('left' | 'right')[] = [];
+    const started: ('home' | 'away')[] = [];
     for (const which of ['left', 'right'] as const) {
       const team = (which === 'left') === awayLeft ? teams.away : teams.home;
       const s = next[which];
@@ -343,32 +345,84 @@ export function useGameLoadRankPanel(deps: GameLoadRankPanelDeps): {
       const race = team.race?.trim() || undefined;
       if (coach === s.coach && teamName === s.team && race === s.race) continue;
       next = { ...next, [which]: { ...s, coach, team: teamName, race, profile: coach === s.coach ? s.profile : null } };
-      if (coach && coach !== s.coach) started.push(which);
+      if (coach && coach !== s.coach) started.push(s.side);
     }
     if (next === panelState) return;
     current = next;
     if (!paused) panel.value = current;
-    for (const which of started) lookup(which, current.seq);
+    for (const team of started) lookup(team, current.seq);
   }
 
-  function lookup(which: 'left' | 'right', mySeq: number): void {
+  /** Owner 12-02: the column a team sits in on the current panel (the sides can swap when the seat resolves late). */
+  function columnOf(state: RankPanelState, team: 'home' | 'away'): 'left' | 'right' {
+    return state.left.side === team ? 'left' : 'right';
+  }
+
+  /** Sol 12-02 P1: the seat can resolve AFTER the panel was created (an away coach whose name arrives late is first
+   *  taken for home). Re-place the two sides - each keeps its own coach, team and profile - so the local coach stays on
+   *  the right, and re-record the opponent's CR under the corrected seat. */
+  function realign(state: RankPanelState): void {
+    const slots = sideSlots(rightSideTeam(deps.mySeat()));
+    if (state.left.side === slots.left) return;
+    current = { ...state, left: state.right, right: state.left };
+    if (!paused) panel.value = current;
+  }
+
+  /** Sol 12-02 r2 (P2): each played game's own context for the opponent-CR record - the server it was played on
+   *  (captured when its first lookup STARTS, so a late answer never lands on another session's server), the local seat
+   *  as last seen while that game was current, and the CRs its lookups found by TEAM (never by column). */
+  const crGames = new Map<string, { serverId: string | null; seat: 'home' | 'away' | null; crs: Partial<Record<'home' | 'away', { coach: string; cr: number }>> }>();
+  function crGame(key: string) {
+    let game = crGames.get(key);
+    if (!game) { game = { serverId: deps.serverId?.() ?? null, seat: deps.mySeat(), crs: {} }; crGames.set(key, game); }
+    return game;
+  }
+  /** The seat of the CURRENT game moved (a late-resolving away seat): re-decide that game's record, whether or not the
+   *  bar is still up (Sol 12-02 r2 P2: a dismissed bar must not freeze a wrong record). */
+  function syncCrSeat(key: string | null): void {
+    const game = key ? crGames.get(key) : undefined;
+    if (!key || !game) return;
+    const seat = deps.mySeat();
+    if (seat === game.seat) return;
+    game.seat = seat;
+    recordOpponentCr(key);
+  }
+  /** owner 11-04: a game I play remembers the opponent's CR for its history record (even if the bar has moved on),
+   *  keyed by server + game (Sol r1 P2); a record already written without it (the game ended before this answer) gets
+   *  ONLY its opponentCr patched in (Sol r1 P3). No request beyond the bar's own lookups. The opponent is the team that
+   *  is NOT that game's local seat (Sol 12-02 P1), on that game's own server (Sol 12-02 r2). */
+  function recordOpponentCr(key: string): void {
+    if (!key.startsWith('live:')) return;
+    const game = crGames.get(key);
+    const serverId = game?.serverId ?? null;
+    if (!game || !serverId) return;
+    const opponent = (game.seat ?? 'home') === 'home' ? 'away' : 'home';
+    const hit = game.crs[opponent];
+    if (!hit) return;
+    const gameId = key.slice('live:'.length);
+    const prior = opponentCrs.get(crKey(serverId, gameId));
+    if (prior && prior.coach === hit.coach && prior.cr === hit.cr) return;
+    const found: CoachOpponentCr = { serverId, gameId, coach: hit.coach, cr: hit.cr };
+    opponentCrs.set(crKey(serverId, gameId), found);
+    void patchCoachGameOpponentCr(found);
+  }
+
+  function lookup(team: 'home' | 'away', mySeq: number): void {
     // Astra r3 (P2): a FUMBBL lookup only for a game verified to come from the official FUMBBL server (a fork / test
     // server's coach names are not FUMBBL accounts - a namesake's rank must never show). Otherwise name + team only.
     if (!current || !deps.lookupAllowed()) return;
-    const name = current[which].coach;
+    const name = current[columnOf(current, team)].coach;
     if (!name) return;
     const key = current.key;
-    const serverId = key.startsWith('live:') && which === 'right' ? deps.serverId?.() ?? null : null;
+    const game = key.startsWith('live:') ? crGame(key) : null; // server + seat captured at the START (Sol 12-02 r2)
     void fetchFumbblCoachProfile(name, deps.fetchFn()).then((profile) => {
-      // owner 11-04: a game I play remembers the opponent's CR for its history record (even if the bar has moved on),
-      // keyed by server + game (Sol r1 P2); a record already written without it (the game ended before this answer)
-      // gets ONLY its opponentCr patched in (Sol r1 P3). No request beyond this lookup.
-      if (serverId && typeof profile?.cr === 'number' && Number.isFinite(profile.cr)) {
-        const found: CoachOpponentCr = { serverId, gameId: key.slice('live:'.length), coach: name, cr: profile.cr };
-        opponentCrs.set(crKey(serverId, found.gameId), found);
-        void patchCoachGameOpponentCr(found);
+      if (game && typeof profile?.cr === 'number' && Number.isFinite(profile.cr)) {
+        game.crs[team] = { coach: name, cr: profile.cr };
+        recordOpponentCr(key);
       }
-      if (!current || current.seq !== mySeq || current[which].coach !== name) return;
+      if (!current || current.seq !== mySeq) return;
+      const which = columnOf(current, team);
+      if (current[which].coach !== name) return;
       current = { ...current, [which]: { ...current[which], profile } };
       if (!paused) panel.value = current;
     });
@@ -380,6 +434,7 @@ export function useGameLoadRankPanel(deps: GameLoadRankPanelDeps): {
 
   function update(): void {
     const key = deps.gameKey();
+    syncCrSeat(key); // before any early return: a dismissed or finished bar still corrects its game's record
     // Astra r3 (P2): a panel belongs to ONE game. Any key change - a reset (null), a switch to another game (seen
     // before or not) - finishes the old game's panel BEFORE the early returns below.
     if (key !== lastKey) {
@@ -419,6 +474,7 @@ export function useGameLoadRankPanel(deps: GameLoadRankPanelDeps): {
     // A decision card for this coach: pause (a panel not yet shown waits); it resumes when the card closes.
     if (deps.inputPending()) { pause(); return; }
     if (current) {
+      realign(current);
       refreshSides(current);
       if (paused) display();
       else armHold();
@@ -433,14 +489,14 @@ export function useGameLoadRankPanel(deps: GameLoadRankPanelDeps): {
   function create(key: string): boolean {
     const teams = deps.teams();
     if (!teams || (!teams.home.coach.trim() && !teams.away.coach.trim())) return false;
-    const awayLeft = deps.mySeat() === 'away';
-    const left = side(awayLeft ? 'away' : 'home', awayLeft ? teams.away : teams.home);
-    const right = side(awayLeft ? 'home' : 'away', awayLeft ? teams.home : teams.away);
+    const slots = sideSlots(rightSideTeam(deps.mySeat()));
+    const left = side(slots.left, slots.left === 'home' ? teams.home : teams.away);
+    const right = side(slots.right, slots.right === 'home' ? teams.home : teams.away);
     const mySeq = ++seq.value;
     current = { key, seq: mySeq, left, right };
     display();
-    lookup('left', mySeq);
-    lookup('right', mySeq);
+    lookup(left.side, mySeq);
+    lookup(right.side, mySeq);
     return true;
   }
 
@@ -459,7 +515,8 @@ export function useGameLoadRankPanel(deps: GameLoadRankPanelDeps): {
 
   const stopWatch = watch(
     () => [deps.gameKey(), deps.catchUpSignal(), deps.phaseToken(), deps.inputPending(), deps.endGameActive(), boardReady(),
-      deps.teams()?.home.coach, deps.teams()?.away.coach, deps.teams()?.home.team, deps.teams()?.away.team],
+      deps.teams()?.home.coach, deps.teams()?.away.coach, deps.teams()?.home.team, deps.teams()?.away.team,
+      deps.mySeat()], // Sol 12-02 P1: a late seat re-places the sides
     update,
     { immediate: true },
   );

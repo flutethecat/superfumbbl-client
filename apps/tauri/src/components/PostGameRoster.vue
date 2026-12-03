@@ -19,6 +19,7 @@ import { formatPlayerValue } from '../game/playerValue';
 import { settings } from '../game/settings';
 import { ROSTER_INJURY_TEXT, ROSTER_INJURY_TITLE, ROSTER_RIP_SKULL_URL, rosterInjuryArt, rosterLevelArt } from '../game/rosterLevelArt';
 import { $t, terms } from '../i18n';
+import { rightSideTeam, sideSlots } from '../game/viewSides';
 
 const props = withDefaults(defineProps<{
   teams: { home: PostGameSide; away: PostGameSide };
@@ -62,7 +63,12 @@ function skillIcon(skill: string, positionId: string | null | undefined): string
   return reactiveSkillIconUrl(skill, props.iconStyle, { positionId: positionId ?? null, side: side.value }) || null;
 }
 const side = defineModel<Side>('side', { default: 'home' });
-const headSides = computed<readonly Side[]>(() => (props.switcher ? ['home', 'away'] : [side.value]));
+/** Owner 12-02 (viewSides.ts): the team switch puts the local coach's own team on the RIGHT, else the home team. */
+const headSides = computed<readonly Side[]>(() => {
+  if (!props.switcher) return [side.value];
+  const slots = sideSlots(rightSideTeam(props.localSide));
+  return [slots.left, slots.right];
+});
 const rows = computed(() => {
   // Owner 11-16: a pick pane (MVP nomination / Assign Touchdown) lists players in roster-number order, the order a
   // coach knows them in; every other roster keeps the projection's order (SPP earned this game, highest first).
@@ -125,7 +131,7 @@ function onBoxKeydown(event: KeyboardEvent, playerId: string) {
     <div class="pg-roster-team-toggle" :class="{ 'pg-roster-team-toggle--fixed': !switcher }" :role="switcher ? 'group' : undefined"
       :aria-label="switcher ? $t('cards.postGameRoster.selectRosterTeam') : undefined">
       <component :is="switcher ? 'button' : 'div'" v-for="w in headSides" :key="w" class="pg-roster-team-tab" :type="switcher ? 'button' : undefined"
-        :data-active="side === w" @click="switcher && (side = w)">
+        :data-side="w" :data-active="side === w" @click="switcher && (side = w)">
         <img v-if="teams[w].logo" :src="teams[w].logo!" alt="" />
         <span class="pg-roster-team-label">
           <span class="pg-roster-team-name">{{ teams[w].team }}</span>

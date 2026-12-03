@@ -173,7 +173,7 @@ import { shadedPlayerPickArrowIds } from './playerPickPresentation';
 import { CROSSHAIR_GLIDE_MS, RAIL_COLOR, crosshairTargetKey, easeOutCubic, railLanes, type PitchCrosshairTarget } from './crosshairRail';
 import { rushTargetForPlayer } from './rushTarget';
 import { MOVE_BADGE_MAX, activationShowsMoveBadge, moveBadgeIndex, moveBadgeNormalLeft, moveBadgeSide } from './moveRemaining';
-import { STADIUM_STAND_TILE, stadiumRiserEdge, stadiumStandFacing, stadiumStandTileColumn, stadiumStandTileTransform, stadiumStandTileUpright, stadiumStandMirror, type StadiumStandColour, stadiumStandVariant, type StadiumStandSide } from './stadiumTiles';
+import { STADIUM_STAND_TILE, lowYSidelineTeam, stadiumRiserEdge, stadiumStandFacing, stadiumStandTileColumn, stadiumStandTileTransform, stadiumStandTileUpright, stadiumStandMirror, type StadiumStandColour, stadiumStandVariant, type StadiumStandSide } from './stadiumTiles';
 import { broadcastCameraPlacements } from './stadiumProps';
 import { onPitchLabelsChanged, pitchLabel, pitchLabelRevision } from './pitchLabels'; // i18n 10-23: drawn display words
 import { FONT_DISPLAY_FAMILY } from './fontStacks'; // owner 10-23: Cyrillic/CJK system faces behind Nuffle on every pitch label
@@ -2867,6 +2867,7 @@ export class PitchRenderer {
     return JSON.stringify([
       !!g, String((g as { gameId?: unknown } | null)?.gameId ?? ''),
       fans(g?.teamHome as { dedicatedFans?: unknown } | undefined), fans(g?.teamAway as { dedicatedFans?: unknown } | undefined),
+      this.lowYSidelineTeam(), // owner 12-02: which team's fans fill each sideline (seat + flips)
       this.stadiumEnabled,
       m ? [this.stadiumModelGeneration, m.texture.uid, m.dugoutsProvided, m.footprint.x0, m.footprint.x1, m.footprint.y0, m.footprint.y1,
         m.corners.tl.u, m.corners.tl.v, m.corners.tr.u, m.corners.tr.v, m.corners.bl.u, m.corners.bl.v] : null,
@@ -5495,9 +5496,17 @@ export class PitchRenderer {
     this.refresh();
   }
   /** Which side counts as "friendly" for aura colouring. Owner 2026-07-06: bound
-   *  to HOME/AWAY (home = friendly) — the spectator default; play mode may later
-   *  set this to the local coach's side. */
-  friendlyIsHome = true;
+   *  to HOME/AWAY (home = friendly) — the spectator default; play mode sets this to the local coach's side.
+   *  Owner 12-02: the same side is the view's RIGHT-side team, whose fans fill the sideline stand on the screen's
+   *  right (lowYSidelineTeam), so a change re-draws the stands when their team assignment moves. */
+  private friendlyIsHomeValue = true;
+  get friendlyIsHome(): boolean { return this.friendlyIsHomeValue; }
+  set friendlyIsHome(value: boolean) {
+    if (this.friendlyIsHomeValue === value) return;
+    this.friendlyIsHomeValue = value;
+    // only a stadium already on screen is re-checked (a renderer that never drew one has nothing to move)
+    if (this.app && !this.destroyed && this.stadiumDrawKey !== null) this.drawStadiumIfChanged();
+  }
   /** Stadium bowl and dressing. On by default. */
   stadiumEnabled = true;
   /** Owner 10-06: Settings > On-field markings "player counts on dugout labels" (default OFF). */
@@ -20174,9 +20183,22 @@ export class PitchRenderer {
     const upX = c.y - ax.y, upY = c.y - ay.y; // > 0: a step along +axis goes up the screen
     return Math.abs(upX) >= Math.abs(upY) ? [Math.sign(upX), 0] : [0, Math.sign(upY)];
   }
+  /** Owner 12-02: the team whose fans fill the low-y sideline stand (the stand named 'home' in the stadium geometry):
+   *  the screen-right sideline after every flip holds the right-side team (friendlyIsHome: the local coach's own team
+   *  in play, the real home team when spectating or replaying). See stadiumTiles lowYSidelineTeam. */
+  lowYSidelineTeam(): 'home' | 'away' {
+    return lowYSidelineTeam(extPoint(13, -7.5), extPoint(13, 21.5), this.friendlyIsHome);
+  }
+  /** The team seated in a stand given by its geometry name; the end stands stay 'end'. */
+  private sidelineStandTeam(stand: 'home' | 'away' | 'end'): 'home' | 'away' | 'end' {
+    if (stand === 'end') return 'end';
+    const low = this.lowYSidelineTeam();
+    return stand === 'home' ? low : low === 'home' ? 'away' : 'home';
+  }
   /** Owner 2026-07-02 fan attendance, per side: each team's Dedicated Fans (finite and positive, else 3) over 7, capped
    *  at 1; the end stands take the mean of the two counts. The classic stands' crowd and the '3D stadium' bake's crowd
-   *  both read it. */
+   *  both read it. Owner 12-02: keyed by STAND (the low-y 'home' and high-y 'away' sidelines), each carrying the
+   *  attendance of the team seated there (lowYSidelineTeam). */
   private stadiumFanDensities(): { home: number; away: number; ends: number } {
     const fans = (team?: { dedicatedFans?: unknown }) => {
       const value = Number(team?.dedicatedFans);
@@ -20184,22 +20206,26 @@ export class PitchRenderer {
     };
     const home = fans(this.game?.teamHome as { dedicatedFans?: unknown } | undefined);
     const away = fans(this.game?.teamAway as { dedicatedFans?: unknown } | undefined);
-    return { home: Math.min(1, home / 7), away: Math.min(1, away / 7), ends: Math.min(1, (home + away) / 2 / 7) };
+    const homeD = Math.min(1, home / 7), awayD = Math.min(1, away / 7);
+    const lowIsHome = this.lowYSidelineTeam() === 'home';
+    return { home: lowIsHome ? homeD : awayD, away: lowIsHome ? awayD : homeD, ends: Math.min(1, (home + away) / 2 / 7) };
   }
   /** Everything that changes the baked picture: the view direction and the crowd per side (owner 11-12). */
   private stadiumBakeKey(): string {
-    return this.stadiumBakeKeyFor(this.stadiumBakeFarDir(), this.stadiumFanDensities());
+    return this.stadiumBakeKeyFor(this.stadiumBakeFarDir(), this.stadiumFanDensities(), this.lowYSidelineTeam() === 'away');
   }
   /** Chairs per stand, learnt from the first bake (the model is fixed). With them the key carries the number of fans
    *  each stand SEATS (stadiumBake/crowd.ts seatedCount: round(attendance x chairs), clamped), so fan factors that seat
    *  the same fans never re-bake; before the first bake it carries the attendances themselves. */
   private stadiumChairCounts: { home: number; away: number; nearEnd: number; farEnd: number } | null = null;
-  private stadiumBakeKeyFor(far: readonly [number, number], d: { home: number; away: number; ends: number }): string {
+  private stadiumBakeKeyFor(far: readonly [number, number], d: { home: number; away: number; ends: number }, swapSidelines = false): string {
     const c = this.stadiumChairCounts;
     const seated = (attendance: number, chairs: number) => Math.max(0, Math.min(chairs, Math.round(attendance * chairs)));
     const crowd = c ? `n${seated(d.home, c.home)}|${seated(d.away, c.away)}|${seated(d.ends, c.nearEnd)}|${seated(d.ends, c.farEnd)}`
       : `${d.home}|${d.away}|${d.ends}`;
-    return `${far[0]},${far[1]}|${crowd}`;
+    // Owner 12-02: the swapped sideline colours belong to the VIEW part (before the first '|'), so the same-view fallback
+    // never shows the other team's colours while a bake runs.
+    return `${far[0]},${far[1]}${swapSidelines ? ',s' : ''}|${crowd}`;
   }
   /** The bake for the current view, while the '3D stadium' style is chosen; null = draw the 2D stands. While a new crowd
    *  is being baked, the previous bake of the SAME view stays up (registration depends only on the view). */
@@ -20284,6 +20310,7 @@ export class PitchRenderer {
       pixelsPerSquare: STADIUM_BAKE_MAX_ZOOM * TILE_W * dpr,
       maxSidePx: Math.min(STADIUM_BAKE_MAX_SIDE, this.pixiMaxTextureSize() ?? STADIUM_BAKE_MAX_SIDE), // review r1 #1
       crowd: this.stadiumFanDensities(),
+      swapSidelineColours: this.lowYSidelineTeam() === 'away', // owner 12-02: the low-y stand wears the away red
     };
     const run = { key, controller: new AbortController(), timer: null as ReturnType<typeof setTimeout> | null };
     this.stadiumBakeRun = run;
@@ -20320,7 +20347,7 @@ export class PitchRenderer {
       // Owner 11-12: once the chair counts are known the key is in seated counts; the result is current when the fans it
       // seats are the fans the inputs now ask for.
       if (result.stats.chairsByStand && !this.stadiumChairCounts) this.stadiumChairCounts = { ...result.stats.chairsByStand };
-      const asked = this.stadiumBakeKeyFor(request.farDir, request.crowd), now = this.stadiumBakeKey();
+      const asked = this.stadiumBakeKeyFor(request.farDir, request.crowd, !!request.swapSidelineColours), now = this.stadiumBakeKey();
       // Review r1 #5: visibility is part of the acceptance test, alongside the run, the style and the inputs.
       if (!current || this.destroyed || this.standStyle !== 'stadium3d' || !this.stadiumEnabled || asked !== now) {
         finish(); release();
@@ -20359,7 +20386,8 @@ export class PitchRenderer {
     const screen = (x: number, y: number, z: number) => extPoint(x + fx * y * lean, z + fz * y * lean);
     return bake.fans.map((fan) => {
       const feet = screen(fan.x, fan.y, fan.z), head = screen(fan.x, fan.y + fan.height, fan.z);
-      return { x: head.x, y: head.y, h: feet.y - head.y, stand: fan.stand }; // review r2 #3: the head point, both coordinates
+      // review r2 #3: the head point, both coordinates. Owner 12-02: the tag is the TEAM whose fans sit there (quips).
+      return { x: head.x, y: head.y, h: feet.y - head.y, stand: this.sidelineStandTeam(fan.stand) };
     });
   }
   /** The baked stadium image around the pitch: a one-square vertex grid over the image, each vertex at extPoint() of the
@@ -20583,7 +20611,7 @@ export class PitchRenderer {
             y: yB - lift - height * 0.08,
             h: height * 0.72,
             index: Math.floor(noise * 97) % this.crowdTextures.length,
-            stand: stand === 'home' || stand === 'away' ? stand : 'end',
+            stand: this.sidelineStandTeam(stand === 'home' || stand === 'away' ? stand : 'end'), // owner 12-02: the team seated here
           });
         }
       }
@@ -20675,8 +20703,11 @@ export class PitchRenderer {
     // depths, so the tiers wrap the corner continuously and the outer silhouette is one clean rake.
     const sideDepth = (y: number): number => (y < 0 ? -5 - y : y - 19);
     const cornerRing = (endDepth: number, y: number): number => (y < -5 || y > 19 ? Math.max(endDepth, sideDepth(y)) : endDepth);
-    drawBand(-1, 26, -10, -5, 'stand_blue', (_x, y) => -5 - y, fanDensity('home'), 'home');
-    drawBand(-1, 26, 19, 24, 'stand_red', (_x, y) => y - 19, fanDensity('away'), 'away');
+    // Owner 12-02: the low-y / high-y sideline stands seat the team lowYSidelineTeam picks (the right-side team on the
+    // screen's right); the stand colour and the density travel with the team (home blue, away red).
+    const lowYIsHome = this.lowYSidelineTeam() === 'home';
+    drawBand(-1, 26, -10, -5, lowYIsHome ? 'stand_blue' : 'stand_red', (_x, y) => -5 - y, fanDensity('home'), 'home');
+    drawBand(-1, 26, 19, 24, lowYIsHome ? 'stand_red' : 'stand_blue', (_x, y) => y - 19, fanDensity('away'), 'away');
     drawBand(-7, -2, -10, 24, 'stand_yellow', (x, y) => cornerRing(-2 - x, y), fanDensity('mixed'), 'nearEnd');
     drawBand(27, 32, -10, 24, 'stand_green', (x, y) => cornerRing(x - 27, y), fanDensity('mixed'), 'farEnd');
 

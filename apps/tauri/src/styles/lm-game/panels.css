@@ -8,17 +8,18 @@
    (only the colour moves), every box keeps its size, every timing stays (MVP roulette, role blink, round pop-in). */
 
 /* ==== tokens ==================================================================================================== */
-/* The seat ink a band header's accent bar takes (set per seat below). */
+/* The seat ink a band header's accent bar takes (set per seat below; Sol 12-02: by the tab's TEAM, never its position -
+   the switch puts the right-side team second). */
 .sf-lm.lm-game .pg-roster-team-tab,
 .sf-lm.lm-game .pg-mvp-team,
 .sf-lm.lm-game .mvp-nominate-roster { --lmg-seat: var(--ui-heading); }
 .sf-lm.lm-game .pg-mvp-team[data-side='home'],
 .sf-lm.lm-game .mvp-nominate-roster[data-side='home'],
-.sf-lm.lm-game .pg-roster-team-toggle:not(.pg-roster-team-toggle--fixed) .pg-roster-team-tab:nth-child(1),
+.sf-lm.lm-game .pg-roster-team-toggle:not(.pg-roster-team-toggle--fixed) .pg-roster-team-tab[data-side='home'],
 .sf-lm.lm-game [data-side='home'] .pg-roster-team-toggle--fixed .pg-roster-team-tab { --lmg-seat: var(--sf-seat-home); }
 .sf-lm.lm-game .pg-mvp-team[data-side='away'],
 .sf-lm.lm-game .mvp-nominate-roster[data-side='away'],
-.sf-lm.lm-game .pg-roster-team-toggle:not(.pg-roster-team-toggle--fixed) .pg-roster-team-tab:nth-child(2),
+.sf-lm.lm-game .pg-roster-team-toggle:not(.pg-roster-team-toggle--fixed) .pg-roster-team-tab[data-side='away'],
 .sf-lm.lm-game [data-side='away'] .pg-roster-team-toggle--fixed .pg-roster-team-tab { --lmg-seat: var(--sf-seat-away); }
 /* The inducement phase reads the client theme's gold / eggshell; inside it they follow the League Manager inks, so
    the light scheme stays readable (scoped to the phase, never the whole game root). */

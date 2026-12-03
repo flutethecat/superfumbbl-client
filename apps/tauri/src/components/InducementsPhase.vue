@@ -301,14 +301,16 @@ const padFocus = computed<PadFocusOptions | false>(() => {
 /** The underdog has not been asked yet: the overdog leg is still open. */
 const underdogWaiting = computed(() => !props.presetMode && props.phase === 'overdog');
 
-/** In play, the coach's own tray is always the left column regardless of whether
- *  that team is overdog or underdog. Passive surfaces have no local seat and
- *  retain the stable overdog-left ordering used before this presentation rule. */
+/** Owner 12-02 ("Right side becomes the default Home position"; viewSides.ts): in play the coach's own tray is the
+ *  RIGHT column whether that team is overdog or underdog; passive surfaces (spectate, replay) put the real home team on
+ *  the right and the away team on the left. */
 const orderedPanels = computed<[PanelView, PanelView]>(() => {
-  if (props.viewerMode === 'play' && props.mySide === 'underdog') {
-    return [props.underdog, props.overdog];
+  if (props.viewerMode === 'play' && props.mySide) {
+    return props.mySide === 'underdog' ? [props.overdog, props.underdog] : [props.underdog, props.overdog];
   }
-  return [props.overdog, props.underdog];
+  if (props.overdog.seat === 'home' && props.underdog.seat !== 'home') return [props.underdog, props.overdog];
+  if (props.underdog.seat === 'home' && props.overdog.seat !== 'home') return [props.overdog, props.underdog];
+  return [props.underdog, props.overdog];
 });
 
 type SeatColor = 'blue' | 'red';
@@ -322,9 +324,11 @@ function panelRelation(panel: PanelView): SeatRelation {
   return panel.seat;
 }
 
+/** Sol 12-02 P2: the colour is the TEAM's (home blue / away red, as the scoreboard and the pitch kit draw it - in play
+ *  the server sends the local coach's own team as home), never the viewer relationship or the column; the relationship
+ *  above only decides ownership and interaction. */
 function panelColor(panel: PanelView): SeatColor {
-  const relation = panelRelation(panel);
-  return relation === 'local' || relation === 'home' ? 'blue' : 'red';
+  return panel.seat === 'home' ? 'blue' : 'red';
 }
 
 /**
@@ -510,7 +514,7 @@ const confirmedText = computed(() => (props.presetMode ? props.presetStatus : '�
       <div class="ind-lock-note">{{ $t('cards.inducementsPhase.indLockPanel.waitingForKickOff') }}</div>
     </PitchConfirmationPanel>
 
-    <!-- ── Mirrored side panels: local seat left in play; stable role order when passive. Owner 10-11 redesign:
+    <!-- ── Mirrored side panels: local seat RIGHT in play; home right when passive (owner 12-02). Owner 10-11 redesign:
          rank art above, crest + name + owned resources, status + funds, selections, pinned action row. ── -->
     <template v-for="(panel, panelIndex) in orderedPanels" :key="panel.role">
       <!-- Rank art by ROLE. No role exists in a preset / replay review, so none is drawn there. -->

@@ -37,11 +37,18 @@ export function standWorld(stand: StadiumStandSide, along: number, out: number):
   return stand === 'home' ? [along, -out] : stand === 'away' ? [along, out] : stand === 'nearEnd' ? [-out, along] : [out, along];
 }
 
+/** Owner 12-02: a stand's seat colour; with `swapSidelineColours` the two sideline stands trade blue and red (the
+ *  away team sits in the low-y stand), the end stands keep theirs. */
+export function standSeatColour(stand: StadiumStandSide, swapSidelineColours: boolean): StadiumStandColour {
+  if (!swapSidelineColours) return STAND_COLOUR[stand];
+  return stand === 'home' ? STAND_COLOUR.away : stand === 'away' ? STAND_COLOUR.home : STAND_COLOUR[stand];
+}
+
 /** Seats along each tier top at SEAT_SPACING, the back `backOffset` in front of the tier's back edge; where the 2D
  *  stands had an aisle (atlas column 3) the cell is an aisle instead. `probe` rejects positions where the tier top is
  *  not under the slot (gaps, entrances). */
-export function seatSlotsFromTops(tops: readonly StandTierTop[], backOffset: number, probe?: (x: number, z: number, y: number) => boolean):
-  { seats: SeatSlot[]; aisles: AisleSlot[] } {
+export function seatSlotsFromTops(tops: readonly StandTierTop[], backOffset: number, probe?: (x: number, z: number, y: number) => boolean,
+  swapSidelineColours = false): { seats: SeatSlot[]; aisles: AisleSlot[] } {
   const seats: SeatSlot[] = [], aisles = new Map<string, AisleSlot>();
   for (const top of tops) {
     const depth = top.outer - top.inner, n = standPitchward(top.stand), r = standRightward(top.stand);
@@ -58,7 +65,7 @@ export function seatSlotsFromTops(tops: readonly StandTierTop[], backOffset: num
       }
       if (depth < backOffset + 0.15) continue;
       const [x, z] = standWorld(top.stand, a, top.outer - backOffset);
-      seats.push({ stand: top.stand, colour: STAND_COLOUR[top.stand], x, y: top.y + SEAT_CONTACT, z, n, r });
+      seats.push({ stand: top.stand, colour: standSeatColour(top.stand, swapSidelineColours), x, y: top.y + SEAT_CONTACT, z, n, r });
     }
   }
   return { seats, aisles: [...aisles.values()] };
@@ -257,9 +264,11 @@ export function buildStandFurniture(options: {
   tops: readonly StandTierTop[];
   probe?: (x: number, z: number, y: number) => boolean;
   sampler: SurfaceSampler;
+  /** Owner 12-02: the sideline stands trade seat colours (StadiumBakeRequest.swapSidelineColours). */
+  swapSidelineColours?: boolean;
 }): { meshes: THREE.Mesh[]; placed: PlacedSeat[]; chairs: number; aisles: number; shelters: number } {
   const { layout } = options, quads = new QuadBuffer();
-  const slots = seatSlotsFromTops(options.tops, CHAIR_BACK_OFFSET, options.probe);
+  const slots = seatSlotsFromTops(options.tops, CHAIR_BACK_OFFSET, options.probe, options.swapSidelineColours ?? false);
   // Stairs: the art's top (the far step) toward the stand's back, flat on the tier top.
   for (const aisle of slots.aisles) quads.flat(aisle.x, aisle.y + 0.003, aisle.z, aisle.r, [-aisle.n[0], -aisle.n[1]], aisle.width, aisle.depth, layout.stairs);
   const shelters = shelterSlots();

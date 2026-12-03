@@ -43,8 +43,12 @@ export interface StadiumBakeRequest {
   /** Wanted texels per square across the screen; capped so neither image side exceeds maxSidePx. */
   pixelsPerSquare: number;
   maxSidePx: number;
-  /** Crowd attendance per side (renderer.ts fanDensity of each team's Dedicated Fans), 0..1. */
+  /** Crowd attendance per side (renderer.ts fanDensity of each team's Dedicated Fans), 0..1. Keyed by STAND: home = the
+   *  low-y sideline, away = the high-y sideline, each carrying the team seated there (owner 12-02). */
   crowd: CrowdDensity;
+  /** Owner 12-02: the away team sits in the low-y sideline (the right-side team is on the screen's right), so the two
+   *  sideline stands swap their seat colours (low-y red, high-y blue). Absent = the geometry colours. */
+  swapSidelineColours?: boolean;
 }
 
 export interface SquarePoint { u: number; v: number }
@@ -270,7 +274,7 @@ export async function bakeStadium(request: StadiumBakeRequest, deps: StadiumBake
     textures.add(atlasTexture); textures.add(pixelTexture);
     const ray = new THREE.Raycaster(), down = new THREE.Vector3(0, -1, 0), origin = new THREE.Vector3();
     const probe = (x: number, z: number, y: number) => { ray.set(origin.set(x, 50, z), down); const hit = ray.intersectObject(stadium, false)[0]; return !!hit && Math.abs(hit.point.y - y) < 0.03; };
-    const furniture = buildStandFurniture({ layout, atlasTexture, pixelTexture, tops: stadiumTierTops(merged), probe, sampler: surfaceSamplerFromGeometry(merged) });
+    const furniture = buildStandFurniture({ layout, atlasTexture, pixelTexture, tops: stadiumTierTops(merged), probe, sampler: surfaceSamplerFromGeometry(merged), swapSidelineColours: request.swapSidelineColours });
     scene.add(...furniture.meshes);
 
     // Owner 11-12: fans in the seats, by the classic 2D stands' rules (crowd.ts), as camera-facing cards.

@@ -3708,9 +3708,8 @@ function playerDeclareSet(game: GameJson, playerId: string, p: PlayerDataLike, c
  * A right-click on the acting player may replace an untouched Move/Blitz/Block declaration with another legal
  * activation type. This is the same server-supported action change used by a pristine friendly-player switch,
  * but it is deliberately narrower: once the echoed acting-player model records movement, an attack, a skill, or
- * any other activation progress, the declaration set disappears. Blitz receives one additional authoritative
- * fence: the server's `blitzUsed` turn flag is the explicit point after which its action type cannot be changed,
- * even if another acting-player field arrives a frame later.
+ * any other activation progress, the declaration set disappears. A declared Blitz never offers the set (owner
+ * 11-30): the server cannot act on a re-declare once the Blitz has begun.
  */
 function pristineActivationTypeTransitions(
   game: GameJson,
@@ -3732,8 +3731,15 @@ function pristineActivationTypeTransitions(
   const changeableState = state === 'MOVE' || state === 'BLOCK'
     || state === 'BLITZ' || state === 'SELECT_BLITZ_TARGET';
   if (!currentAction || !changeableState) return [];
-  if (currentAction === 'blitzMove'
-      && teamTurnFlag(game, playerSideIsHome(game, playerId), 'blitzUsed')) return [];
+  // Owner 11-30 ("It should only be end activation on the context menu once the blitz has begun"): a declared
+  // Blitz offers NO action-change rows, before or after the target pick. The old fence was the server's `blitzUsed`
+  // flag, but upstream sets it only at SELECT_BLITZ_TARGET_END, so during target selection the rows showed and did
+  // nothing: bb2025 StepSelectBlitzTarget.handleCommand accepts only CLIENT_TARGET_SELECTED / CLIENT_END_TURN /
+  // CLIENT_USE_SKILL / CLIENT_USE_TEAM_MATES_WISDOM / CLIENT_CONFIRM, never a CLIENT_ACTING_PLAYER re-declare, and
+  // neither SelectBlitzTargetLogicModule.actionContext nor BlitzLogicModule (MoveLogicModule.actionContext: MOVE only
+  // for a GAZE action) offers a declaration. The skill rows and End Activation are added by the caller as before;
+  // the empty-square cancel-and-walk (convertBlitzToMove) and the other-player switch are separate routes.
+  if (currentAction === 'blitzMove') return [];
   // Owner 10-05 (P0): a player that has STOOD UP (the paid 3-MA stand, actingPlayer.standingUp with currentMove 3)
   // has moved - it may still switch to Blitz / Pass / Foul / Hand-off (the stand folds into those), but never to a
   // standalone Block: a Block action is "no movement", and only Jump Up (canStandUpForFree) lets a stood-up player

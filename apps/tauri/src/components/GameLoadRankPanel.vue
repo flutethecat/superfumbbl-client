@@ -54,7 +54,9 @@ let layoutRuns = 0;
 const badgeFailed = reactive<Record<'left' | 'right', boolean>>({ left: false, right: false });
 watch([() => props.panel?.seq, () => settings.coachBadgeStyle], () => { badgeFailed.left = false; badgeFailed.right = false; });
 
-const which = (slot: 'mine' | 'opponent'): 'left' | 'right' => (slot === 'mine' ? 'left' : 'right');
+/** Owner 12-02: the banner's MINE slot is its right side, so it carries the panel's right side (the local coach on a
+ *  seat, else the home team; game/gameLoadRankPanel.ts) and OPPONENT the left. */
+const which = (slot: 'mine' | 'opponent'): 'left' | 'right' => (slot === 'mine' ? 'right' : 'left');
 const name = (s: RankPanelSide): string => s.profile?.name || s.coach;
 const title = (s: RankPanelSide): string | undefined => s.profile?.title;
 const stats = (s: RankPanelSide): string => coachProfileStatParts(s.profile).join(' · ');
@@ -71,11 +73,11 @@ function bannerSide(s: RankPanelSide): BannerSide {
   return { teamName: s.team || (coach ? t('waitingBoard.text.coachSTeam', { coach }) : 'Team'), coach: coach || undefined, race: s.race || undefined };
 }
 const model = computed<WaitingBannerModel | null>(() => (props.panel
-  ? { mine: bannerSide(props.panel.left), opponent: bannerSide(props.panel.right) }
+  ? { mine: bannerSide(props.panel.right), opponent: bannerSide(props.panel.left) }
   : null));
-const kits = computed(() => (props.panel ? { mine: props.panel.left.side, opponent: props.panel.right.side } : undefined));
-/** Owner 11-04: the head-to-head line under the bar, on a COACH seat only (the `live:` key: the local coach is on the
- *  left, the opponent on the right); a spectated game or a replay shows none. The opponent is the server's coach name
+const kits = computed(() => (props.panel ? { mine: props.panel.right.side, opponent: props.panel.left.side } : undefined));
+/** Owner 11-04: the head-to-head line under the bar, on a COACH seat only (the `live:` key: owner 12-02, the local
+ *  coach is on the right, the opponent on the left); a spectated game or a replay shows none. The opponent is the server's coach name
  *  for that seat, and the current game never counts itself. */
 const seated = computed(() => !!props.panel?.key.startsWith('live:'));
 const gameId = computed(() => (seated.value ? props.panel!.key.slice('live:'.length) : null));
@@ -89,7 +91,7 @@ const layout = computed(() => {
     rootPx: rootPx.value,
     layoutScale: RANK_BAR_LAYOUT_SCALE,
     teamNames: [m?.mine.teamName ?? '', m?.opponent.teamName ?? ''],
-    records: p ? [p.left, p.right].flatMap((s) => detailLines(s).map((line) => line.map((i) => i.text).join(' · '))) : [],
+    records: p ? [p.right, p.left].flatMap((s) => detailLines(s).map((line) => line.map((i) => i.text).join(' · '))) : [],
     typeBoost: RANK_BAR_TYPE_BOOST,
     padY: RANK_BAR_PAD_Y,
     detailLineCount: p ? Math.max(detailLines(p.left).length, detailLines(p.right).length) : 0,
@@ -109,7 +111,7 @@ const ariaLabel = computed(() => {
   const p = props.panel;
   if (!p) return '';
   const card = (s: RankPanelSide) => [name(s), title(s), stats(s), s.team].filter(Boolean).join(', ');
-  return t('waitingBoard.ariaLabel.p0VersusP1', { p0: card(p.left), p1: card(p.right) });
+  return t('waitingBoard.ariaLabel.p0VersusP1', { p0: card(p.left), p1: card(p.right) }); // reading order: left, then right
 });
 
 const hudElements = (): HTMLElement[] => {
@@ -212,7 +214,7 @@ watch(() => settings.uiFont, fontsChanged);
               v-if="i < line.length - 1"> · </template></template></span></span>
           </template>
         </WaitingVsBanner>
-        <HeadToHeadLine v-if="seated" seated :me="panel.left.coach" :opponent="panel.right.coach" :game-id="gameId" />
+        <HeadToHeadLine v-if="seated" seated :me="panel.right.coach" :opponent="panel.left.coach" :game-id="gameId" />
       </div>
     </div>
   </Transition>

@@ -9,6 +9,7 @@ import { lmRootClass } from '../../game/lmTheme';
 import { gameClockLabel } from '../../game/gameClock';
 import { lmMergeGroups } from '../../game/spectateCompetition';
 import LmResultCard from '../../components/lm/LmResultCard.vue';
+import { rightSideForCoaches } from '../../game/viewSides';
 import { botGet } from '../../game/forkChallenge';
 import { deriveForkGameRows, routeForkSpectate, type ForkGameRow } from '../../game/forkGames';
 import { competitionLabel, groupByCompetition, missingCompetitionIds, type CompetitionNames } from '../../game/spectateCompetition';
@@ -119,6 +120,22 @@ const filteredMatches = computed(() => {
 /** Owner 09-07: the filtered list grouped by competition (tournament groups first, then League, then Competitive). */
 const groupedMatches = computed(() => groupByCompetition(filteredMatches.value, competitionNames.value));
 
+/** Sol 12-02 P2 (owner 12-02 "Right side becomes the default Home position"): the side a row draws on the RIGHT - the
+ *  viewer's own team when the viewer (Settings coach) coaches one of the two, else the real home team. */
+function viewerRightSide(homeCoach: string | undefined, awayCoach: string | undefined): 'home' | 'away' {
+  return rightSideForCoaches(homeCoach, awayCoach, settings.coach);
+}
+/** A live match's team index for each box: teams[0] is home, teams[1] away. */
+function liveSlots(match: BrowserMatch): { left: 0 | 1; right: 0 | 1 } {
+  return viewerRightSide(team(match, 0)?.coach, team(match, 1)?.coach) === 'away' ? { left: 0, right: 1 } : { left: 1, right: 0 };
+}
+const kitOf = (index: 0 | 1): 'home' | 'away' => (index === 0 ? 'home' : 'away');
+/** A fork row's two teams in box order. */
+function forkSlots(match: ForkGameRow) {
+  const home = { name: match.homeTeam, coach: match.homeCoach };
+  const away = { name: match.awayTeam, coach: match.awayCoach };
+  return viewerRightSide(match.homeCoach, match.awayCoach) === 'away' ? { left: home, right: away } : { left: away, right: home };
+}
 function team(match: BrowserMatch, index: number): BrowserMatch['teams'][number] | undefined {
   return match.teams[index];
 }
@@ -352,6 +369,7 @@ onBeforeUnmount(() => {
           <template v-else>
             <LmResultCard v-for="match in forkGames" :key="match.gameId"
               :home="{ name: match.homeTeam, coach: match.homeCoach }" :away="{ name: match.awayTeam, coach: match.awayCoach }"
+              :right-side="viewerRightSide(match.homeCoach, match.awayCoach)"
               :clock="phase(match)" score-mode="vs">
               <template #actions><button class="sf-btn primary" type="button" @click="spectateFork(match.gameId)">{{ $t('lmBlades.spectate.spectate') }}</button></template>
             </LmResultCard>
@@ -367,7 +385,7 @@ onBeforeUnmount(() => {
                 <span class="hm-cap">({{ group.matches.length }})</span>
               </div>
               <LmResultCard v-for="(match, matchIndex) in group.matches" :key="match.id"
-                :home="lmSide(match, 0)" :away="lmSide(match, 1)" :clock="phase(match)" :score-mode="lmHideScores ? 'hidden' : 'score'"
+                :home="lmSide(match, 0)" :away="lmSide(match, 1)" :right-side="viewerRightSide(team(match, 0)?.coach, team(match, 1)?.coach)" :clock="phase(match)" :score-mode="lmHideScores ? 'hidden' : 'score'"
                 :data-tour="groupIndex === 0 && matchIndex === 0 ? 'spectate-phase' : undefined" :coach-tour="groupIndex === 0 && matchIndex === 0 ? 'spectate-coach' : undefined">
                 <template #actions><button class="sf-btn primary" type="button" :data-tour="groupIndex === 0 && matchIndex === 0 ? 'spectate-button' : undefined" @click="spectate(match.id)">{{ $t('lmBlades.spectate.spectate') }}</button></template>
               </LmResultCard>
@@ -448,13 +466,14 @@ onBeforeUnmount(() => {
         <div v-if="forkStatus" class="list-status">{{ forkStatus }}</div>
         <div v-else class="rows">
           <!-- Owner 10-01: the fork's /games feed carries no race, TV or score - crests fall back to initials,
-               the race/TV lines are omitted and the centre keeps its truthful "vs". -->
+               the race/TV lines are omitted and the centre keeps its truthful "vs". Owner 12-02: the viewer's team (else
+               the home team) right (forkSlots). -->
           <article v-for="match in forkGames" :key="match.gameId" class="game-row">
             <div class="row-team home">
-              <span class="row-logo logo-fallback" aria-hidden="true">{{ initials(match.homeTeam) }}</span>
+              <span class="row-logo logo-fallback" aria-hidden="true">{{ initials(forkSlots(match).left.name) }}</span>
               <span class="row-text">
-                <strong class="row-name">{{ match.homeTeam || '—' }}</strong>
-                <small class="row-meta row-coach">{{ match.homeCoach || '—' }}</small>
+                <strong class="row-name">{{ forkSlots(match).left.name || '—' }}</strong>
+                <small class="row-meta row-coach">{{ forkSlots(match).left.coach || '—' }}</small>
               </span>
             </div>
             <div class="row-centre">
@@ -463,10 +482,10 @@ onBeforeUnmount(() => {
             </div>
             <div class="row-right">
               <div class="row-team away">
-                <span class="row-logo logo-fallback" aria-hidden="true">{{ initials(match.awayTeam) }}</span>
+                <span class="row-logo logo-fallback" aria-hidden="true">{{ initials(forkSlots(match).right.name) }}</span>
                 <span class="row-text">
-                  <strong class="row-name">{{ match.awayTeam || '—' }}</strong>
-                  <small class="row-meta row-coach">{{ match.awayCoach || '—' }}</small>
+                  <strong class="row-name">{{ forkSlots(match).right.name || '—' }}</strong>
+                  <small class="row-meta row-coach">{{ forkSlots(match).right.coach || '—' }}</small>
                 </span>
               </div>
               <button class="bevel spectate-button" type="button" @click="spectateFork(match.gameId)"><DisplayCaps :text="$t('spectateBrowser.gameList.spectate')" /></button>
@@ -483,31 +502,34 @@ onBeforeUnmount(() => {
         <div v-else-if="filteredMatches.length === 0" class="list-status">{{ $t('spectateBrowser.gameList.noLiveGamesMatch') }}</div>
         <div v-else class="rows">
           <template v-for="(group, groupIndex) in groupedMatches" :key="group.key">
+          <!-- Owner 12-02 ("Right side becomes the default Home position"; Sol 12-02): the viewer's team when the viewer
+               coaches one, else the home team (teams[0]), in the right box (liveSlots); the score reads left - right.
+               Each crest keeps its team's kit. The row-team home / away classes are the box positions. -->
           <h3 class="competition-heading" :data-tour="groupIndex === 0 ? 'spectate-league' : undefined" :title="group.label">{{ group.label }} <span class="competition-count">{{ group.matches.length }}</span></h3>
           <article v-for="(match, matchIndex) in group.matches" :key="match.id" class="game-row">
             <div class="row-team home">
-              <img v-if="crest(team(match, 0)?.race, 'home')" class="row-logo" :src="crest(team(match, 0)?.race, 'home')!" alt="" />
-              <span v-else class="row-logo logo-fallback" aria-hidden="true">{{ initials(team(match, 0)?.name) }}</span>
+              <img v-if="crest(team(match, liveSlots(match).left)?.race, kitOf(liveSlots(match).left))" class="row-logo" :src="crest(team(match, liveSlots(match).left)?.race, kitOf(liveSlots(match).left))!" alt="" />
+              <span v-else class="row-logo logo-fallback" aria-hidden="true">{{ initials(team(match, liveSlots(match).left)?.name) }}</span>
               <span class="row-text">
-                <strong class="row-name">{{ team(match, 0)?.name || '—' }}</strong>
-                <small :data-tour="groupIndex === 0 && matchIndex === 0 ? 'spectate-coach' : undefined" class="row-meta row-coach">{{ team(match, 0)?.coach || '—' }}</small>
-                <small v-if="team(match, 0)?.race" class="row-meta row-race">{{ team(match, 0)?.race }}</small>
-                <small v-if="formatTeamValue(team(match, 0)?.tv)" class="row-meta row-tv">{{ formatTeamValue(team(match, 0)?.tv) }}</small>
+                <strong class="row-name">{{ team(match, liveSlots(match).left)?.name || '—' }}</strong>
+                <small :data-tour="groupIndex === 0 && matchIndex === 0 ? 'spectate-coach' : undefined" class="row-meta row-coach">{{ team(match, liveSlots(match).left)?.coach || '—' }}</small>
+                <small v-if="team(match, liveSlots(match).left)?.race" class="row-meta row-race">{{ team(match, liveSlots(match).left)?.race }}</small>
+                <small v-if="formatTeamValue(team(match, liveSlots(match).left)?.tv)" class="row-meta row-tv">{{ formatTeamValue(team(match, liveSlots(match).left)?.tv) }}</small>
               </span>
             </div>
             <div class="row-centre">
               <span :data-tour="groupIndex === 0 && matchIndex === 0 ? 'spectate-phase' : undefined" class="row-phase">{{ phase(match) }}</span>
-              <span class="row-score"><span class="row-score-n">{{ team(match, 0)?.score ?? 0 }}</span><span class="row-score-dash">&ndash;</span><span class="row-score-n">{{ team(match, 1)?.score ?? 0 }}</span></span>
+              <span class="row-score"><span class="row-score-n">{{ team(match, liveSlots(match).left)?.score ?? 0 }}</span><span class="row-score-dash">&ndash;</span><span class="row-score-n">{{ team(match, liveSlots(match).right)?.score ?? 0 }}</span></span>
             </div>
             <div class="row-right">
               <div class="row-team away">
-                <img v-if="crest(team(match, 1)?.race, 'away')" class="row-logo" :src="crest(team(match, 1)?.race, 'away')!" alt="" />
-                <span v-else class="row-logo logo-fallback" aria-hidden="true">{{ initials(team(match, 1)?.name) }}</span>
+                <img v-if="crest(team(match, liveSlots(match).right)?.race, kitOf(liveSlots(match).right))" class="row-logo" :src="crest(team(match, liveSlots(match).right)?.race, kitOf(liveSlots(match).right))!" alt="" />
+                <span v-else class="row-logo logo-fallback" aria-hidden="true">{{ initials(team(match, liveSlots(match).right)?.name) }}</span>
                 <span class="row-text">
-                  <strong class="row-name">{{ team(match, 1)?.name || '—' }}</strong>
-                  <small class="row-meta row-coach">{{ team(match, 1)?.coach || '—' }}</small>
-                  <small v-if="team(match, 1)?.race" class="row-meta row-race">{{ team(match, 1)?.race }}</small>
-                  <small v-if="formatTeamValue(team(match, 1)?.tv)" class="row-meta row-tv">{{ formatTeamValue(team(match, 1)?.tv) }}</small>
+                  <strong class="row-name">{{ team(match, liveSlots(match).right)?.name || '—' }}</strong>
+                  <small class="row-meta row-coach">{{ team(match, liveSlots(match).right)?.coach || '—' }}</small>
+                  <small v-if="team(match, liveSlots(match).right)?.race" class="row-meta row-race">{{ team(match, liveSlots(match).right)?.race }}</small>
+                  <small v-if="formatTeamValue(team(match, liveSlots(match).right)?.tv)" class="row-meta row-tv">{{ formatTeamValue(team(match, liveSlots(match).right)?.tv) }}</small>
                 </span>
               </div>
               <button class="bevel spectate-button" type="button" :data-tour="groupIndex === 0 && matchIndex === 0 ? 'spectate-button' : undefined" @click="spectate(match.id)"><DisplayCaps :text="$t('spectateBrowser.gameList.spectate')" /></button>
@@ -515,16 +537,17 @@ onBeforeUnmount(() => {
           </article>
           </template>
         </div>
-        <!-- Owner 10-06 (client walkthrough): no live games to point at - a static EXAMPLE row, same classes. -->
+        <!-- Owner 10-06 (client walkthrough): no live games to point at - a static EXAMPLE row, same classes. Owner 12-02:
+             the home team (Riverside Reavers) on the right, as in the live rows. -->
         <div v-if="tourExample && (browserStatus || filteredMatches.length === 0)" class="rows tour-example" data-testid="spectate-tour-example">
           <h3 class="competition-heading" data-tour="spectate-league">{{ $t('spectateBrowser.gameList.exampleLeague') }} <span class="competition-count">{{ $t('spectateBrowser.gameList.example') }}</span></h3>
           <div class="game-row" role="article" :aria-label="$t('spectateBrowser.gameList.exampleLiveGame')">
             <div class="row-team home">
-              <span class="row-logo logo-fallback" aria-hidden="true">{{ initials('Riverside Reavers') }}</span>
+              <span class="row-logo logo-fallback" aria-hidden="true">{{ initials('Ironjaw Krumpaz') }}</span>
               <span class="row-text">
-                <strong class="row-name">{{ $t('spectateBrowser.gameList.riversideReavers') }}</strong>
-                <small class="row-meta row-coach" data-tour="spectate-coach">{{ $t('spectateBrowser.gameList.examplecoach') }}</small>
-                <small class="row-meta row-race">{{ $t('spectateBrowser.gameList.human') }}</small>
+                <strong class="row-name">{{ $t('spectateBrowser.gameList.ironjawKrumpaz') }}</strong>
+                <small class="row-meta row-coach" data-tour="spectate-coach">{{ $t('spectateBrowser.gameList.anothercoach') }}</small>
+                <small class="row-meta row-race">{{ $t('spectateBrowser.gameList.orc') }}</small>
               </span>
             </div>
             <div class="row-centre">
@@ -533,11 +556,11 @@ onBeforeUnmount(() => {
             </div>
             <div class="row-right">
               <div class="row-team away">
-                <span class="row-logo logo-fallback" aria-hidden="true">{{ initials('Ironjaw Krumpaz') }}</span>
+                <span class="row-logo logo-fallback" aria-hidden="true">{{ initials('Riverside Reavers') }}</span>
                 <span class="row-text">
-                  <strong class="row-name">{{ $t('spectateBrowser.gameList.ironjawKrumpaz') }}</strong>
-                  <small class="row-meta row-coach">{{ $t('spectateBrowser.gameList.anothercoach') }}</small>
-                  <small class="row-meta row-race">{{ $t('spectateBrowser.gameList.orc') }}</small>
+                  <strong class="row-name">{{ $t('spectateBrowser.gameList.riversideReavers') }}</strong>
+                  <small class="row-meta row-coach">{{ $t('spectateBrowser.gameList.examplecoach') }}</small>
+                  <small class="row-meta row-race">{{ $t('spectateBrowser.gameList.human') }}</small>
                 </span>
               </div>
               <button class="bevel spectate-button" type="button" data-tour="spectate-button" disabled :title="$t('spectateBrowser.gameList.example')"><DisplayCaps :text="$t('spectateBrowser.gameList.spectate')" /></button>

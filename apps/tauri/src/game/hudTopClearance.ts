@@ -143,7 +143,8 @@ export function measureHudTopDom(
   const hostRect = host.getBoundingClientRect();
   const boxes: HudTopBox[] = [];
   const elements: HTMLElement[] = [];
-  for (const [id, selector] of [['coach-home', '.coach-panel.home'], ['coach-away', '.coach-panel.away']] as const) {
+  // Owner 12-02: the plate ids name the SCREEN slot (left / right plate), whichever team sits there.
+  for (const [id, selector] of [['coach-home', '.coach-panel.slot-left'], ['coach-away', '.coach-panel.slot-right']] as const) {
     const el = host.querySelector<HTMLElement>(selector);
     if (!el || !el.getClientRects().length) continue;
     elements.push(el);

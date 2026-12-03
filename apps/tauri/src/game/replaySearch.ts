@@ -25,6 +25,8 @@ export interface ReplayRowTeam {
   race?: string;
   tv?: number;
   teamId?: number;
+  /** owner 12-02: the team's real side in the match, when the source says (FUMBBL lists the home team as team1) */
+  side?: 'home' | 'away';
 }
 
 export interface ReplayRow {
@@ -147,8 +149,8 @@ export function parseMatchGet(payload: unknown): ReplayRow | null {
     replayId: Number.isSafeInteger(replayId) && replayId > 0 ? replayId : 0,
     when: `${String(m.date ?? '')} ${String(m.time ?? '')}`.trim(),
     division: typeof m.division === 'string' && m.division ? m.division : undefined,
-    left: matchTeam(t1),
-    right: matchTeam(t2),
+    left: { ...matchTeam(t1), side: 'home' },
+    right: { ...matchTeam(t2), side: 'away' },
     score: { left: Number(t1.score ?? 0) || 0, right: Number(t2.score ?? 0) || 0 },
   };
 }
@@ -161,8 +163,9 @@ export function rowFromRecent(match: FumbblRecentMatch, coach: string): ReplayRo
     replayId: match.replayId,
     when: match.when,
     division: match.division,
-    left: { name: match.myTeam, coach: match.myCoach || coach, race: match.myRace, tv: match.myTv, teamId: match.myTeamId },
-    right: { name: match.opponentTeam, coach: match.opponentCoach, race: match.opponentRace, tv: match.opponentTv },
+    left: { name: match.myTeam, coach: match.myCoach || coach, race: match.myRace, tv: match.myTv, teamId: match.myTeamId, side: match.mySide },
+    right: { name: match.opponentTeam, coach: match.opponentCoach, race: match.opponentRace, tv: match.opponentTv,
+      side: match.mySide ? (match.mySide === 'home' ? 'away' : 'home') : undefined },
     score: { left: match.myScore, right: match.opponentScore },
   };
 }
@@ -719,6 +722,48 @@ export function maskRow(row: Pick<ReplayRow, 'score'>, hide: boolean): { score: 
   return { score: row.score, result: resultLetter(row.score.left, row.score.right) };
 }
 
+/** A row as the lists DRAW it (owner 12-02 "Right side becomes the default Home position"; Sol 12-02 P2): the viewer's
+ *  team on the right when the viewer coached one of the two teams (the searched coach is not special), else the real
+ *  home team, else (sides unknown) the row's first team. Score and W/L/D are read from the drawn pair: the score left -
+ *  right, the result for the RIGHT team. */
+export interface RowDisplay {
+  left: ReplayRowTeam | null;
+  right: ReplayRowTeam;
+  score: { left: number; right: number } | null;
+  result: 'W' | 'L' | 'D' | null;
+}
+export function displayRow(row: Pick<ReplayRow, 'left' | 'right' | 'score'>, viewerCoach: string, hide: boolean): RowDisplay {
+  const masked = maskRow(row, hide);
+  const me = viewerCoach.trim().toLowerCase();
+  const coachOf = (team: ReplayRowTeam | null) => (team?.coach ?? '').trim().toLowerCase();
+  const other = row.right;
+  const rightIsFirst = !other
+    || (me ? coachOf(row.left) === me : false)
+    || (!(me && coachOf(other) === me) && other.side !== 'home');
+  if (rightIsFirst) {
+    return {
+      left: other,
+      right: row.left,
+      score: masked.score ? { left: masked.score.right, right: masked.score.left } : null,
+      result: masked.result,
+    };
+  }
+  const flipped = masked.result === 'W' ? 'L' : masked.result === 'L' ? 'W' : masked.result;
+  return { left: row.left, right: other, score: masked.score, result: flipped };
+}
+
+/** The results table's two team column headings (i18n keys), true for EVERY drawn row (owner 12-02, Yularen on Sol
+ *  12-02 r2 P3): Opponent / You when the viewer coached the right team in every row; Away / Home when every row draws
+ *  the real away team left and the real home team right; otherwise the neutral Team / Team - never "Home" over a real
+ *  away team. */
+export function teamColumnHeads(drawn: readonly RowDisplay[], viewerCoach: string): [string, string] {
+  const me = viewerCoach.trim().toLowerCase();
+  const mine = (team: ReplayRowTeam | null) => !!me && (team?.coach ?? '').trim().toLowerCase() === me;
+  if (drawn.length && drawn.every((d) => mine(d.right))) return ['lmBlades.replay.opponent', 'lmBlades.replay.you'];
+  if (drawn.every((d) => d.right.side === 'home' && (!d.left || d.left.side === 'away'))) return ['lmBlades.replay.away', 'lmBlades.replay.home'];
+  return ['lmBlades.replay.team', 'lmBlades.replay.team'];
+}
+
 // ---- one search's lifetime: a hard timeout, and abort on supersede ----
 
 export const REPLAY_SEARCH_TIMEOUT_MS = 15_000;
@@ -760,7 +805,9 @@ export function enrichRowFromMatch(row: ReplayRow, match: ReplayRow | null): Rep
   const fill = (side: ReplayRowTeam): ReplayRowTeam => {
     const src = side.teamId && match.right!.teamId === side.teamId ? match.right! : side.teamId && match.left.teamId === side.teamId ? match.left : null;
     if (!src) return side;
-    return { ...side, name: side.name || src.name, coach: side.coach || src.coach, race: side.race ?? src.race, tv: side.tv ?? src.tv };
+    // Sol 12-02 r2: the native side comes along too (a league schedule may list the away team first), so the lists
+    // draw the viewer / home team on the right and each crest in its own kit
+    return { ...side, name: side.name || src.name, coach: side.coach || src.coach, race: side.race ?? src.race, tv: side.tv ?? src.tv, side: side.side ?? src.side };
   };
   const out: ReplayRow = { ...row, left: fill(row.left), right: fill(row.right) };
   if (!out.replayId && match.replayId) { out.replayId = match.replayId; delete out.replayLookup; }

@@ -4600,6 +4600,7 @@
   "lmBlades.group.other": "其他",
   "lmBlades.group.inLeague": "{name}（联赛）",
   "lmBlades.replay.team": "球队",
+  "lmBlades.replay.you": "你",
   "lmBlades.replay.opponent": "对手",
   "settings.controlLayer.legend": "操作层",
   "settings.controlLayer.label": "操作",

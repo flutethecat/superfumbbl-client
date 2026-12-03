@@ -25,6 +25,7 @@ import {
 } from '../game/postGameProjection';
 import { ACTION_ROLL_GROUP_LABEL, actionRollName } from '../game/actionRollNames';
 import { $t, terms } from '../i18n';
+import { rightSideTeam, sideSlots } from '../game/viewSides';
 
 export type MvpRoll = { phase: 'awaiting' | 'cycling' | 'landed' | 'none'; display: string };
 
@@ -56,6 +57,11 @@ const stats = computed(() => props.snapshot.endGameStats);
 // "selecting MVP" surface) kept its empty MVP list, zero SPP and old stats for good. Read through the SNAPSHOT prop,
 // which the view replaces on every model update.
 const pg = computed(() => postGamePublic(props.snapshot.game)!);
+/** Owner 12-02 ("Right side becomes the default Home position"; viewSides.ts): the team-vs-team rows put the local
+ *  coach's own team on the RIGHT, else (spectator, replay) the real home team. Team colours stay with the team. */
+const pgSlots = computed(() => sideSlots(rightSideTeam(props.localSide)));
+/** CSS `order` of a side's card in the three-column result / statistics rows (left 0, middle 1, right 2). */
+const pgOrder = (side: Side) => ({ order: side === pgSlots.value.left ? 0 : 2 });
 const pgStatRows = computed(() => gameStatRows(props.snapshot.game, props.snapshot.tallies));
 const pgMvpConceded = computed(() => mvpConcededSides(props.snapshot.game, props.snapshot.endGameStats));
 const roll = computed<{ home: MvpRoll; away: MvpRoll }>(() => props.mvpRoll ?? {
@@ -78,12 +84,12 @@ function pgTabLeaving(el: Element): void { el.setAttribute('inert', ''); }
 watch(postGamePhase, (next, prev) => {
   pgTabMotion.value = PG_TAB_ORDER.indexOf(next) >= PG_TAB_ORDER.indexOf(prev) ? 'pg-tab-fwd' : 'pg-tab-back';
 }, { flush: 'sync' });
-// Owner 09-17: the Dice tab opens its own PANE (an overlay with an X): distributions left, the likelihood graphs
-// top right, fun facts bottom right. A header selector picks whose distributions fill the left column.
+// Owner 09-17: the Dice pane opens as an overlay with an X: distributions left, the likelihood graphs top right,
+// fun facts bottom right. A header selector picks whose distributions fill the left column.
 const diceModalOpen = ref(false);
 const diceSide = ref<Side>('home');
-/** Owner 11-05: a third header tab shows BOTH teams side by side - Likelihood on top, distributions below (home left,
- *  blue; away right, red). Fun facts stay in the one-team view. */
+/** Owner 11-05: a third header tab shows BOTH teams side by side - Likelihood on top, distributions below (home blue,
+ *  away red). Owner 12-02: the right-side team (pgSlots) is the right column. Fun facts stay in the one-team view. */
 const diceBoth = ref(false);
 const selectedRosterTeam = ref<Side>(props.defaultRosterSide);
 watch(() => props.snapshot.key, () => {
@@ -132,9 +138,9 @@ const pgDice = computed(() => ({
 }));
 const pgDiceNote = computed(() => pgDiceCoverage(props.snapshot));
 const pgDiceSelected = computed(() => (diceSide.value === 'home' ? pgDice.value.home : pgDice.value.away));
-/** The columns the pane draws: the selected team, or both (home first). */
+/** The columns the pane draws: the selected team, or both (owner 12-02: the right-side team on the right). */
 const diceCols = computed(() => (diceBoth.value
-  ? [{ side: 'home' as Side, data: pgDice.value.home }, { side: 'away' as Side, data: pgDice.value.away }]
+  ? [pgSlots.value.left, pgSlots.value.right].map((side) => ({ side, data: side === 'home' ? pgDice.value.home : pgDice.value.away }))
   : [{ side: diceSide.value, data: pgDiceSelected.value }]));
 const dedFansMod = (mod: number) => (mod > 0 ? '+' + mod : String(mod));
 
@@ -438,7 +444,8 @@ defineExpose({ openDice: () => { diceModalOpen.value = true; } });
              NEW game starts. Owner 09-23: Return to Menu lives in the exit bar under the tab card (slot). -->
       </header>
       <section class="pg-result">
-        <div class="pg-team pg-bevel" :class="{ winner: pg.winner === pg.home }">
+        <!-- Owner 12-02: the right-side team's card sits on the right (pgSlots; grid `order`), the score reads left - right. -->
+        <div class="pg-team pg-bevel" data-side="home" :style="pgOrder('home')" :class="{ winner: pg.winner === pg.home }">
           <img v-if="pg.home.logo" :src="pg.home.logo" alt="" />
           <div class="pg-team-name">{{ pg.home.team }}</div>
           <div class="pg-team-coach">{{ pg.home.coach }}</div>
@@ -450,10 +457,10 @@ defineExpose({ openDice: () => { diceModalOpen.value = true; } });
           </div>
         </div>
         <!-- Owner 09-15: no verdict line under the score — the winner card's highlight already says it. -->
-        <div class="pg-scoreline pg-bevel" :title="pg.draw ? $t('cards.postGamePanel.draw') : $t('cards.postGamePanel.p0Wins', { p0: pg.winner?.team })">
-          <div class="pg-score">{{ pg.home.score }}<span>–</span>{{ pg.away.score }}</div>
+        <div class="pg-scoreline pg-bevel" style="order: 1" :title="pg.draw ? $t('cards.postGamePanel.draw') : $t('cards.postGamePanel.p0Wins', { p0: pg.winner?.team })">
+          <div class="pg-score">{{ pg[pgSlots.left].score }}<span>–</span>{{ pg[pgSlots.right].score }}</div>
         </div>
-        <div class="pg-team pg-bevel" :class="{ winner: pg.winner === pg.away }">
+        <div class="pg-team pg-bevel" data-side="away" :style="pgOrder('away')" :class="{ winner: pg.winner === pg.away }">
           <img v-if="pg.away.logo" :src="pg.away.logo" alt="" />
           <div class="pg-team-name">{{ pg.away.team }}</div>
           <div class="pg-team-coach">{{ pg.away.coach }}</div>
@@ -492,9 +499,9 @@ defineExpose({ openDice: () => { diceModalOpen.value = true; } });
         <!-- Owner 10-10: each team column is the roster pane's team header (PostGameRoster pinned to the team, no rows,
              no team switch) over the awarded player's portrait card(s). A player is listed ONCE: the 10-09 roster row is
              gone from this tab and the card carries its injury / LVL badge and the player's value. -->
-        <div v-for="side in [pg.home, pg.away]" :key="side.which" class="pg-mvp-team" :data-side="side.which">
+        <div v-for="side in [pg[pgSlots.left], pg[pgSlots.right]]" :key="side.which" class="pg-mvp-team" :data-side="side.which">
           <PostGameRoster class="pg-mvp-roster" :side="side.which" :switcher="false" :teams="pg" :portrait="portrait" :local-side="localSide"
-            :skill-mode="skillMode" :icon-style="iconStyle" :only-ids="PG_MVP_NO_ROWS" :innate-toggle="side.which === 'away'">
+            :skill-mode="skillMode" :icon-style="iconStyle" :only-ids="PG_MVP_NO_ROWS" :innate-toggle="side.which === pgSlots.right">
             <template #status>
               <template v-if="roll[side.which].phase === 'cycling' || side.mvps.length" />
               <p v-else-if="roll[side.which].phase === 'none'" class="pg-mvp-none">{{ pgMvpConceded[side.which] ? $t('cards.postGamePanel.noMvpConceded') : $t('cards.postGamePanel.noMvpAwarded') }}</p>
@@ -547,15 +554,15 @@ defineExpose({ openDice: () => { diceModalOpen.value = true; } });
       <section v-else-if="postGamePhase === 'stats'" class="pg-stats">
         <!-- Owner 09-14: three lifted columns; the side is read from the header bevel (crest + side edge), not a name. -->
         <div class="pg-stats-cols">
-          <div class="pg-stat-col pg-bevel" data-side="home">
+          <div class="pg-stat-col pg-bevel" data-side="home" :style="pgOrder('home')">
             <div class="pg-stat-col-head"><img v-if="pg.home.logo" :src="pg.home.logo" :alt="pg.home.team" /><span v-else class="pg-stat-col-side">{{ $t('cards.postGamePanel.home') }}</span></div>
             <div v-for="row in pgStatRows" :key="row.key" class="pg-stat-cell pg-h" :data-lead="row.homeLead">{{ row.home }}</div>
           </div>
-          <div class="pg-stat-col pg-bevel" data-side="label">
+          <div class="pg-stat-col pg-bevel" data-side="label" style="order: 1">
             <div class="pg-stat-col-head"></div>
             <div v-for="row in pgStatRows" :key="row.key" class="pg-stat-cell pg-stat-label">{{ row.label }}</div>
           </div>
-          <div class="pg-stat-col pg-bevel" data-side="away">
+          <div class="pg-stat-col pg-bevel" data-side="away" :style="pgOrder('away')">
             <div class="pg-stat-col-head"><img v-if="pg.away.logo" :src="pg.away.logo" :alt="pg.away.team" /><span v-else class="pg-stat-col-side">{{ $t('cards.postGamePanel.away') }}</span></div>
             <div v-for="row in pgStatRows" :key="row.key" class="pg-stat-cell pg-a" :data-lead="row.awayLead">{{ row.away }}</div>
           </div>
@@ -589,7 +596,7 @@ defineExpose({ openDice: () => { diceModalOpen.value = true; } });
             </span>
             <!-- Owner 09-17 (r3): a coach selector in the header picks whose distributions fill the left column. -->
             <div class="pg-dice-switch" role="tablist" :aria-label="$t('cards.postGamePanel.pgDiceModal.diceDistributionCoach')">
-              <button v-for="side in [pgDice.home, pgDice.away]" :key="side.team" type="button" role="tab" :data-side="side === pgDice.home ? 'home' : 'away'" :aria-selected="!diceBoth && diceSide === (side === pgDice.home ? 'home' : 'away')" @click="diceSide = side === pgDice.home ? 'home' : 'away'; diceBoth = false">
+              <button v-for="side in [pgDice[pgSlots.left], pgDice[pgSlots.right]]" :key="side.team" type="button" role="tab" :data-side="side === pgDice.home ? 'home' : 'away'" :aria-selected="!diceBoth && diceSide === (side === pgDice.home ? 'home' : 'away')" @click="diceSide = side === pgDice.home ? 'home' : 'away'; diceBoth = false">
                 <img v-if="side.logo" :src="side.logo" alt="" /><span>{{ side.team }}</span>
               </button>
               <!-- Owner 11-05: both teams side by side -->
@@ -1251,7 +1258,7 @@ defineExpose({ openDice: () => { diceModalOpen.value = true; } });
 .pg-dice-grid { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: clamp(420px, 34vw, 800px) minmax(0, 1fr); /* owner 11-05: a wider distributions column - bigger charts, better spacing */ gap: 0.75em 1.5em; padding: 0.75em 1em 0.9em; }
 .pg-dice-left { min-height: 0; overflow: auto; padding-right: 6px; }
 .pg-dice-cols.pg-dice-cols-charts { grid-template-columns: 1fr; gap: 0 1.5em; }
-/* Owner 11-05: the Both view - Likelihood on top, the distributions below, home left (blue) and away right (red). */
+/* Owner 11-05: the Both view - Likelihood on top, the distributions below (home blue, away red; owner 12-02: the right-side team on the right). */
 
 .pg-dice-grid[data-view='both'] { grid-template-columns: minmax(0, 1fr); grid-template-rows: max-content max-content; overflow-y: auto; } /* Sol r4: one scrolling stack, so the distributions are always reachable below Likelihood on a small window */
 .pg-dice-grid[data-view='both'] > .pg-dice-left, .pg-dice-grid[data-view='both'] > .pg-dice-right, .pg-dice-grid[data-view='both'] .pg-dice-right-top { overflow: visible; min-height: auto; }

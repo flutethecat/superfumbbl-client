@@ -59,12 +59,15 @@
   border-radius: 2px;
   box-shadow: 0 3px 0 var(--sf-panel-drop), 0 6px 14px var(--sf-discord-drop), inset 0 1px 0 var(--sf-panel-hi);
 }
-/* the seat accent bar on the outer edge (home left, away right), as in the League Manager band */
-.sf-lm.lm-game .pitch-host .coach-panel.home.ui-panel {
-  box-shadow: 0 3px 0 var(--sf-panel-drop), 0 6px 14px var(--sf-discord-drop), inset 0 1px 0 var(--sf-panel-hi), inset 4px 0 0 var(--sf-seat-home);
+/* the seat accent bar on the outer edge (left plate left, right plate right), as in the League Manager band. Owner
+   12-02: the edge follows the screen slot, the colour the team (--lmg-team-seat). */
+.sf-lm.lm-game .pitch-host .coach-panel.home { --lmg-team-seat: var(--sf-seat-home); }
+.sf-lm.lm-game .pitch-host .coach-panel.away { --lmg-team-seat: var(--sf-seat-away); }
+.sf-lm.lm-game .pitch-host .coach-panel.slot-left.ui-panel {
+  box-shadow: 0 3px 0 var(--sf-panel-drop), 0 6px 14px var(--sf-discord-drop), inset 0 1px 0 var(--sf-panel-hi), inset 4px 0 0 var(--lmg-team-seat);
 }
-.sf-lm.lm-game .pitch-host .coach-panel.away.ui-panel {
-  box-shadow: 0 3px 0 var(--sf-panel-drop), 0 6px 14px var(--sf-discord-drop), inset 0 1px 0 var(--sf-panel-hi), inset -4px 0 0 var(--sf-seat-away);
+.sf-lm.lm-game .pitch-host .coach-panel.slot-right.ui-panel {
+  box-shadow: 0 3px 0 var(--sf-panel-drop), 0 6px 14px var(--sf-discord-drop), inset 0 1px 0 var(--sf-panel-hi), inset -4px 0 0 var(--lmg-team-seat);
 }
 /* the coach on the move: the whole frame takes the seat colour */
 .sf-lm.lm-game .pitch-host .coach-panel.home.ui-panel[data-playing='true'] { border-color: var(--sf-seat-home); }
@@ -92,8 +95,9 @@
   border-radius: 2px;
   text-shadow: none;
 }
-.sf-lm.lm-game .pitch-host .coach-panel.home .team-title { color: var(--sf-seat-home); box-shadow: inset 2px 0 0 var(--sf-seat-home); }
-.sf-lm.lm-game .pitch-host .coach-panel.away .team-title { color: var(--sf-seat-away); box-shadow: inset -2px 0 0 var(--sf-seat-away); }
+.sf-lm.lm-game .pitch-host .coach-panel .team-title { color: var(--lmg-team-seat); }
+.sf-lm.lm-game .pitch-host .coach-panel.slot-left .team-title { box-shadow: inset 2px 0 0 var(--lmg-team-seat); }
+.sf-lm.lm-game .pitch-host .coach-panel.slot-right .team-title { box-shadow: inset -2px 0 0 var(--lmg-team-seat); }
 
 /* resources: a sunken well of League Manager chips; the quantity is the .sf-count badge on the primary */
 .sf-lm.lm-game .pitch-host .coach-panel .inducements {
@@ -132,8 +136,8 @@
 .sf-lm.lm-game .pitch-host .coach-panel.home .active-indicator { background: var(--lmg-seat-home-fill); }
 .sf-lm.lm-game .pitch-host .coach-panel.away .active-indicator { background: var(--lmg-seat-away-fill); }
 .sf-lm.lm-game .pitch-host .coach-panel .active-indicator { box-shadow: var(--sf-bevel), 0 3px 0 var(--sf-panel-drop); }
-.sf-lm.lm-game .pitch-host .coach-panel.home .active-indicator { border-radius: 0 2px 2px 0; }
-.sf-lm.lm-game .pitch-host .coach-panel.away .active-indicator { border-radius: 2px 0 0 2px; }
+.sf-lm.lm-game .pitch-host .coach-panel.slot-left .active-indicator { border-radius: 0 2px 2px 0; }
+.sf-lm.lm-game .pitch-host .coach-panel.slot-right .active-indicator { border-radius: 2px 0 0 2px; }
 .sf-lm.lm-game .pitch-host .coach-panel .active-label {
   font-family: var(--sf-band-font);
   letter-spacing: .06em;
@@ -162,8 +166,8 @@
   border-color: var(--sf-panel-line);
   box-shadow: inset 0 1px 0 var(--sf-panel-hi), 0 3px 0 var(--sf-panel-drop);
 }
-.sf-lm.lm-game .pitch-host .coach-panel .coach-corner-counts[data-side='home'] { border-radius: 0 2px 2px 0; }
-.sf-lm.lm-game .pitch-host .coach-panel .coach-corner-counts[data-side='away'] { border-radius: 2px 0 0 2px; }
+.sf-lm.lm-game .pitch-host .coach-panel .coach-corner-counts[data-edge='left'] { border-radius: 0 2px 2px 0; }
+.sf-lm.lm-game .pitch-host .coach-panel .coach-corner-counts[data-edge='right'] { border-radius: 2px 0 0 2px; }
 .sf-lm.lm-game .pitch-host .coach-panel .coach-corner-counts .ccc-n { color: var(--ui-text); text-shadow: none; }
 .sf-lm.lm-game .pitch-host .coach-panel .coach-corner-counts .ccc-label { letter-spacing: .06em; color: var(--lmg-caption); text-shadow: none; }
 .sf-lm.lm-game .pitch-host .coach-panel .coach-corner-counts .ccc-row[data-kind='out'] .ccc-label { color: var(--ui-danger); }
@@ -211,8 +215,11 @@
   background: var(--ui-surface-2);
   border-color: var(--sf-panel-line);
 }
-.sf-lm.lm-game .pitch-host .hud-center.scoreboard .sb-turn.home[data-active='false'] { box-shadow: var(--sf-bevel), inset 3px 0 0 var(--sf-seat-home); }
-.sf-lm.lm-game .pitch-host .hud-center.scoreboard .sb-turn.away[data-active='false'] { box-shadow: var(--sf-bevel), inset -3px 0 0 var(--sf-seat-away); }
+/* Owner 12-02: the seat bar sits on the pill's outer edge (left / right slot) in its team's colour. */
+.sf-lm.lm-game .pitch-host .hud-center.scoreboard .sb-turn.home { --lmg-team-seat: var(--sf-seat-home); }
+.sf-lm.lm-game .pitch-host .hud-center.scoreboard .sb-turn.away { --lmg-team-seat: var(--sf-seat-away); }
+.sf-lm.lm-game .pitch-host .hud-center.scoreboard .sb-turn.slot-left[data-active='false'] { box-shadow: var(--sf-bevel), inset 3px 0 0 var(--lmg-team-seat); }
+.sf-lm.lm-game .pitch-host .hud-center.scoreboard .sb-turn.slot-right[data-active='false'] { box-shadow: var(--sf-bevel), inset -3px 0 0 var(--lmg-team-seat); }
 .sf-lm.lm-game .pitch-host .hud-center.scoreboard .sb-turn[data-active='true'] { opacity: 1; filter: none; color: var(--lmg-on-seat); }
 .sf-lm.lm-game .pitch-host .hud-center.scoreboard .sb-turn.home[data-active='true'] {
   background: var(--lmg-seat-home-fill);

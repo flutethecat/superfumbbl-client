@@ -11,7 +11,7 @@ import { jnlpEntryError, readJnlpFile, routeJnlpRequest } from '../game/jnlpRout
 import { fetch as tauriFetch } from '@tauri-apps/plugin-http';
 import { recentTeamCapNote } from '../game/fumbblRecentMatches';
 import {
-  REPLAY_SEARCH_RESOLVERS, REPLAY_SEARCH_TIMEOUT_MS, ReplaySearchTimeout, enrichLeagueRows, maskRow, normalizeQuery, replayIdRow, resolveReplayId, runReplaySearch, searchGroup, withSearchTimeout,
+  REPLAY_SEARCH_RESOLVERS, REPLAY_SEARCH_TIMEOUT_MS, ReplaySearchTimeout, displayRow, enrichLeagueRows, normalizeQuery, teamColumnHeads, replayIdRow, resolveReplayId, runReplaySearch, searchGroup, withSearchTimeout,
   type AbortableFetch, type FumbblGroup, type ReplayRow, type ReplaySearchResult,
   searchNoticeText,
 } from '../game/replaySearch';
@@ -229,9 +229,19 @@ async function openDetails(row: ReplayRow): Promise<void> {
 }
 function closeDetails(): void { detailsRow.value = null; detailsSnapshot.value = null; }
 function onDetailsKey(event: KeyboardEvent): void { if (event.key === 'Escape') closeDetails(); }
-function detailsSide(row: ReplayRow, snapshot: PostGameSnapshot): 'home' | 'away' {
-  return snapshot.game.teamHome.teamId === String(row.left.teamId ?? '') ? 'home' : 'away';
+/** Sol 12-02 P2: the viewer's side in a Details snapshot comes from the snapshot's own coaches for EVERY entry (never
+ *  from a row's left / right order, which a match-id lookup fills home first): the local FUMBBL coach on the home or
+ *  the away team; null when neither. */
+function viewerSideOf(snapshot: PostGameSnapshot): 'home' | 'away' | null {
+  const me = settings.coach.trim().toLowerCase();
+  if (!me) return null;
+  const coachOf = (team: unknown) => String((team as { coach?: unknown } | undefined)?.coach ?? '').trim().toLowerCase();
+  if (coachOf(snapshot.game?.teamHome) === me) return 'home';
+  if (coachOf(snapshot.game?.teamAway) === me) return 'away';
+  return null;
 }
+/** A row as the lists draw it: the viewer's team (else the home team) on the right (replaySearch displayRow). */
+function shown(row: ReplayRow) { return displayRow(row, settings.coach, hideScores.value); }
 
 // ---- replay file import (unchanged) ----
 const localError = ref('');
@@ -315,13 +325,16 @@ function rowDate(row: ReplayRow): string {
   return Number.isNaN(date.valueOf()) ? row.when : date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 }
 /** Owner 11-03 (Sol r1): result rows carry the same race tints as the cards (game/teamTone.ts). */
-function rowTone(row: ReplayRow): Record<string, string> { return { '--lm-tone-home': teamTone(row.left), '--lm-tone-away': teamTone(row.right) }; }
+function rowTone(row: ReplayRow): Record<string, string> {
+  const d = shown(row); // Sol 12-02 P3: each tint end is the team drawn on that side
+  return { '--lm-tone-left': teamTone(d.left), '--lm-tone-right': teamTone(d.right) };
+}
 /** Owner 11-03: the Competition column only when some row has one (a coach search carries none); the team columns take its room. */
-/** Sol r2: own / coach searches put the searched coach's team on the LEFT whatever side it played (replaySearch.ts
- *  rowFromRecent; FUMBBL's recent-match list carries no home / away), so those columns read Team / Opponent. Match,
- *  league and replay-id rows keep the match's own home / away order. */
-const coachOriented = computed(() => search.result?.kind === 'own' || search.result?.kind === 'coach');
 const showCompetition = computed(() => rows.value.some((row) => !!row.division));
+/** Owner 12-02 (Yularen's call on Sol 12-02 r2 P3): the team column headings name what is under them in EVERY row -
+ *  Opponent / You when the viewer coached a team in every row; Away / Home when every row draws the real away team left
+ *  and the real home team right; otherwise the neutral Team / Team (never "Home" over a real away team). */
+const teamHeadKeys = computed(() => teamColumnHeads(rows.value.map(shown), settings.coach));
 function miniCrest(race: string | undefined, side: 'home' | 'away'): string | null { return race ? teamLogoUrl({ race, side }) : null; }
 function miniInitials(name: string | undefined): string {
   const words = (name ?? '').trim().split(/\s+/).filter(Boolean);
@@ -368,27 +381,14 @@ watch(watched, () => { void nextTick(fitWatched); });
 onBeforeUnmount(() => { watchedResize?.disconnect(); });
 function watchedRow(w: PostGameSummary): ReplayRow {
   const id = Number(w.gameId);
-  return { ...replayIdRow(id), key: `watched-${id}`, left: { name: w.home.name, coach: w.home.coach, race: w.home.race || undefined }, right: { name: w.away.name, coach: w.away.coach, race: w.away.race || undefined } };
+  return { ...replayIdRow(id), key: `watched-${id}`, left: { name: w.home.name, coach: w.home.coach, race: w.home.race || undefined, side: 'home' }, right: { name: w.away.name, coach: w.away.coach, race: w.away.race || undefined, side: 'away' } };
 }
-/** Sol r3: the side the LOCAL coach played in a cached game, from the snapshot's own teams (never from a row's
- *  left / right order): their FUMBBL coach name on the home or the away team; null when it is neither, or not a
- *  played game. Watched rows carry no team ids, so the search rows' detailsSide() cannot answer for them. */
-function localSideOf(snapshot: PostGameSnapshot): 'home' | 'away' | null {
-  const me = settings.coach.trim().toLowerCase();
-  if (snapshot.seat !== 'play' || !me) return null;
-  const coachOf = (team: unknown) => String((team as { coach?: unknown } | undefined)?.coach ?? '').trim().toLowerCase();
-  if (coachOf(snapshot.game?.teamHome) === me) return 'home';
-  if (coachOf(snapshot.game?.teamAway) === me) return 'away';
-  return null;
+/** The Details popup's sides (Modern and Retro, every entry): the viewer from the snapshot's coaches (Sol 12-02 P2). */
+function lmLocalSide(_row: ReplayRow, snapshot: PostGameSnapshot): 'home' | 'away' | null {
+  return viewerSideOf(snapshot);
 }
-/** The Modern Details popup's sides: watched rows resolve the local side from the snapshot; search rows keep the
- *  Retro rule (detailsSide by the row's team id). */
-function lmLocalSide(row: ReplayRow, snapshot: PostGameSnapshot): 'home' | 'away' | null {
-  if (row.key.startsWith('watched-')) return localSideOf(snapshot);
-  return snapshot.seat === 'play' ? detailsSide(row, snapshot) : null;
-}
-function lmRosterSide(row: ReplayRow, snapshot: PostGameSnapshot): 'home' | 'away' {
-  return row.key.startsWith('watched-') ? localSideOf(snapshot) ?? 'home' : detailsSide(row, snapshot);
+function lmRosterSide(_row: ReplayRow, snapshot: PostGameSnapshot): 'home' | 'away' {
+  return viewerSideOf(snapshot) ?? 'home';
 }
 function watchedSeat(w: PostGameSummary): string {
   return w.seat === 'play' ? t('lmBlades.replay.seatPlayed') : w.seat === 'spectate' ? t('lmBlades.replay.seatSpectated') : t('lmBlades.replay.seatReplayed');
@@ -449,9 +449,11 @@ onMounted(() => { void refreshDetailsKeys(); }); // owner 10-06: nothing is sear
             <thead>
               <tr>
                 <th scope="col" class="lm-col-date">{{ $t('lmBlades.replay.date') }}</th>
-                <th scope="col">{{ coachOriented ? $t('lmBlades.replay.team') : $t('lmBlades.replay.home') }}</th>
+                <!-- Owner 12-02 ("Right side becomes the default Home position"; Sol 12-02): the viewer's team (else the
+                     home team) on the right; the score reads left - right (replaySearch displayRow). -->
+                <th scope="col">{{ $t(teamHeadKeys[0]) }}</th>
                 <th scope="col" class="lm-num lm-col-score">{{ $t('lmBlades.score') }}</th>
-                <th scope="col">{{ coachOriented ? $t('lmBlades.replay.opponent') : $t('lmBlades.replay.away') }}</th>
+                <th scope="col">{{ $t(teamHeadKeys[1]) }}</th>
                 <th v-if="showCompetition" scope="col" class="lm-col-comp">{{ $t('lmBlades.replay.competition') }}</th>
                 <th scope="col" class="lm-col-act"><span class="visually-hidden">{{ $t('lmBlades.replay.actions') }}</span></th>
               </tr>
@@ -459,12 +461,12 @@ onMounted(() => { void refreshDetailsKeys(); }); // owner 10-06: nothing is sear
             <tbody>
               <tr v-for="row in rows" :key="row.key" class="lm-tinted-row" :data-kind="search.result?.kind" :style="rowTone(row)">
                 <td class="lm-date" :title="rowWhen(row).abs">{{ rowDate(row) }}</td>
-                <td><span class="lm-team-cell"><img v-if="miniCrest(row.left.race, 'home')" class="lm-mini" :src="miniCrest(row.left.race, 'home')!" alt="" /><span v-else class="lm-mini" aria-hidden="true">{{ miniInitials(row.left.name) }}</span><span class="lm-team-text"><span class="lm-team-name" :title="row.left.name">{{ row.left.name }}</span><span v-if="row.left.coach" class="lm-team-coach">{{ row.left.coach }}</span></span></span></td>
+                <td><span v-if="shown(row).left" class="lm-team-cell"><img v-if="miniCrest(shown(row).left!.race, shown(row).left!.side ?? 'away')" class="lm-mini" :src="miniCrest(shown(row).left!.race, shown(row).left!.side ?? 'away')!" alt="" /><span v-else class="lm-mini" aria-hidden="true">{{ miniInitials(shown(row).left!.name) }}</span><span class="lm-team-text"><span class="lm-team-name" :title="shown(row).left!.name">{{ shown(row).left!.name }}</span><span v-if="shown(row).left!.coach" class="lm-team-coach">{{ shown(row).left!.coach }}</span></span></span><span v-else class="lm-muted">—</span></td>
                 <td class="lm-num">
-                  <span v-if="maskRow(row, hideScores).score" class="lm-small-score">{{ maskRow(row, hideScores).score!.left }}<span class="lm-dash" aria-hidden="true">&ndash;</span>{{ maskRow(row, hideScores).score!.right }}</span>
+                  <span v-if="shown(row).score" class="lm-small-score">{{ shown(row).score!.left }}<span class="lm-dash" aria-hidden="true">&ndash;</span>{{ shown(row).score!.right }}</span>
                   <span v-else class="lm-small-score" data-hidden="true">{{ row.score ? '?–?' : $t('lmBlades.vs') }}</span>
                 </td>
-                <td><span v-if="row.right" class="lm-team-cell"><img v-if="miniCrest(row.right.race, 'away')" class="lm-mini" :src="miniCrest(row.right.race, 'away')!" alt="" /><span v-else class="lm-mini" aria-hidden="true">{{ miniInitials(row.right.name) }}</span><span class="lm-team-text"><span class="lm-team-name" :title="row.right.name">{{ row.right.name }}</span><span v-if="row.right.coach" class="lm-team-coach">{{ row.right.coach }}</span></span></span><span v-else class="lm-muted">—</span></td>
+                <td><span class="lm-team-cell"><img v-if="miniCrest(shown(row).right.race, shown(row).right.side ?? 'home')" class="lm-mini" :src="miniCrest(shown(row).right.race, shown(row).right.side ?? 'home')!" alt="" /><span v-else class="lm-mini" aria-hidden="true">{{ miniInitials(shown(row).right.name) }}</span><span class="lm-team-text"><span class="lm-team-name" :title="shown(row).right.name">{{ shown(row).right.name }}</span><span v-if="shown(row).right.coach" class="lm-team-coach">{{ shown(row).right.coach }}</span></span></span></td>
                 <td v-if="showCompetition"><span v-if="row.division" class="sf-chip lm-chip-clip" data-tone="info" :title="row.division">{{ row.division }}</span></td>
                 <td class="lm-end">
                   <span class="lm-actions">
@@ -606,10 +608,10 @@ onMounted(() => { void refreshDetailsKeys(); }); // owner 10-06: nothing is sear
             :key="row.key"
             class="search-row-item"
             :data-kind="search.result?.kind"
-            :left="row.left"
-            :right="row.right"
-            :score="maskRow(row, hideScores).score"
-            :result="maskRow(row, hideScores).result"
+            :left="shown(row).left"
+            :right="shown(row).right"
+            :score="shown(row).score"
+            :result="shown(row).result"
           >
             <template #actions>
               <div class="row-actions">
@@ -656,7 +658,7 @@ onMounted(() => { void refreshDetailsKeys(); }); // owner 10-06: nothing is sear
              as in a live game: Modern puts the game view's .sf-lm.lm-game root on it, Retro adds nothing. -->
         <div class="details-body" :class="lmGameRootClass(settings)">
           <p v-if="detailsLoading" class="note">{{ $t('replayLauncher.detailsModal.loading') }}</p>
-          <PostGamePanel v-else-if="detailsSnapshot" :snapshot="detailsSnapshot" embedded :default-roster-side="detailsSide(detailsRow, detailsSnapshot)" :local-side="detailsSnapshot.seat === 'play' ? detailsSide(detailsRow, detailsSnapshot) : null" :skill-mode="settings.skillDisplay === 'markings' ? 'markings' : 'icons'" />
+          <PostGamePanel v-else-if="detailsSnapshot" :snapshot="detailsSnapshot" embedded :default-roster-side="lmRosterSide(detailsRow, detailsSnapshot)" :local-side="lmLocalSide(detailsRow, detailsSnapshot)" :skill-mode="settings.skillDisplay === 'markings' ? 'markings' : 'icons'" />
           <div v-else class="details-missing">
             <p class="note">{{ $t('replayLauncher.detailsModal.noDetailsStoredFor') }}</p>
             <small>{{ $t('replayLauncher.detailsModal.detailsAreKeptFor') }}</small>

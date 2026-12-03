@@ -157,12 +157,13 @@
   container-type: inline-size; box-sizing: border-box; position: relative; min-width: 0;
   border: 2px solid var(--sf-panel-line); border-radius: 2px; box-shadow: var(--sf-bevel), 0 3px 0 var(--sf-panel-drop);
   background:
-    linear-gradient(135deg, color-mix(in srgb, var(--lm-tone-home, var(--sf-panel-line)) 35%, transparent) 0%, transparent 48%, transparent 52%, color-mix(in srgb, var(--lm-tone-away, var(--sf-panel-line)) 35%, transparent) 100%),
+    linear-gradient(135deg, color-mix(in srgb, var(--lm-tone-left, var(--sf-panel-line)) 35%, transparent) 0%, transparent 48%, transparent 52%, color-mix(in srgb, var(--lm-tone-right, var(--sf-panel-line)) 35%, transparent) 100%),
     linear-gradient(var(--sf-panel-top), var(--sf-panel-bottom)), var(--ui-surface);
 }
 .sf-lm .lm-card-grid { display: grid; grid-template-columns: minmax(0, 1fr) 150px minmax(0, 1fr) minmax(130px, auto); align-items: center; gap: 14px; padding: 12px 16px; }
 .sf-lm .lm-card-team { display: flex; align-items: center; gap: 14px; min-width: 0; }
-.sf-lm .lm-card-team.away { flex-direction: row-reverse; text-align: right; }
+/* owner 12-02: the right box mirrors (placement by slot; the team is data-side) */
+.sf-lm .lm-card-team.slot-right { flex-direction: row-reverse; text-align: right; }
 .sf-lm .lm-crest { flex: none; box-sizing: border-box; width: 56px; height: 56px; object-fit: contain; image-rendering: pixelated; }
 .sf-lm .lm-initials { display: inline-flex; align-items: center; justify-content: center; font: 18px var(--font-heading); color: var(--ui-text); background: color-mix(in srgb, var(--ui-surface-2) 80%, transparent); border: 2px solid var(--sf-panel-line); border-radius: 2px; }
 .sf-lm .lm-who { display: grid; gap: 2px; min-width: 0; }
@@ -171,7 +172,7 @@
 .sf-lm .lm-coach { font-size: 14px; color: var(--ui-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Owner 11-04: coach line = rank badge, name, CR (the away side mirrors it) */
 .sf-lm .lm-coach-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.sf-lm .lm-card-team.away .lm-coach-line { flex-direction: row-reverse; }
+.sf-lm .lm-card-team.slot-right .lm-coach-line { flex-direction: row-reverse; }
 .sf-lm .lm-coach-line .lm-coach { min-width: 0; }
 .sf-lm .lm-coach-badge { flex: none; width: 22px; height: 22px; object-fit: contain; }
 .sf-lm .lm-coach-badge[data-retro="true"] { image-rendering: pixelated; }
@@ -205,7 +206,7 @@
 }
 @container (max-width: 460px) {
   .sf-lm .lm-card-grid, .sf-lm .lm-card[data-size="sm"] .lm-card-grid { grid-template-columns: minmax(0, 1fr); }
-  .sf-lm .lm-card-team.away { flex-direction: row; text-align: left; }
+  .sf-lm .lm-card-team.slot-right { flex-direction: row; text-align: left; }
   .sf-lm .lm-centre { align-items: flex-start; }
   .sf-lm .lm-card-actions { justify-content: flex-start; }
 }
@@ -222,7 +223,7 @@
   background: var(--ui-surface-2); border-bottom: 2px solid var(--sf-panel-line); white-space: nowrap; }
 .sf-lm .lm-table td { padding: 9px 12px; vertical-align: middle; border-bottom: 1px solid var(--sf-panel-line); }
 .sf-lm .lm-table tbody tr.lm-tinted-row {
-  background: linear-gradient(90deg, color-mix(in srgb, var(--lm-tone-home, var(--sf-panel-line)) 35%, transparent) 0%, transparent 40%, transparent 60%, color-mix(in srgb, var(--lm-tone-away, var(--sf-panel-line)) 35%, transparent) 100%);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--lm-tone-left, var(--sf-panel-line)) 35%, transparent) 0%, transparent 40%, transparent 60%, color-mix(in srgb, var(--lm-tone-right, var(--sf-panel-line)) 35%, transparent) 100%);
 }
 .sf-lm .lm-table tbody tr:hover td { background: color-mix(in srgb, var(--ui-hover) 50%, transparent); }
 .sf-lm .lm-table .lm-num { text-align: center; white-space: nowrap; }

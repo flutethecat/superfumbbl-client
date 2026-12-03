@@ -95,6 +95,7 @@ import { createPaneFollower, paneAtBottom } from '../game/paneFollow';
 import { bindBallOutCue, modernScatterCue, modernThrowOrigin } from '../game/ballOutView';
 import CoachCornerCounts from '../components/CoachCornerCounts.vue';
 import { teamBoxCounts } from '../game/dugoutCounts';
+import { mySideFrom, rightSideTeam, sideSlots } from '../game/viewSides';
 import QuickBarButton from '../components/QuickBarButton.vue';
 import ConnectionQualityIcon from '../components/ConnectionQualityIcon.vue';
 import QuickBarPopTip from '../components/QuickBarPopTip.vue';
@@ -1328,7 +1329,7 @@ const logTextStyle = computed(() => ({
 }));
 
 // Owner 2026-07-03: the quick config-bar sits UNDER the top-left coach panel and
-// matches its WIDTH. Measured from `.coach-panel.home` on mount + on layout
+// matches its WIDTH. Measured from `.coach-panel.slot-left` on mount + on layout
 // changes; the bar wraps its buttons to fit (flex-wrap). Null (no game yet) →
 // the CSS fallback position applies.
 const topPanelBox = ref<{ left: number; bottom: number; width: number } | null>(null);
@@ -1352,7 +1353,7 @@ const playerCardDockBottom = ref<number | null>(null);
 // anchors the incoming-chat toast just below it.
 const leftStackBottom = ref<number | null>(null);
 function measureTopPanel() {
-  const el = document.querySelector('.coach-panel.home') as HTMLElement | null;
+  const el = document.querySelector('.coach-panel.slot-left') as HTMLElement | null;
   const host = pitchHost.value;
   if (!host) {
     topPanelBox.value = null;
@@ -1657,8 +1658,9 @@ function resetPanel(id: string) { delete settings.uiLayout[id]; }
 // every such element to the viewport on resize so it always stays fully visible (or,
 // if it is larger than the viewport, pinned to the top-left so it stays grabbable).
 const UI_PANEL_SELECTORS: Record<string, string> = {
-  'coach-home': '.coach-panel.home',
-  'coach-away': '.coach-panel.away',
+  // Owner 12-02: the coach plate layout ids name the SCREEN slot (left / right), whichever team sits there.
+  'coach-home': '.coach-panel.slot-left',
+  'coach-away': '.coach-panel.slot-right',
   scoreboard: '.hud-center.scoreboard',
   'config-bar': '.config-bar',
 };
@@ -6291,7 +6293,7 @@ const induceRevealHold = new UnderdogInducementRevealHold<InducementRevealSnapsh
 );
 watch(() => gameStore.state.inducementBuy?.seq, () => { induceBlade.value = 'inducements'; induceConfirmPending.value = false; });
 
-/** In play the local coach's team; in spectate the left/home team. */
+/** In play the local coach's team; in spectate the home team. */
 const induceMyTeam = computed(() => {
   const g = gameStore.game.value;
   if (!g) return null;
@@ -6363,8 +6365,8 @@ const inducePhaseOpen = computed(() => inducementsReadOnlyReview.value
 /** True only while I hold the live dialog — the only state in which I may send. */
 const induceCanAct = computed(() => !!gameStore.state.inducementBuy);
 
-// Owner 10-20/10-21: GAME-LOAD RANK PANEL - the match-up bar with both coaches' FUMBBL ranks (local left on a coach
-// seat, else home left), from the moment the game model arrives (the board loads behind its cover) until the first
+// Owner 10-20/10-21: GAME-LOAD RANK PANEL - the match-up bar with both coaches' FUMBBL ranks (owner 12-02: local RIGHT on a coach
+// seat, else home right), from the moment the game model arrives (the board loads behind its cover) until the first
 // interactive phase surfaces (spectate / replay: always at the start, a 6 s hold - owner 10-21); skipped while catching up like every splash; once per game per session (no re-show on
 // reconnect or replay seek). Never a latch: pointer-events none, a click / key dismisses it, a flat 20 s backstop
 // clears it regardless. Data: game/fumbblCoachProfile.ts (same session cache as the Play card, <= 6
@@ -6791,7 +6793,7 @@ function induceTeamForRole(role: InducementRole): InducementCardTeam | null {
     return role === induceMyRole.value ? induceMyTeam.value : induceOppTeam.value;
   }
   // Spectator/replay have no local seat. The current dialog identifies which field team owns
-  // this role; when that wire context is absent, retain stable home-left / away-right mapping.
+  // this role; when that wire context is absent, fall back to home = overdog, away = underdog.
   const dialog = g.dialogParameter as { teamId?: unknown; usesTreasury?: unknown } | undefined;
   const activeTeam = [g.teamHome, g.teamAway].find((team) => String(team.teamId) === String(dialog?.teamId ?? ''));
   if (activeTeam && typeof dialog?.usesTreasury === 'boolean') {
@@ -15983,7 +15985,7 @@ const TOUR_STEPS: TourStep[] = [
   { sel: '.config-bar', get text() { return $t('hud.tourSteps.quickBarSettingsTackle'); }, place: 'above' },
   { sel: '.director-btn', get text() { return $t('hud.tourSteps.autoDirectorAutoZoom'); }, place: 'above' },
   { sel: '.end-turn', get text() { return $t('hud.tourSteps.endTurnEndsThe'); }, place: 'below' },
-  { sel: '.coach-panel.home', get text() { return $t('hud.tourSteps.coachPanelsEachSide'); }, place: 'below' },
+  { sel: '.coach-panel.slot-left', get text() { return $t('hud.tourSteps.coachPanelsEachSide'); }, place: 'below' },
   { sel: '.tabs button[title="Log"]', get text() { return $t('hud.tourSteps.logThePlayBy'); }, place: 'above' },
   { sel: '.tabs button[title="Chat"]', get text() { return $t('hud.tourSteps.chatTalkWithThe'); }, place: 'above' },
   { sel: '.tabs button.roster-tab', get text() { return $t('hud.tourSteps.rosterBothTeamsFull'); }, place: 'above' },
@@ -16325,6 +16327,35 @@ const awayPanel = computed(() => panelFor('away'));
 // Owner 10-10: a player held on the pitch for his injury presentation is counted with the same rule the renderer draws by.
 const homeBoxCounts = computed(() => teamBoxCounts(gameStore.game.value, 'home', gameStore.state.injuryTokenHolds));
 const awayBoxCounts = computed(() => teamBoxCounts(gameStore.game.value, 'away', gameStore.state.injuryTokenHolds));
+// Owner 12-02 ("home teams are displayed on the right side of the scoreboard"; "Spectate sees the true value, local
+// player sees their own"): the scoreboard row's screen slots. Right = the seated coach's own team, else the real home
+// team (viewSides.ts). The coach plates, score, turn badges, prayer tags, RES/OUT tabs and resource chips follow it.
+const sbSlots = computed(() => sideSlots(rightSideTeam(mySideFrom(gameStore.myTeamIsHome.value, isPlayMode.value && gameStore.isPlaying.value))));
+const sbLeftPanel = computed(() => (sbSlots.value.left === 'home' ? homePanel.value : awayPanel.value));
+/** Sol 12-02: the penalty shootout's two teams in slot order (name, tally, win), the right-side team second. */
+const shootoutSlots = computed(() => {
+  const ps = visiblePenaltyShootout.value;
+  return [sbSlots.value.left, sbSlots.value.right].map((side) => ({
+    side,
+    name: ps ? (side === 'home' ? ps.homeName : ps.awayName) : '',
+    score: ps ? (side === 'home' ? ps.scoreHome : ps.scoreAway) : 0,
+    wins: ps ? (side === 'home') === ps.homeWins : false,
+  }));
+});
+const sbRightPanel = computed(() => (sbSlots.value.right === 'home' ? homePanel.value : awayPanel.value));
+/** The coach plates in slot order. `layoutId` keys the customize layout (settings.uiLayout) by SLOT: the historical
+ *  'coach-home' id is the left plate, 'coach-away' the right, so a moved plate keeps its place on screen. */
+const coachSlots = computed(() => (['left', 'right'] as const).flatMap((slot) => {
+  const side = sbSlots.value[slot];
+  const panel = side === 'home' ? homePanel.value : awayPanel.value;
+  if (!panel || inducePhaseOpen.value) return [];
+  return [{
+    slot, side, panel,
+    layoutId: slot === 'left' ? 'coach-home' as const : 'coach-away' as const,
+    prayers: side === 'home' ? homePrayers.value : awayPrayers.value,
+    box: side === 'home' ? homeBoxCounts.value : awayBoxCounts.value,
+  }];
+}));
 const passiveSkillDecisionText = computed(() => {
   const choice = gameStore.state.skillChoice;
   if (!choice) return '';
@@ -17390,6 +17421,7 @@ function confirmEndActivation() {
   const cancelsAction = !!endActConfirm.value?.cancels && !gameStore.gameplaySendUnanswered(); // i18n 10-23: a flag, not the (localised) label text
   // Owner 10-08: this Yes is the coach's one confirmation for the back-out. The store spends it only on the server's
   // confirmEndAction for this same Hypnotic Gaze activation (an unused gaze), so the coach is not asked a second time.
+  // Owner 11-30: likewise for this same Blitz End (StepInitSelecting / StepSelectBlitzTarget's own confirmation).
   if (endActConfirm.value) gameStore.noteEndActivationConfirmed();
   gameStore.retirePlanForConfirmedEnd(); // Astra 10-10: a plan paused under the prompt goes here - never before the answer, before the prompt closes (closing it wakes a paused plan), and quietly
   endActConfirm.value = null;
@@ -17851,21 +17883,24 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
         <ReplayControls v-if="props.mode === 'replay' || gameStore.spectatorReview.value.active" :review="gameStore.spectatorReview.value.controls"
           :result-entry="replayHasResult" @show-result="showReplayResult" />
         <!-- BB2-style HUD (owner 2026-07-02): coach corners + center cluster -->
-        <div v-if="homePanel && !inducePhaseOpen" class="coach-panel home ui-panel" :class="{ 'ui-customizing': settings.uiCustomize, 'ui-resizing': panelScaleResizeActive['coach-home'] }"
-          :data-playing="homePanel.playing" :style="customPanelStyle('coach-home')">
+        <!-- Owner 12-02: the coach plates sit by SCREEN SLOT (viewSides.ts): the right slot holds the right-side team (the
+             local coach's own team in play, the real home team when spectating or replaying), the left slot the other.
+             `home` / `away` stay the TEAM classes (seat colours); `slot-left` / `slot-right` carry the placement. -->
+        <div v-for="cs in coachSlots" :key="cs.slot" class="coach-panel ui-panel" :class="[cs.side, `slot-${cs.slot}`, { 'ui-customizing': settings.uiCustomize, 'ui-resizing': panelScaleResizeActive[cs.layoutId] }]"
+          :data-team="cs.side" :data-slot="cs.slot" :data-playing="cs.panel.playing" :style="customPanelStyle(cs.layoutId)">
           <template v-if="settings.uiCustomize">
-            <span class="ui-grip" :title="$t('hud.coachPanel.dragToMove')" @pointerdown="startPanelMove('coach-home', $event)">⠿</span>
-            <span class="ui-resizer" :title="$t('hud.coachPanel.dragToResize')" @pointerdown="startPanelResize('coach-home', $event)"></span>
-            <button class="ui-reset" :title="$t('hud.coachPanel.resetToDefault')" @click="resetPanel('coach-home')">↺</button>
+            <span class="ui-grip" :title="$t('hud.coachPanel.dragToMove')" @pointerdown="startPanelMove(cs.layoutId, $event)">⠿</span>
+            <span class="ui-resizer" :title="$t('hud.coachPanel.dragToResize')" @pointerdown="startPanelResize(cs.layoutId, $event)"></span>
+            <button class="ui-reset" :title="$t('hud.coachPanel.resetToDefault')" @click="resetPanel(cs.layoutId)">↺</button>
           </template>
           <div class="logo-col">
-            <img v-if="homePanel.logo" class="race-logo" :src="homePanel.logo" alt="" />
+            <img v-if="cs.panel.logo" class="race-logo" :src="cs.panel.logo" alt="" />
           </div>
           <div class="coach-lines">
-            <div class="coach-name">{{ homePanel.coach }}</div>
-            <div class="team-title">{{ homePanel.teamName }}</div>
-            <div v-if="homePanel.chips.length" class="inducements" :aria-label="$t('hud.coachPanel.teamResourcesAndInducements')">
-              <span v-for="(chip, chipIndex) in homePanel.chips" :key="`${chipIndex}:${chip.icon}:${chip.label}`" class="inducement" :data-pool="chip.pool" :data-chip="chip.icon === 're_roll' || chip.icon === 'apothecary' || chip.icon === CHEERING_FANS_CHIP_ICON ? chip.icon : 'inducement'" :title="chip.label">
+            <div class="coach-name">{{ cs.panel.coach }}</div>
+            <div class="team-title">{{ cs.panel.teamName }}</div>
+            <div v-if="cs.panel.chips.length" class="inducements" :aria-label="$t('hud.coachPanel.teamResourcesAndInducements')">
+              <span v-for="(chip, chipIndex) in cs.panel.chips" :key="`${chipIndex}:${chip.icon}:${chip.label}`" class="inducement" :data-pool="chip.pool" :data-chip="chip.icon === 're_roll' || chip.icon === 'apothecary' || chip.icon === CHEERING_FANS_CHIP_ICON ? chip.icon : 'inducement'" :title="chip.label">
                 <span v-if="chip.icon === CHEERING_FANS_CHIP_ICON" class="inducement-fans" aria-hidden="true">{{ $t('hud.coachPanel.fans') }}<br />+{{ chip.count }}</span>
                 <template v-else>
                   <img :src="resourceIcon(chip.icon)" alt="" />
@@ -17874,59 +17909,25 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
               </span>
             </div>
           </div>
-          <div class="active-indicator" role="status" :data-active="homePanel.playing"
-            :aria-hidden="!homePanel.playing"
-            :title="homePanel.playing ? $t('hud.coachPanel.thisCoachIsActivating') : $t('hud.coachPanel.thisCoachIsWaiting')">
+          <div class="active-indicator" role="status" :data-active="cs.panel.playing"
+            :aria-hidden="!cs.panel.playing"
+            :title="cs.panel.playing ? $t('hud.coachPanel.thisCoachIsActivating') : $t('hud.coachPanel.thisCoachIsWaiting')">
             <span class="active-label"><span><DisplayCaps :text="$t('hud.coachPanel.current')" /></span><span><DisplayCaps :text="$t('hud.coachPanel.player')" /></span></span>
           </div>
-          <div v-if="homePrayers.length" class="prayer-tag" role="list" :aria-label="$t('hud.coachPanel.prayersToNuffleIn')">
-            <div v-for="pr in homePrayers" :key="pr.name" class="prayer-tag-row" role="listitem" :title="pr.effect">
+          <div v-if="cs.prayers.length" class="prayer-tag" role="list" :aria-label="$t('hud.coachPanel.prayersToNuffleIn')">
+            <div v-for="pr in cs.prayers" :key="pr.name" class="prayer-tag-row" role="listitem" :title="pr.effect">
               <span class="prayer-tag-icon">{{ pr.icon }}</span><span class="prayer-tag-name">{{ sentenceCaseLine(pr.label) }}</span>
             </div>
           </div>
-          <CoachCornerCounts side="home" :reserves="homeBoxCounts.reserves" :out="homeBoxCounts.out" :notify="pushReportToast" />
+          <CoachCornerCounts :edge="cs.slot" :reserves="cs.box.reserves" :out="cs.box.out" :notify="pushReportToast" />
           <!-- owner 2026-07-04e: the per-coach turn number moved to the central
                scoreboard's bottom row (was a corner badge here) -->
-        </div>
-        <div v-if="awayPanel && !inducePhaseOpen" class="coach-panel away ui-panel" :class="{ 'ui-customizing': settings.uiCustomize, 'ui-resizing': panelScaleResizeActive['coach-away'] }"
-          :data-playing="awayPanel.playing" :style="customPanelStyle('coach-away')">
-          <template v-if="settings.uiCustomize">
-            <span class="ui-grip" :title="$t('hud.coachPanel.dragToMove')" @pointerdown="startPanelMove('coach-away', $event)">⠿</span>
-            <span class="ui-resizer" :title="$t('hud.coachPanel.dragToResize')" @pointerdown="startPanelResize('coach-away', $event)"></span>
-            <button class="ui-reset" :title="$t('hud.coachPanel.resetToDefault')" @click="resetPanel('coach-away')">↺</button>
-          </template>
-          <div class="logo-col">
-            <img v-if="awayPanel.logo" class="race-logo" :src="awayPanel.logo" alt="" />
-          </div>
-          <div class="coach-lines">
-            <div class="coach-name">{{ awayPanel.coach }}</div>
-            <div class="team-title">{{ awayPanel.teamName }}</div>
-            <div v-if="awayPanel.chips.length" class="inducements" :aria-label="$t('hud.coachPanel.teamResourcesAndInducements')">
-              <span v-for="(chip, chipIndex) in awayPanel.chips" :key="`${chipIndex}:${chip.icon}:${chip.label}`" class="inducement" :data-pool="chip.pool" :data-chip="chip.icon === 're_roll' || chip.icon === 'apothecary' || chip.icon === CHEERING_FANS_CHIP_ICON ? chip.icon : 'inducement'" :title="chip.label">
-                <span v-if="chip.icon === CHEERING_FANS_CHIP_ICON" class="inducement-fans" aria-hidden="true">{{ $t('hud.coachPanel.fans') }}<br />+{{ chip.count }}</span>
-                <template v-else>
-                  <img :src="resourceIcon(chip.icon)" alt="" />
-                  <b class="inducement-quantity">{{ chip.count }}</b>
-                </template>
-              </span>
-            </div>
-          </div>
-          <div class="active-indicator" role="status" :data-active="awayPanel.playing"
-            :aria-hidden="!awayPanel.playing"
-            :title="awayPanel.playing ? $t('hud.coachPanel.thisCoachIsActivating') : $t('hud.coachPanel.thisCoachIsWaiting')">
-            <span class="active-label"><span><DisplayCaps :text="$t('hud.coachPanel.current')" /></span><span><DisplayCaps :text="$t('hud.coachPanel.player')" /></span></span>
-          </div>
-          <div v-if="awayPrayers.length" class="prayer-tag" role="list" :aria-label="$t('hud.coachPanel.prayersToNuffleIn')">
-            <div v-for="pr in awayPrayers" :key="pr.name" class="prayer-tag-row" role="listitem" :title="pr.effect">
-              <span class="prayer-tag-icon">{{ pr.icon }}</span><span class="prayer-tag-name">{{ sentenceCaseLine(pr.label) }}</span>
-            </div>
-          </div>
-          <CoachCornerCounts side="away" :reserves="awayBoxCounts.reserves" :out="awayBoxCounts.out" :notify="pushReportToast" />
         </div>
 
         <!-- Owner 2026-07-04e: the central scoreboard is a single 2-row × 3-col
              unit — top: 1st Half | Score | Weather; bottom: HomeTurn badge |
-             local turn state | AwayTurn badge. The middle control exists only
+             local turn state | AwayTurn badge. Owner 12-02: the score and turn badges follow the coach plates' slots
+             (sbSlots: the right-side team on the right). The middle control exists only
              for a seated coach; spectators and replays leave that cell empty. -->
         <div v-if="hud" class="hud-center scoreboard ui-panel" :class="{ 'ui-customizing': settings.uiCustomize, 'ui-resizing': panelScaleResizeActive.scoreboard, 'flat-hud': settings.flatRender }"
           :style="customPanelStyle('scoreboard')">
@@ -17936,12 +17937,12 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
             <button class="ui-reset" :title="$t('hud.uiPanel.resetToDefault')" @click="resetPanel('scoreboard')">↺</button>
           </template>
           <span class="sb-cell sb-half">{{ gameOver ? endGamePhaseLabel : hud.half === 1 ? $t('hud.uiPanel.n1stHalf') : hud.half === 2 ? $t('hud.uiPanel.n2ndHalf') : hud.half === 0 ? $t('hud.uiPanel.preGame') : hud.half >= 3 ? $t('hud.uiPanel.overtime') : $t('hud.uiPanel.halfHalf', { half: hud.half }) }}</span>
-          <span class="sb-cell sb-score"><b class="score-home">{{ hud.scoreHome }}</b> – <b class="score-away">{{ hud.scoreAway }}</b></span>
+          <span class="sb-cell sb-score"><b :class="`score-${sbSlots.left}`">{{ sbSlots.left === 'home' ? hud.scoreHome : hud.scoreAway }}</b> – <b :class="`score-${sbSlots.right}`">{{ sbSlots.right === 'home' ? hud.scoreHome : hud.scoreAway }}</b></span>
           <span class="sb-cell sb-weather" :title="weatherEffect(hud.weather)">
             <small>{{ $t('hud.uiPanel.weather') }}</small><span aria-hidden="true">{{ hud.weatherIcon }}</span>
           </span>
-          <span class="sb-cell sb-turn home" :data-active="homePanel?.playing ?? false"
-            :title="$t('hud.uiPanel.p0TurnP1', { p0: homePanel?.coach ?? $t('hud.uiPanel.home'), p1: homePanel?.turnNr ?? 0 })">{{ $t('hud.uiPanel.turnP0', { p0: homePanel?.turnNr ?? 0 }) }}</span>
+          <span class="sb-cell sb-turn slot-left" :class="sbSlots.left" :data-active="sbLeftPanel?.playing ?? false"
+            :title="$t('hud.uiPanel.p0TurnP1', { p0: sbLeftPanel?.coach ?? (sbSlots.left === 'home' ? $t('hud.uiPanel.home') : $t('hud.uiPanel.away')), p1: sbLeftPanel?.turnNr ?? 0 })">{{ $t('hud.uiPanel.turnP0', { p0: sbLeftPanel?.turnNr ?? 0 }) }}</span>
           <button v-if="gameStore.isPlaying.value && !touchModeActive" class="sb-cell end-turn"
             :disabled="!gameStore.myTurn.value || endTurnUnavailableDuringReaction"
             :aria-disabled="highKickAnswerHeld || undefined"
@@ -17950,8 +17951,8 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
             :data-setup="endTurnButtonKind === 'confirmSetup'"
             :title="!gameStore.myTurn.value ? $t('hud.uiPanel.waitingForOpponent') : endTurnUnavailableDuringReaction ? $t('hud.uiPanel.endTurnUnavailableDuring') : highKickAnswerHeld ? $t('hud.highKickWaitingForLanding') : setupPhase ? $t('hud.uiPanel.confirmYourSetup') : $t('hud.uiPanel.endTheCurrentTurn')"
             @click="endTurn()">{{ endTurnButtonText }}<PadGlyph name="View" class="end-turn-glyph" /></button>
-          <span class="sb-cell sb-turn away" :data-active="awayPanel?.playing ?? false"
-            :title="$t('hud.uiPanel.p0TurnP1', { p0: awayPanel?.coach ?? $t('hud.uiPanel.away'), p1: awayPanel?.turnNr ?? 0 })">{{ $t('hud.uiPanel.turnP0', { p0: awayPanel?.turnNr ?? 0 }) }}</span>
+          <span class="sb-cell sb-turn slot-right" :class="sbSlots.right" :data-active="sbRightPanel?.playing ?? false"
+            :title="$t('hud.uiPanel.p0TurnP1', { p0: sbRightPanel?.coach ?? (sbSlots.right === 'home' ? $t('hud.uiPanel.home') : $t('hud.uiPanel.away')), p1: sbRightPanel?.turnNr ?? 0 })">{{ $t('hud.uiPanel.turnP0', { p0: sbRightPanel?.turnNr ?? 0 }) }}</span>
           <!-- Owner 10-13: pitch flip badge, hangs under the scoreboard (moves/scales with it); counted by the HUD clearance. -->
           <span v-if="settings.pitchFlipped" class="pitch-flip-badge" data-panel-overhang
             :title="$t('hud.uiPanel.thePitchViewIs')"
@@ -18207,8 +18208,9 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
 
             <template v-else-if="panelTab === 'roster' && settings.chatDockRosterTab && gameStore.game.value">
               <nav class="subtabs">
-                <button :data-active="rosterSide === 'home'" :title="gameStore.game.value.teamHome.teamName" @click="rosterSide = 'home'">{{ rosterTabLabel(gameStore.game.value.teamHome.teamName) }}</button>
-                <button :data-active="rosterSide === 'away'" :title="gameStore.game.value.teamAway.teamName" @click="rosterSide = 'away'">{{ rosterTabLabel(gameStore.game.value.teamAway.teamName) }}</button>
+                <!-- Sol 12-02: the right-side team's tab on the right (sbSlots), each tab its own team -->
+                <button v-for="tabSide in [sbSlots.left, sbSlots.right]" :key="tabSide" :data-side="tabSide" :data-active="rosterSide === tabSide"
+                  :title="(tabSide === 'home' ? gameStore.game.value.teamHome : gameStore.game.value.teamAway).teamName" @click="rosterSide = tabSide">{{ rosterTabLabel((tabSide === 'home' ? gameStore.game.value.teamHome : gameStore.game.value.teamAway).teamName) }}</button>
               </nav>
               <div class="roster">
                 <ul>
@@ -18335,17 +18337,20 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
              coach's team (per-recipient mirror). Copy = "Penalty Shootout" (owner 2026-07-13). -->
         <div v-if="visiblePenaltyShootout" class="penalty-shootout">
           <div class="ps-title">{{ $t('hud.penaltyShootout') }}</div>
+          <!-- Sol 12-02: names, tally and dice read left team - right team (sbSlots), each as a whole team unit -->
           <div class="ps-score">
-            <span class="ps-team" :class="{ 'ps-win': visiblePenaltyShootout.homeWins }">{{ visiblePenaltyShootout.homeName }}</span>
-            <span class="ps-tally">{{ visiblePenaltyShootout.scoreHome }}&nbsp;–&nbsp;{{ visiblePenaltyShootout.scoreAway }}</span>
-            <span class="ps-team" :class="{ 'ps-win': !visiblePenaltyShootout.homeWins }">{{ visiblePenaltyShootout.awayName }}</span>
+            <span v-for="(ps, psIndex) in shootoutSlots" :key="ps.side" class="ps-team" :data-side="ps.side" :class="{ 'ps-win': ps.wins }"
+              :style="{ order: psIndex === 0 ? 0 : 2 }">{{ ps.name }}</span>
+            <span class="ps-tally" style="order: 1">{{ shootoutSlots[0]!.score }}&nbsp;–&nbsp;{{ shootoutSlots[1]!.score }}</span>
           </div>
           <ol class="ps-rounds">
             <li v-for="(r, i) in visiblePenaltyShootout.rounds" :key="i" class="ps-round">
               <span class="ps-round-label">{{ r.label }}</span>
-              <D6Face class="ps-roll" :class="{ 'ps-roll-win': r.homeWon }" :value="r.home" :side="diceSideOfServerSide('home')" :label="$t('hud.homenameRolledHome', { homeName: visiblePenaltyShootout.homeName, home: r.home })" />
-              <span class="ps-vs">vs</span>
-              <D6Face class="ps-roll" :class="{ 'ps-roll-win': !r.homeWon }" :value="r.away" :side="diceSideOfServerSide('away')" :label="$t('hud.awaynameRolledAway', { awayName: visiblePenaltyShootout.awayName, away: r.away })" />
+              <template v-for="(ps, psIndex) in shootoutSlots" :key="ps.side">
+                <span v-if="psIndex === 1" class="ps-vs">vs</span>
+                <D6Face v-if="ps.side === 'home'" class="ps-roll" :class="{ 'ps-roll-win': r.homeWon }" :value="r.home" :side="diceSideOfServerSide('home')" :label="$t('hud.homenameRolledHome', { homeName: visiblePenaltyShootout.homeName, home: r.home })" />
+                <D6Face v-else class="ps-roll" :class="{ 'ps-roll-win': !r.homeWon }" :value="r.away" :side="diceSideOfServerSide('away')" :label="$t('hud.awaynameRolledAway', { awayName: visiblePenaltyShootout.awayName, away: r.away })" />
+              </template>
               <span class="ps-round-win">{{ r.homeWon ? visiblePenaltyShootout.homeName : visiblePenaltyShootout.awayName }}</span>
             </li>
           </ol>
@@ -18591,10 +18596,10 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
         </PitchConfirmationPanel>
 
         <!-- B8-3: fan-factor cinematic — a d3 per side, then the difference
-             splash "<coach> has +N fan factor over <coach>". -->
+             splash "<coach> has +N fan factor over <coach>". Owner 12-02: the right-side team's roll on the right (sbSlots). -->
         <div v-if="gameStore.state.fanFactorCine" class="fan-cine" :class="{ 'cine-hold': settings.clickDismissCinematics }">
           <div class="fan-rolls">
-            <div class="fan-side home" :data-leader="gameStore.state.fanFactorCine.leader === 'home'">
+            <div class="fan-side home" :style="{ order: sbSlots.left === 'home' ? 0 : 1 }" :data-leader="gameStore.state.fanFactorCine.leader === 'home'">
               <div class="fan-coach">{{ gameStore.state.fanFactorCine.homeCoach }}</div>
               <div class="wc-die d3">
                 <span v-for="(on, i) in pipPattern(gameStore.state.fanFactorCine.home.roll)" :key="i"
@@ -18602,7 +18607,7 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
               </div>
               <div class="fan-math">{{ $t('hud.fansFansRoll', { fans: gameStore.state.fanFactorCine.home.fans, roll: gameStore.state.fanFactorCine.home.roll }) }} <b>{{ gameStore.state.fanFactorCine.home.total }}</b></div>
             </div>
-            <div class="fan-side away" :data-leader="gameStore.state.fanFactorCine.leader === 'away'">
+            <div class="fan-side away" :style="{ order: sbSlots.left === 'away' ? 0 : 1 }" :data-leader="gameStore.state.fanFactorCine.leader === 'away'">
               <div class="fan-coach">{{ gameStore.state.fanFactorCine.awayCoach }}</div>
               <div class="wc-die d3">
                 <span v-for="(on, i) in pipPattern(gameStore.state.fanFactorCine.away.roll)" :key="i"
@@ -20773,10 +20778,14 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
 .coach-panel { transition: transform 0.35s cubic-bezier(0.34, 1.28, 0.64, 1); }
 /* UAT 08-23: the waiting coach recedes a further 15%; 09-02 raises both resting
    and active corner allocations by 10% while preserving their relative emphasis. */
-.coach-panel.home { --coach-panel-base-scale: 0.80784; left: 8px; transform: scale(0.80784); transform-origin: top left; border-left-color: var(--seat-home-mid); }
-.coach-panel.away { --coach-panel-base-scale: 0.80784; right: 8px; flex-direction: row-reverse; text-align: right; transform: scale(0.80784); transform-origin: top right; border-right-color: var(--seat-away-mid); }
-.coach-panel.home[data-playing='true'] { transform: scale(1.03488); }
-.coach-panel.away[data-playing='true'] { transform: scale(1.03488); }
+/* Owner 12-02: placement rides the SCREEN slot (.slot-left / .slot-right); the team class (.home / .away) only sets the
+   seat palette the slot rules read (--team-mid, --team-chrome-edge), so a team keeps its colour on either side. */
+.coach-panel.home { --team-mid: var(--seat-home-mid); --team-chrome-edge: #315f9a; }
+.coach-panel.away { --team-mid: var(--seat-away-mid); --team-chrome-edge: #97343a; }
+.coach-panel.slot-left { --coach-panel-base-scale: 0.80784; left: 8px; transform: scale(0.80784); transform-origin: top left; border-left-color: var(--team-mid); }
+.coach-panel.slot-right { --coach-panel-base-scale: 0.80784; right: 8px; flex-direction: row-reverse; text-align: right; transform: scale(0.80784); transform-origin: top right; border-right-color: var(--team-mid); }
+.coach-panel.slot-left[data-playing='true'] { transform: scale(1.03488); }
+.coach-panel.slot-right[data-playing='true'] { transform: scale(1.03488); }
 /* Bug 10-13: the playing scale above, for syncHudTopClearance (keep equal; hudTopClearance.test.ts checks it). */
 .coach-panel { --coach-panel-active-scale: 1.03488; }
 /* Plate text floors divide by --plate-text-scale so the DRAWN text keeps the minimum text size. --panel-scale is the
@@ -20791,10 +20800,10 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
   transform-origin: top center;
 }
 @media (max-width: 1000px) {
-  .coach-panel.home { --coach-panel-base-scale: 0.646272; transform: scale(0.646272); }
-  .coach-panel.away { --coach-panel-base-scale: 0.646272; transform: scale(0.646272); }
-  .coach-panel.home[data-playing='true'] { transform: scale(0.82368); }
-  .coach-panel.away[data-playing='true'] { transform: scale(0.82368); }
+  .coach-panel.slot-left { --coach-panel-base-scale: 0.646272; transform: scale(0.646272); }
+  .coach-panel.slot-right { --coach-panel-base-scale: 0.646272; transform: scale(0.646272); }
+  .coach-panel.slot-left[data-playing='true'] { transform: scale(0.82368); }
+  .coach-panel.slot-right[data-playing='true'] { transform: scale(0.82368); }
   .coach-panel { --coach-panel-active-scale: 0.82368; }
   .hud-center.scoreboard {
     transform: translateX(-50%) scale(0.8256);
@@ -20849,14 +20858,14 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
     transform var(--p-360) cubic-bezier(0.2, 0.9, 0.25, 1.18),
     opacity var(--p-180) ease;
 }
-.coach-panel.home .active-indicator {
+.coach-panel.slot-left .active-indicator {
   left: 100%;
   margin-left: 2px;
   border-radius: 0 3.75px 3.75px 0;
   transform: translateX(-40%) scaleX(0.16);
   transform-origin: left center;
 }
-.coach-panel.away .active-indicator {
+.coach-panel.slot-right .active-indicator {
   right: 100%;
   margin-right: 2px;
   border-radius: 3.75px 0 0 3.75px;
@@ -20864,14 +20873,14 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
   transform-origin: right center;
 }
 /* side-specific so it outranks the per-side resting transform above (same specificity would never slide in) */
-.coach-panel.home .active-indicator[data-active='true'],
-.coach-panel.away .active-indicator[data-active='true'],
+.coach-panel.slot-left .active-indicator[data-active='true'],
+.coach-panel.slot-right .active-indicator[data-active='true'],
 .active-indicator[data-active='true'] {
   transform: translateX(0) scaleX(1);
   opacity: 1;
 }
 /* Owner 09-06: PRAYERS TO NUFFLE tag — the orange prayer-banner language as a drawer under the panel's OTHER
-   bottom corner (home left / away right), one row per prayer, stacking DOWNWARD. Sits behind the panel body (z 0)
+   bottom corner (left plate left / right plate right), one row per prayer, stacking DOWNWARD. Sits behind the panel body (z 0)
    like the Current Player drawer. */
 .prayer-tag {
   position: absolute;
@@ -20883,8 +20892,8 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
   transform: translateY(calc(100% - 2px));
   pointer-events: auto;
 }
-.coach-panel.home .prayer-tag { left: 12px; align-items: flex-start; }
-.coach-panel.away .prayer-tag { right: 12px; align-items: flex-end; }
+.coach-panel.slot-left .prayer-tag { left: 12px; align-items: flex-start; }
+.coach-panel.slot-right .prayer-tag { right: 12px; align-items: flex-end; }
 .prayer-tag-row {
   display: flex;
   align-items: center;
@@ -20927,12 +20936,12 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
 /* Owner 10-22: the lead capitals (C, P) ran taller than the flag's tab; a touch smaller than the shared 1.25em lead
    so they fit the tab, this flag only - the DisplayCaps treatment elsewhere is unchanged. */
 .active-label :deep(.display-caps-lead) { font-size: 1.12em; }
-.coach-panel.home .active-label { text-align: left; align-items: flex-start; }
-.coach-panel.away .active-label { text-align: right; align-items: flex-end; }
+.coach-panel.slot-left .active-label { text-align: left; align-items: flex-start; }
+.coach-panel.slot-right .active-label { text-align: right; align-items: flex-end; }
 .coach-panel.home { --active-badge-color: var(--seat-home-bright); --active-badge-text: #eef5ff; }
 .coach-panel.away { --active-badge-color: var(--seat-away-bright); --active-badge-text: #fff2f3; }
 .coach-lines { display: flex; flex: 1; min-width: 0; max-width: 100%; flex-direction: column; gap: 3px; }
-.coach-panel.away .coach-lines { align-items: flex-end; }
+.coach-panel.slot-right .coach-lines { align-items: flex-end; }
 .coach-name {
   box-sizing: border-box;
   width: 100%;
@@ -20950,7 +20959,7 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
   overflow-wrap: anywhere;
   white-space: normal;
 }
-.coach-panel.away .coach-name { background: linear-gradient(270deg, #000c, #0006); }
+.coach-panel.slot-right .coach-name { background: linear-gradient(270deg, #000c, #0006); }
 .team-title {
   box-sizing: border-box;
   width: 100%;
@@ -20968,7 +20977,7 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
   white-space: normal;
   text-shadow: 0 1px 2px #000;
 }
-.coach-panel.away .team-title { background: linear-gradient(270deg, #000d, #0007); }
+.coach-panel.slot-right .team-title { background: linear-gradient(270deg, #000d, #0007); }
 /* Owner 2026-07-15: team NAMES carry the semantic HOME=blue / AWAY=red identity (matching .sb-score /
    .sb-turn / log talk), NOT the theme accent — the theme apply had made both read as the primary (red). */
 .coach-panel.home .team-title { color: var(--seat-home-text); }
@@ -20992,7 +21001,7 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
   background: #08090bc7;
   box-shadow: inset 0 2px 5px #000c, inset 0 0 0 1px #171a1f;
 }
-.coach-panel.away .inducements { justify-content: end; }
+.coach-panel.slot-right .inducements { justify-content: end; }
 .inducement {
   position: relative;
   display: grid;
@@ -21103,12 +21112,13 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
 .scoreboard:not(.flat-hud) .sb-half { grid-column: 1; grid-row: 1; }
 .scoreboard:not(.flat-hud) .sb-score { grid-column: 2; grid-row: 1; }
 .scoreboard:not(.flat-hud) .sb-weather { grid-column: 3; grid-row: 1; }
-.scoreboard:not(.flat-hud) .sb-turn.home { grid-column: 1; grid-row: 2; }
+.scoreboard:not(.flat-hud) .sb-turn.slot-left { grid-column: 1; grid-row: 2; }
 .scoreboard:not(.flat-hud) .end-turn { grid-column: 2; grid-row: 2; }
-.scoreboard:not(.flat-hud) .sb-turn.away { grid-column: 3; grid-row: 2; }
+.scoreboard:not(.flat-hud) .sb-turn.slot-right { grid-column: 3; grid-row: 2; }
 /* B2-18 (owner): center panel + weather +30%; half indicator bold/heavier */
 .sb-half { font-size: max(var(--ui-min-primary-text-size, 16px), 1.02rem); font-weight: 800; color: #d8d4c8; letter-spacing: 0.04em; }
-/* owner 2026-07-03 r6: HOME score BLUE (left), AWAY score RED (right) */
+/* owner 2026-07-03 r6: HOME score BLUE, AWAY score RED. Owner 12-02: the right-side team's score sits on the right
+   (sbSlots); the colour stays with the team. */
 .sb-score { font-size: max(var(--ui-min-primary-text-size, 16px), 1.5rem); font-weight: bold; color: #fff; gap: 6px; }
 .sb-score .score-home { color: var(--seat-home-text); }
 .sb-score .score-away { color: var(--seat-away-text); }
@@ -21193,11 +21203,11 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
   background: transparent;
   border: none;
 }
-.scoreboard.flat-hud .sb-turn.home { order: 1; }
+.scoreboard.flat-hud .sb-turn.slot-left { order: 1; }
 .scoreboard.flat-hud .sb-half { order: 2; }
 .scoreboard.flat-hud .sb-score { order: 3; }
 .scoreboard.flat-hud .sb-weather { order: 4; }
-.scoreboard.flat-hud .sb-turn.away { order: 5; }
+.scoreboard.flat-hud .sb-turn.slot-right { order: 5; }
 .scoreboard.flat-hud .end-turn { order: 6; }
 /* thin + readable over the pitch (no panel background behind them) */
 .scoreboard.flat-hud .sb-half,
@@ -26378,26 +26388,26 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
   border-bottom-color: #020304;
   border-radius: 5px 2px 5px 2px;
 }
+.pitch-host.hud-chrome .coach-panel.slot-left::after { left: 2px; }
+.pitch-host.hud-chrome .coach-panel.slot-right::after { right: 2px; }
 .pitch-host.hud-chrome .coach-panel.home::after {
-  left: 2px;
   background:
     linear-gradient(90deg, #07111d, #d8efff 35%, #4c9de0 62%, #09131f),
     linear-gradient(180deg, #28598f, #7bb9ff 45%, #1d4779);
   box-shadow: inset 1px 0 0 #e7f6ffff, inset -1px 0 0 #06101b, 0 0 5px var(--seat-home-text), 0 0 11px var(--seat-home-bright);
 }
 .pitch-host.hud-chrome .coach-panel.away::after {
-  right: 2px;
   background:
     linear-gradient(90deg, #1d080b, #ffe0e2 35%, #ed646d 62%, #1b070a),
     linear-gradient(180deg, #8f2b32, #ff7b82 45%, #791f27);
   box-shadow: inset 1px 0 0 #fff1f2ff, inset -1px 0 0 #1a0608, 0 0 5px var(--seat-away-text), 0 0 11px var(--seat-away-bright);
 }
-.pitch-host.hud-chrome .coach-panel.home {
-  border-left-color: #315f9a;
+.pitch-host.hud-chrome .coach-panel.slot-left {
+  border-left-color: var(--team-chrome-edge);
   border-top-color: #4d5967;
 }
-.pitch-host.hud-chrome .coach-panel.away {
-  border-right-color: #97343a;
+.pitch-host.hud-chrome .coach-panel.slot-right {
+  border-right-color: var(--team-chrome-edge);
   border-top-color: #4d5967;
 }
 .pitch-host.hud-chrome .logo-col {
@@ -26438,8 +26448,8 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
     repeating-linear-gradient(0deg, transparent 0 9px, #ffffff08 9px 10px);
   box-shadow: inset 0 4px 9px #000e, 0 1px 0 #6d768055;
 }
-.pitch-host.hud-chrome .coach-panel.home .coach-lines { border-right-color: color-mix(in srgb, var(--seat-home-mid) 60%, transparent); }
-.pitch-host.hud-chrome .coach-panel.away .coach-lines { border-left-color: color-mix(in srgb, var(--seat-away-mid) 60%, transparent); }
+.pitch-host.hud-chrome .coach-panel.slot-left .coach-lines { border-right-color: color-mix(in srgb, var(--team-mid) 60%, transparent); }
+.pitch-host.hud-chrome .coach-panel.slot-right .coach-lines { border-left-color: color-mix(in srgb, var(--team-mid) 60%, transparent); }
 .pitch-host.hud-chrome .coach-name,
 .pitch-host.hud-chrome .team-title {
   width: 100%;

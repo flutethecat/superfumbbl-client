@@ -15597,7 +15597,7 @@ function resetPlayback() {
   gazeSent = null; // nor is a spent gaze given back across one
   gazeToMovePending = null; gazeToMoveUnanswered = null; gazeToMoveRetryDue = false; dropGazeToMoveOffer(); // nor a gaze→move change or its question
   foulAppearanceFailure = null; foulAppearanceEnd = null; // nor a followed Foul Appearance roll
-  gazeEndRequest = null; // nor does a pending gaze End, or the coach's Yes for it (fresh game / reconnect snapshot)
+  endConfirmRequest = null; // nor does a pending gaze / Blitz End, or the coach's Yes for it (fresh game / reconnect snapshot)
   state.gazeTargetReveal = null; if (gazeRevealTimer) { cancelGameTimeout(gazeRevealTimer); gazeRevealTimer = null; } // owner 09-15
   state.fumblerooskie = null; // #236: report identity never survives a fresh game/reconnect
   prevTimeoutEnforced = false; endTurnInFlight = false; endTurnInFlightTurnKey = null; endTurnInFlightMode = null; ownRegularEndTurnAcked = false; // #14b (TB-1/TB-5): fresh game/reconnect — re-arm timeout truth and never carry an END_TURN ack window across sessions
@@ -16753,7 +16753,7 @@ function whenPriorActivationEnded(attackerId: string, cb: () => void, maxWaitMs 
   // Owner 10-15 P0 #3 / Astra r2 F3: ONE pending switch. A newer request supersedes an older one still waiting, so a
   // repeated pick never declares twice after the one cancel.
   const seq = ++priorActivationEndSeq;
-  gazeEndRequest = null; // this acting-null is not the coach's confirmed End: a Yes given for an earlier one is never spent on it
+  endConfirmRequest = null; // this acting-null is not the coach's confirmed End: a Yes given for an earlier one is never spent on it
   // Owner 10-15 P0 #2 / #3: upstream's switch is declare A -> cancel -> declare B. ONE cancel: when one is already in
   // flight this waits for the server's answer instead of sending a second.
   if (prior && prior !== attackerId && cancelPermitted()) sendCommand({ netCommandId: NetCommandId.CLIENT_ACTING_PLAYER, playerId: null, playerAction: null, leaping: isJumping() });
@@ -20853,8 +20853,9 @@ export function installPlayerChoiceTestHarness(
   prepareMove(playerId: string, destination?: [number, number]): void;
   move(playerId: string, destination?: [number, number]): void;
   /** `gazeEndConfirmed`: the coach said Yes on the client's own End Activation card - driven exactly as the view
-   *  drives it (`noteEndActivationConfirmed()` then the ordinary `endActivation`). */
-  end(options?: { gazeEndConfirmed?: boolean }): void;
+   *  drives it (`noteEndActivationConfirmed()` then the ordinary `endActivation`). `blitzConfirmed`: the Blitz token
+   *  the view passes for a Blitz End (with the card's Yes, the switched-off card, or the target-stage cancel). */
+  end(options?: { gazeEndConfirmed?: boolean; blitzConfirmed?: boolean }): void;
   answered(): boolean;
   railLogs(): string[];
   pick(): typeof state.playerPick;
@@ -20891,7 +20892,7 @@ export function installPlayerChoiceTestHarness(
   const priorInteractiveReRollsFlag = interactiveReRolls;
   const priorFollowupHandled = [...followupHandled]; // the headless confirmEnd latch is module state: isolate it per harness
   followupHandled.clear();
-  gazeEndRequest = null; confirmEndCardInstance = null; // likewise the confirm-end module state
+  endConfirmRequest = null; confirmEndCardInstance = null; // likewise the confirm-end module state
   const priorHandled = [...pregameHandled];
   const priorPick = state.playerPick;
   const priorEndGame = state.endGame;
@@ -20984,7 +20985,10 @@ export function installPlayerChoiceTestHarness(
       seedMoveOfferSnapshot(playerId);
     },
     move(playerId, destination = [2, 3]) { gameStore.stepMove(playerId, destination); },
-    end(options) { if (options?.gazeEndConfirmed) gameStore.noteEndActivationConfirmed(); gameStore.endActivation(); },
+    end(options) {
+      if (options?.gazeEndConfirmed) gameStore.noteEndActivationConfirmed();
+      gameStore.endActivation(options?.blitzConfirmed ? { blitzConfirmed: true } : {});
+    },
     gazeIntent: () => state.gazeIntent,
     followups() { resolvePlayFollowups(); },
     answered: () => dialogAlreadyAnswered(),
@@ -21042,7 +21046,7 @@ export function installPlayerChoiceTestHarness(
       interactiveReRolls = priorInteractiveReRollsFlag;
       followupHandled.clear();
       for (const key of priorFollowupHandled) followupHandled.add(key);
-      gazeEndRequest = null; confirmEndCardInstance = null;
+      endConfirmRequest = null; confirmEndCardInstance = null;
       moveOfferOccurrences.clear();
       for (const [key, occurrence] of priorMoveOfferOccurrences) moveOfferOccurrences.set(key, occurrence);
       moveOfferRevision = priorMoveOfferRevision;
@@ -24630,6 +24634,10 @@ function sendCommand(cmd: Record<string, unknown>): boolean {
     // Spec S15B: any accepted GAMEPLAY command consumes a live Activate intent (declareAction arms it only after ITS
     // send). Always-allowed commands (concede, time-out call, chat, ping ...) say nothing about the activation.
     if (!ALWAYS_ALLOWED_COMMANDS.has(String(cmd.netCommandId ?? ''))) { bigGuyActivateIntent = null; gameplaySendUnanswered = true; gameplaySendUnansweredAt = Date.now(); gameplaySendCount += 1; }
+    // Sol 6.1 P1 (11-30): a pending gaze / Blitz End request belongs to ONE End occurrence. Any later accepted gameplay
+    // command (another cancel - convertBlitzToMove's self-target, the friendly-switch acting-null - an answer to another
+    // dialog, a declaration, a step) retires it and its Yes; endActivation records its own new request AFTER its send.
+    if (endConfirmRequest && !ALWAYS_ALLOWED_COMMANDS.has(String(cmd.netCommandId ?? ''))) endConfirmRequest = null;
     return true;
   } catch (e) {
     // connection dropped between the state update and the send — ignore.
@@ -24977,7 +24985,9 @@ function decisionSurfaceDeclared(decision: ClassicUnsurfacedDecision): boolean {
   return !(connectRaisedReRolls && settings.uiMode === 'classic' && CLASSIC_UNSURFACED_DECISIONS.has(decision));
 }
 /** Owner 10-08 / Astra P2 (10-08): the ONE End request (acting-null) this seat has sent for a Hypnotic Gaze activation
- *  and the server has not replied to yet. `confirmed` = the coach said Yes to it on the client's End Activation card;
+ *  and the server has not replied to yet. Owner 11-30 ("one question merge for Blitz as well"): the same record covers
+ *  a Blitz End (the acting-null, or the selectBlitzTarget self-target cancel); `kind` says which, and each kind's
+ *  confirmEndAction branch spends only its own. Every lifetime rule below holds for both kinds. `confirmed` = the coach said Yes to it on the client's End Activation card;
  *  the server's confirmEndAction for that same request then spends that Yes (one prompt per back-out).
  *  It is pinned to the exact occurrence - game, turn, acting player, acting action - and lives until the server
  *  ANSWERS it: the confirmEndAction (which consumes it), or real evidence the server answered another way - the
@@ -24991,29 +25001,47 @@ function decisionSurfaceDeclared(decision: ClassicUnsurfacedDecision): boolean {
  *  `endActivation`, which starts a new request (carrying the Yes only across a server that stayed wholly silent).
  *  While the request is fresh a repeated End gesture sends nothing: the activation is already being ended, and a
  *  second acting-null would only make the server ask a second time. */
-interface GazeEndRequest {
+interface EndConfirmRequest {
+  kind: 'gaze' | 'blitz';
   gameId: string; turnKey: string; playerId: string; playerAction: string;
+  /** The turn mode the End left in. A server that changes it (e.g. leaves selectBlitzTarget) has moved on from this
+   *  End: the request dies, so it neither swallows a later End as a repeat nor lends that End its Yes. */
+  turnMode: string;
   /** `lastAppliedCommandNr` when the request left: any later value means the server has sent SOMETHING since (not
    *  necessarily a reply - see above). Only the silent-server Yes carry in `endActivation` reads it. */
   commandNr: number; sentAt: number; confirmed: boolean;
+  /** The server dialog standing when the End left (normally none). Any OTHER dialog than the confirmEndAction that
+   *  answers it proves the server went elsewhere (Sol 6.1 P1, 11-30): the request is retired. */
+  dialogAtSend: object | null;
 }
-let gazeEndRequest: GazeEndRequest | null = null;
+let endConfirmRequest: EndConfirmRequest | null = null;
 /** A silent server must not leave End dead: after this long a repeated End gesture is sent again (the Yes rides along). */
-const GAZE_END_REPEAT_MS = 2000;
-/** The request, while its own activation is still the live one (same game, turn, acting player and action). */
-function gazeEndRequestLive(): GazeEndRequest | null {
-  const request = gazeEndRequest;
+const END_REQUEST_REPEAT_MS = 2000;
+/** The request, while its own activation is still the live one (same game, turn, turn mode, acting player and action). */
+function endConfirmRequestLive(): EndConfirmRequest | null {
+  const request = endConfirmRequest;
   const g = game.value;
   if (!request || !g) return null;
   const acting = g.actingPlayer as { playerId?: string | null; playerAction?: string | null } | null | undefined;
   return currentGameId() === request.gameId && currentTurnKey(g) === request.turnKey
+    && String(g.turnMode ?? '') === request.turnMode
     && String(acting?.playerId ?? '') === request.playerId && String(acting?.playerAction ?? '') === request.playerAction
     ? request : null;
 }
 /** Still unanswered: its activation is live and no confirmEndAction has consumed it (frames that do not answer it
  *  leave it standing). */
-function gazeEndRequestUnanswered(): GazeEndRequest | null {
-  return gazeEndRequestLive();
+function endConfirmRequestUnanswered(): EndConfirmRequest | null {
+  return endConfirmRequestLive();
+}
+/** Start the one End request for the activation just sent an End (see EndConfirmRequest). */
+function recordEndConfirmRequest(kind: EndConfirmRequest['kind'], playerId: string, playerAction: string, confirmed: boolean): void {
+  const g = game.value;
+  if (!g) return;
+  endConfirmRequest = {
+    kind, gameId: currentGameId(), turnKey: currentTurnKey(g), turnMode: String(g.turnMode ?? ''), playerId, playerAction,
+    commandNr: lastAppliedCommandNr, sentAt: Date.now(), confirmed,
+    dialogAtSend: (g.dialogParameter as object | null | undefined) ?? null,
+  };
 }
 let endActivationConfirmedByCoach = false;
 /** The confirmEndAction dialog object the showing `confirmEnd:` card was armed for. */
@@ -27224,11 +27252,20 @@ function resolvePlayFollowups(reports: readonly Record<string, unknown>[] = []) 
   // The Shadowing / Tentacles cards answer one playerChoice occurrence; a replacement (an opponent-addressed one) ends them.
   if (state.playerPick && /^pchoice:(shadowing|tentacles):/.test(state.playerPick.key) && state.playerPick.answersInstance
     && !cardDialogPresent(['playerChoice'], state.playerPick.answersInstance)) clearPlayerPick();
-  // A pending gaze End (and any Yes it carries) is dropped the moment its occurrence is not the live one - the acting
+  // A pending gaze / Blitz End (and any Yes it carries) is dropped the moment its occurrence is not the live one - the acting
   // player cleared or changed, another action, turn or game: the server answered some other way and nothing is left
   // for that Yes to answer. Astra P2 (10-08): any OTHER frame (a clock / timeout-availability model sync, chat) is not
   // an answer and leaves it standing for the confirmEndAction that is still on its way.
-  if (gazeEndRequest && !gazeEndRequestLive()) gazeEndRequest = null;
+  if (endConfirmRequest && !endConfirmRequestLive()) endConfirmRequest = null;
+  // Sol 6.1 P1 (11-30): the (game, turn, player, action) tuple names an ACTIVATION, not one End request. A server
+  // dialog other than the confirmEndAction that answers the End (e.g. Black Ink's player choice: StepBlackInk ignored
+  // the self-target cancel sent under it) proves the request went unanswered, so its Yes is retired with it.
+  if (endConfirmRequest) {
+    const dlgNow = (game.value?.dialogParameter as { dialogId?: unknown } | null | undefined) ?? null;
+    if (dlgNow && dlgNow !== endConfirmRequest.dialogAtSend && String(dlgNow.dialogId ?? '') !== 'confirmEndAction') {
+      endConfirmRequest = null;
+    }
+  }
   // JLeav 1.0.296 (latches fail open): an unanswered OWN reroll card dies with the server dialog it answers - closed (a
   // timeout, the opponent's action) or replaced - on the frame that closes it, exactly as the coach's own answer clears
   // it (resolveReRoll), with no further echo awaited. The lingering card kept the view re-rendering every frame. Sends
@@ -28076,9 +28113,9 @@ function resolvePlayFollowups(reports: readonly Record<string, unknown>[] = []) 
         const gazerId = String((g.actingPlayer as { playerId?: unknown } | null | undefined)?.playerId ?? '');
         // This dialog IS the server's reply to the pending End, so the request is over either way; the Yes it may
         // carry is spent here or not at all (same game, turn, gazer and action as when the coach gave it).
-        const pendingEnd = gazeEndRequestLive();
-        gazeEndRequest = null;
-        if (pendingEnd?.confirmed && pendingEnd.playerId === gazerId) {
+        const pendingEnd = endConfirmRequestLive();
+        endConfirmRequest = null;
+        if (pendingEnd?.kind === 'gaze' && pendingEnd.confirmed && pendingEnd.playerId === gazerId) {
           sendAnsweredDialogCommand({ netCommandId: NetCommandId.CLIENT_CONFIRM }, instanceKey, instanceRef);
           return;
         }
@@ -28101,6 +28138,22 @@ function resolvePlayFollowups(reports: readonly Record<string, unknown>[] = []) 
           },
         });
         return;
+      }
+      // Owner 11-30 ("one question merge for Blitz as well"): the Blitz twin of the gaze merge above. This dialog is the
+      // server's reply to a pending Blitz End (the acting-null, or the selectBlitzTarget self-target cancel), so the
+      // request is over either way. When the coach said Yes on our own Blitz card for that very End (same game, turn,
+      // blitzer and action), that Yes is the answer: CLIENT_CONFIRM, no second card. Every other route - the card
+      // switched off in Settings, the rooted-blitzer route, Classic, a reconnect, another occurrence, a server that asks
+      // with no Yes given - falls through to the server's card below, as before.
+      const blitzEndingId = String((g.actingPlayer as { playerId?: string | null } | null | undefined)?.playerId ?? '');
+      const pendingBlitzEnd = endConfirmRequestLive();
+      if (pendingBlitzEnd?.kind === 'blitz') {
+        endConfirmRequest = null;
+        if (pendingBlitzEnd.confirmed && pendingBlitzEnd.playerId === blitzEndingId
+            && pendingBlitzEnd.playerAction === String(dp?.playerAction ?? '')) {
+          sendAnsweredDialogCommand({ netCommandId: NetCommandId.CLIENT_CONFIRM }, instanceKey, instanceRef);
+          return;
+        }
       }
       // Owner 2026-07-13 (humanizer review): playerAction is camelCase ('blitzMove') — split it BEFORE lowering, else the prompt read "End the current blitzmove?". Now → "End the current blitz move?".
       const action = String(dp?.playerAction ?? 'action').replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/_/g, ' ').toLowerCase();
@@ -34708,7 +34761,7 @@ export const gameStore = {
    *  those opened); a held Big Guy Activate intent then sends removeConfusion instead of the no-roll cancel. Every other
    *  caller (Esc and the confirm it opens, deselect, player switch, cancel) drops the intent and ends as before. */
   /** Owner 10-08: the coach has just said Yes on the client's End Activation card; the `endActivation` that follows
-   *  in the same gesture carries that confirmation (see `gazeEndRequest`). Spent by that one call, whatever it sends. */
+   *  in the same gesture carries that confirmation (see `endConfirmRequest`). Spent by that one call, whatever it sends. */
   noteEndActivationConfirmed() { endActivationConfirmedByCoach = true; },
   /** Sol r2 P1 (read-only): a noted End Activation "Yes" not yet spent by an endActivation call. */
   endActivationConfirmationPending(): boolean { return endActivationConfirmedByCoach; },
@@ -34740,13 +34793,13 @@ export const gameStore = {
     priorActivationEndSeq += 1; // Astra r3 F2: an End / deselect abandons a declaration queued behind a cancel
     const coachConfirmedEnd = options.gazeEndConfirmed === true || endActivationConfirmedByCoach;
     endActivationConfirmedByCoach = false;
-    if (!play.active || !game.value) { gazeEndRequest = null; return; }
+    if (!play.active || !game.value) { endConfirmRequest = null; return; }
     // Astra P2 (10-08): an End for this very gaze activation is already with the server and unanswered. A repeated
     // End gesture (a second right-click before the reply) sends nothing and leaves the coach's Yes where it is - it
     // used to wipe that Yes and send a second acting-null, so the server asked and the coach was prompted twice.
-    const pendingEnd = gazeEndRequestUnanswered();
+    const pendingEnd = endConfirmRequestUnanswered();
     // Owner 10-15 P0 #2: while our one cancel is unanswered every repeat is this same request (its Yes stays on it).
-    if (pendingEnd && (cancelInFlight || Date.now() - pendingEnd.sentAt < GAZE_END_REPEAT_MS)) {
+    if (pendingEnd && (cancelInFlight || Date.now() - pendingEnd.sentAt < END_REQUEST_REPEAT_MS)) {
       if (coachConfirmedEnd) pendingEnd.confirmed = true;
       log('system', 'play: END MOVE already sent - waiting for the server');
       return;
@@ -34755,7 +34808,7 @@ export const gameStore = {
     // server wholly silent past the repeat window (not one frame since); otherwise a confirmation covers exactly the
     // end it was given for.
     const carriedYes = pendingEnd?.confirmed === true && lastAppliedCommandNr === pendingEnd.commandNr;
-    gazeEndRequest = null;
+    endConfirmRequest = null;
     // Spec S15B: an accepted roll-and-end is awaiting the server's echo; a second End sends nothing.
     if (bigGuyRollEndLatched(game.value, String((game.value.actingPlayer as { playerId?: string | null } | undefined)?.playerId ?? ''))) return;
     // Fail closed at the wire boundary: every UI gesture must surface the Blitz confirmation first. This backstop
@@ -34787,7 +34840,10 @@ export const gameStore = {
     if (String(g.turnMode ?? '') === 'selectBlitzTarget') {
       const ownId = String(g.actingPlayer?.playerId ?? '');
       if (ownId) {
-        sendCommand({ netCommandId: NetCommandId.CLIENT_TARGET_SELECTED, playerId: ownId });
+        const cancelSent = sendCommand({ netCommandId: NetCommandId.CLIENT_TARGET_SELECTED, playerId: ownId });
+        // Owner 11-30: bb2025 StepSelectBlitzTarget answers this self-target with its own confirmEndAction when the
+        // blitzer has acted; a Yes the coach gave on our Blitz card for this End answers it (one question).
+        if (cancelSent) recordEndConfirmRequest('blitz', ownId, endingAction, coachConfirmedEnd || carriedYes);
         log('system', 'play: CANCEL blitz target (End Activation)');
         return;
       }
@@ -34831,16 +34887,14 @@ export const gameStore = {
       if (cancelInFlight) log('system', 'play: END MOVE already sent - waiting for the server');
       return;
     }
+    const endingKind: EndConfirmRequest['kind'] | null = /gaze|hypno/i.test(endingAction) ? 'gaze'
+      : blitzEndConfirmationRequired(game.value) ? 'blitz' : null;
     const endSent = sendCommand({ netCommandId: NetCommandId.CLIENT_ACTING_PLAYER, playerId: null, playerAction: null, leaping: isJumping() });
     // Owner 10-08: the coach confirmed ending this gaze activation on the client's card. If the server now asks its
-    // own confirmEndAction for it (unused gaze), that Yes answers it - the coach is not asked twice.
+    // own confirmEndAction for it (unused gaze), that Yes answers it - the coach is not asked twice. Owner 11-30: the
+    // same for a Blitz (bb2025 StepInitSelecting asks for an unused Blitz with a committed target and no square moved).
     const endedId = String(g.actingPlayer?.playerId ?? '');
-    if (endSent && endedId && /gaze|hypno/i.test(endingAction)) {
-      gazeEndRequest = {
-        gameId: currentGameId(), turnKey: currentTurnKey(game.value), playerId: endedId, playerAction: endingAction,
-        commandNr: lastAppliedCommandNr, sentAt: Date.now(), confirmed: coachConfirmedEnd || carriedYes,
-      };
-    }
+    if (endSent && endedId && endingKind) recordEndConfirmRequest(endingKind, endedId, endingAction, coachConfirmedEnd || carriedYes);
     log('system', 'play: END MOVE (server resolves)');
   },
 

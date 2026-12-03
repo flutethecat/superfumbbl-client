@@ -26,6 +26,9 @@ export interface FumbblRecentMatch {
   opponentRace?: string;
   myTv?: number;
   opponentTv?: number;
+  /** Owner 12-02: which side my team played (FUMBBL lists the home team as team1); the lists draw it on the right in
+   *  its own kit. */
+  mySide?: 'home' | 'away';
 }
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
@@ -61,6 +64,7 @@ export function parseTeamMatches(payload: unknown, teamId: number): FumbblRecent
       opponentRace: typeof theirs.roster === 'string' ? theirs.roster : undefined,
       myTv: Number(mine.teamValue) > 0 ? Number(mine.teamValue) : undefined,
       opponentTv: Number(theirs.teamValue) > 0 ? Number(theirs.teamValue) : undefined,
+      mySide: mine === t1 ? 'home' : 'away',
     });
   }
   return rows;

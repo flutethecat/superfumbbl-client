@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Owner 10-06: TEAM VS TEAM splash across the top of the waiting board — crest, team name, coach and TV for each
-// side. Presentation only: the model comes from game/waitingVsBanner.ts (names at once, race/TV as data arrives).
+// side. Owner 12-02: the opponent on the left, MINE on the right (game/viewSides.ts). Presentation only: the model comes from game/waitingVsBanner.ts (names at once, race/TV as data arrives).
 import { nextTick, onMounted, reactive, ref, watch } from 'vue';
 import CoachBadge from '../views/console/play/CoachBadge.vue';
 import { coachTitleSlug } from '../game/fumbblCoachProfile';
@@ -91,7 +91,7 @@ function initials(name: string): string {
 
 <template>
   <section ref="root" class="vs-banner" :class="{ inline, 'keep-words': keepWords }" :style="scaleStyle()" data-testid="waiting-vs-banner" :aria-label="$t('waitingBoard.vsBanner.matchUp')">
-    <div v-for="slot in (['mine', 'opponent'] as const)" :key="slot" class="vs-side" :class="slot" :style="sideVars?.[slot]" :data-testid="`vs-${slot}`">
+    <div v-for="slot in (['opponent', 'mine'] as const)" :key="slot" class="vs-side" :class="slot" :style="sideVars?.[slot]" :data-testid="`vs-${slot}`">
       <span class="vs-crest">
         <img v-if="crest(model[slot], kit(slot))" :src="crest(model[slot], kit(slot))!"
           :alt="$t('waitingBoard.vsBanner.teamnameLogo', { teamName: model[slot].teamName })" @error="crestFailed(crest(model[slot], kit(slot)))" />
@@ -127,7 +127,7 @@ function initials(name: string): string {
 .vs-banner {
   position: absolute; top: 18px; left: 50%; transform: translateX(-50%); z-index: 3;
   width: var(--vs-bar-width, min(calc(880px * var(--vs-scale, 1)), calc(100% - 32px))); box-sizing: border-box;
-  display: grid; grid-template-columns: 1fr auto 1fr; grid-template-areas: 'mine mark opponent'; align-items: center; gap: calc(14px * var(--vs-scale, 1));
+  display: grid; grid-template-columns: 1fr auto 1fr; grid-template-areas: 'opponent mark mine'; align-items: center; gap: calc(14px * var(--vs-scale, 1));
   padding: calc(10px * var(--vs-scale, 1) * var(--vs-pad-y, 1)) calc(16px * var(--vs-scale, 1)); border-radius: calc(10px * var(--vs-scale, 1));
   background: linear-gradient(90deg, #300f0fe8 0%, rgba(12, 15, 21, 0.95) 32%, rgba(12, 15, 21, 0.95) 68%, #300f0fe8 100%);
   border: 2px solid #e03030cc; box-shadow: 0 10px 28px #000c, inset 0 0 0 1px #00000080;
@@ -138,8 +138,9 @@ function initials(name: string): string {
 }
 .vs-banner.inline { position: relative; top: auto; left: auto; transform: none; flex: none; }
 .vs-side { display: flex; align-items: center; gap: calc(12px * var(--vs-scale, 1)); min-width: 0; }
-.vs-side.mine { grid-area: mine; }
-.vs-side.opponent { grid-area: opponent; flex-direction: row-reverse; text-align: right; }
+.vs-side.opponent { grid-area: opponent; }
+/* Owner 12-02 ("Right side becomes the default Home position"; game/viewSides.ts): MINE is the right side. */
+.vs-side.mine { grid-area: mine; flex-direction: row-reverse; text-align: right; }
 .vs-crest {
   flex: none; width: calc(64px * var(--vs-scale, 1)); height: calc(64px * var(--vs-scale, 1)); display: grid; place-items: center;
   border-radius: 50%; background: radial-gradient(circle at 50% 40%, #2a1012, #0b0d12 75%); border: 1px solid #e0303080;
@@ -155,7 +156,7 @@ function initials(name: string): string {
 }
 .vs-coach { font-size: calc(max(var(--ui-min-primary-text-size, 16px), 0.95rem) * var(--vs-type, var(--vs-scale, 1))); color: #e8918c; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .vs-meta { display: flex; gap: calc(8px * var(--vs-scale, 1)); font-size: calc(max(var(--ui-min-secondary-text-size, 13px), 0.82rem) * var(--vs-type, var(--vs-scale, 1))); color: var(--ui-text-muted, #b8bcc6); }
-.vs-side.opponent .vs-meta { justify-content: flex-end; }
+.vs-side.mine .vs-meta { justify-content: flex-end; }
 /* Owner 10-25 / Sol r2: with the coach badge beside the names the column is narrower. TV is one unit and wraps below
    the race as a whole; the race wraps only at its spaces ("Shambling" / "Undead"), never mid-word, never under the TV. */
 .vs-meta:not(.vs-detail) { flex-wrap: wrap; row-gap: 0; }
@@ -176,7 +177,7 @@ function initials(name: string): string {
 .vs-stat { white-space: nowrap; }
 .vs-stats-pending { display: block; min-height: 2.4em; }
 /* right-aligned, but each line spans the column so a long line is cut at its END (never its start) on the right side too */
-.vs-side.opponent .vs-stats { text-align: right; }
+.vs-side.mine .vs-stats { text-align: right; }
 /* the coach-title text chip (no badge art for the title, or the art failed): the rank bar's chip */
 .vs-title-chip {
   padding: calc(3px * var(--vs-scale, 1)) calc(10px * var(--vs-scale, 1)); border-radius: 999px; color: #101010; background: #efc957;
@@ -197,7 +198,7 @@ function initials(name: string): string {
 .vs-banner.keep-words .vs-text { flex: 1 1 auto; row-gap: calc(3px * var(--vs-scale, 1) * var(--vs-pad-y, 1)); }
 /* the rank bar's detail block: its lines stacked (each one line), aligned to the side's edge */
 .vs-banner.keep-words .vs-detail { flex-direction: column; gap: 0; }
-.vs-banner.keep-words .vs-side.opponent .vs-detail { align-items: flex-end; }
+.vs-banner.keep-words .vs-side.mine .vs-detail { align-items: flex-end; }
 .vs-mark {
   grid-area: mark; display: grid; place-items: center; width: calc(66px * var(--vs-scale, 1)); height: calc(66px * var(--vs-scale, 1)); border-radius: 50%;
   font-family: var(--font-snes); font-size: calc(2rem * var(--vs-type, var(--vs-scale, 1))); font-style: italic; font-weight: 900; color: #fff;

@@ -1,5 +1,26 @@
 export type StadiumStandSide = 'home' | 'away' | 'nearEnd' | 'farEnd';
 
+/**
+ * Owner 12-02 ("home team's fans ... move this to the right side"; "Spectate sees the true value, local player sees
+ * their own"): which TEAM fills each sideline stand. The stand names 'home' / 'away' are the GEOMETRY (the low-y
+ * sideline, y -10..-5, and the high-y sideline, y 19..24); this decides the team in each. The sideline drawn on the
+ * screen's RIGHT after every flip (spectator drive-north XOR the coach's own pitch flip) holds the right-side team:
+ * the local coach's own team in play, the real home team when spectating or replaying. `lowY` / `highY` are the screen
+ * points of the two sideline centres (extPoint). In the E-W orientation the sidelines run top and bottom, so the
+ * sideline nearer the viewer (lower on screen) counts as the right. Returns the team in the low-y stand.
+ */
+export function lowYSidelineTeam(
+  lowY: { x: number; y: number },
+  highY: { x: number; y: number },
+  rightSideIsHome: boolean,
+): 'home' | 'away' {
+  const dx = highY.x - lowY.x, dy = highY.y - lowY.y;
+  const highYIsRight = Math.abs(dx) >= Math.abs(dy) ? dx > 0 : dy > 0;
+  const rightTeam = rightSideIsHome ? 'home' : 'away';
+  const leftTeam = rightSideIsHome ? 'away' : 'home';
+  return highYIsRight ? leftTeam : rightTeam;
+}
+
 /** The shipped stand images are four-cell atlases, not single repeatable tiles. */
 export const STADIUM_STAND_ATLAS_COLUMNS = 4;
 
