@@ -7,6 +7,7 @@ import { d6RerollNeeded, d6RerollRoll } from './d6Log';
 import { playerName } from './reportFormatter';
 import { adjacentSavageryTargetIds, dodgeSkillCancelledAt, normSquare, skillMarkedUsed } from './logic/availableActions';
 import { jumpKindFor } from './logActionPlates';
+import { rememberedGameServerVersion, serverHangsOnSecureTheBallSureHands } from './serverVersionGate';
 import type { ObservedMovementOccurrence } from './movementOccurrenceProjection';
 import { t, terms, data } from '../i18n';
 import { serverExplanationLines } from './serverExplanation';
@@ -33,7 +34,8 @@ export function buildReRollDecision(game: GameJson, dialog: Record<string, unkno
   const offered = suppliedOptions ?? offeredReRollOptions(dialog, player?.skillDisplayValuesMap, game);
   const modifierChoice = isReRollModifierChoice(dialog);
   // S36 / spec 3.12: on this dialog the server withholds a cancelled Dodge itself (canceledReRollSkills -> ignoreSkills).
-  const options = modifierChoice ? [...offered] : withoutCancelledDodgeSkill(offered, dialog, game, movement);
+  const options = modifierChoice ? [...offered]
+    : withoutSecureTheBallSureHands(withoutCancelledDodgeSkill(offered, dialog, game, movement), dialog, game); // owner 12-03 (g1969950)
   const clientWithheld = options.length < offered.length; // S18: the client emptied a card the server did offer
   if (!suppliedOptions && primalSavageryAvailable(dialog, player, game.actingPlayer as unknown as Record<string, unknown>, game)) {
     options.push({ label: PRIMAL_SAVAGERY_SKILL, source: PRIMAL_SAVAGERY_SKILL, response: 'primal-savagery', role: 'modifier' });
@@ -308,6 +310,25 @@ export function withoutCancelledDodgeSkill(
   const playerId = String(dialog.playerId ?? '');
   const origin = dodgeOriginSquare(game, playerId, movement);
   return origin && dodgeSkillCancelledAt(game, playerId, origin) ? options.filter((option) => !isDodgeSkill(option)) : options;
+}
+
+/** Owner 12-03 (MetalBawks bug report g1969950): Sure Hands never re-rolls a Secure the Ball pick-up. The BB2025 server
+ *  still names Sure Hands on that pick-up's re-roll dialog (StepPickUp.offerRescue keeps the old prompt), but it never
+ *  handles the skill answer (no CLIENT_USE_SKILL case on that path, upstream included): the game hung on the click.
+ *  The option is dropped; the team re-roll and the decline stay. Every other action, player and option passes through.
+ *  Owner 12-03: only for servers before FFB 3.5.0, which fixes it upstream (serverHangsOnSecureTheBallSureHands);
+ *  from 3.5.0 the card is the server's again. */
+export function withoutSecureTheBallSureHands(
+  options: ReRollPromptOption[],
+  dialog: Record<string, unknown>,
+  game: GameJson | null | undefined,
+  serverVersion: string | null = rememberedGameServerVersion(),
+): ReRollPromptOption[] {
+  if (!game || !serverHangsOnSecureTheBallSureHands(serverVersion)) return options;
+  if (normSkill(reRollActionName(dialog.reRolledAction)) !== 'pickup') return options;
+  const acting = game.actingPlayer as { playerId?: string | null; playerAction?: string | null } | undefined;
+  if (String(acting?.playerAction ?? '') !== 'secureTheBall' || String(acting?.playerId ?? '') !== String(dialog.playerId ?? '')) return options;
+  return options.filter((option) => !(option.response === 'skill' && option.role === 'reroll-skill' && normSkill(option.source) === 'surehands'));
 }
 
 export function valuedSkillLabel(rawSkill: string, displayValues: Record<string, unknown> | undefined): string {

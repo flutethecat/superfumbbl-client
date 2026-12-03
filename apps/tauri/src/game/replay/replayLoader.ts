@@ -19,6 +19,8 @@ export interface ReplayBundle {
   finalState: GameJson;
   commands: readonly ReplayCommand[];
   source: 'server' | 'file';
+  /** The FFB version the replay's own server announced (null for a file): version gates read it, never a prior game's. */
+  serverVersion?: string | null;
 }
 
 export interface ReplayDownloadRequest {
@@ -116,6 +118,7 @@ export async function downloadReplay(
   let finalState: GameJson | null = null;
   let requested = false;
   let versionSeen = false;
+  let announcedVersion: string | null = null;
   let pingTimer: ReturnType<typeof setInterval> | null = null;
 
   return new Promise<ReplayBundle>((resolve, reject) => {
@@ -137,7 +140,7 @@ export async function downloadReplay(
       connection.close();
       if (error) reject(error);
       else if (!finalState || !commands) reject(new Error('Replay download ended without a complete stream.'));
-      else resolve({ finalState, commands, source: 'server' });
+      else resolve({ finalState, commands, source: 'server', serverVersion: announcedVersion });
     };
     const requestReplay = () => {
       if (settled || requested) return;
@@ -169,6 +172,7 @@ export async function downloadReplay(
         armTimeout();
         if (command.netCommandId === NetCommandId.SERVER_VERSION && !versionSeen) {
           versionSeen = true;
+          announcedVersion = typeof command.serverVersion === 'string' && command.serverVersion.trim() ? command.serverVersion.trim() : null;
           const properties = Array.isArray(command.clientProperties) ? command.clientProperties : [];
           const values = Array.isArray(command.clientPropertyValues) ? command.clientPropertyValues : [];
           const pingIndex = properties.indexOf('client.ping.interval');

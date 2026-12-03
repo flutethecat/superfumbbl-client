@@ -47,7 +47,7 @@ import { createTeamCaptainRowQueue, teamCaptainKept } from './teamCaptainLogOrde
 import { casualtyTierLabel, createInjuryOutcomeProjection, reduceInjuryOutcomes, injuryOutcomeFor } from './injuryOutcomeProjection';
 import { casualtyRollLabel, casualtyRollBase, injuryTypeName, createCasualtyRollProjection, reduceCasualtyRollProjection, casualtyRollFor } from './casualtyRollProjection';
 import { buildApothecaryDecision, buildApothecaryResult } from './apothecaryDecisionProjection';
-import { buildReRollDecision, withoutCancelledDodgeSkill, isReRollModifierChoice, modifierChoiceWireOptions, receivedModifierOption, buildReRollModifierChoiceCommand, type ModifierChoiceCombination } from './reRollDecisionProjection';
+import { buildReRollDecision, withoutCancelledDodgeSkill, withoutSecureTheBallSureHands, isReRollModifierChoice, modifierChoiceWireOptions, receivedModifierOption, buildReRollModifierChoiceCommand, type ModifierChoiceCombination } from './reRollDecisionProjection';
 import { type ReRollPromptOption, skillNameWithValue, reRollSourceName, playerById, explicitLashOutCapability, primalSavageryAvailable, valuedSkillLabel, lonerValueForPlayer, singleUseReRollName, reRollSkillName, type ReRollPromptPresentation, reRollActionName, ttmSuperbTarget, reRollPromptPresentation, offeredReRollOptions, proCompositeReRollOptions } from './reRollDecisionProjection';
 export { type ReRollPromptOption, skillNameWithValue, reRollSourceName, playerById, explicitLashOutCapability, primalSavageryAvailable, valuedSkillLabel, lonerValueForPlayer, singleUseReRollName, reRollSkillName, type ReRollPromptPresentation, reRollActionName, ttmSuperbTarget, reRollPromptPresentation, offeredReRollOptions, proCompositeReRollOptions } from './reRollDecisionProjection';
 import { serverPassRollTruth, type PassReRollResult, type ServerPassRollTruth, createActionRollProjection, reduceActionRollProjection, actionRollFor } from './actionRollProjection';
@@ -81,7 +81,7 @@ import {
 import { createThrownCrowdProjection, reduceThrownCrowdProjection } from './thrownCrowdBlood';
 import { SETUP_TEMPLATES, validateSetup, setupLimitsFromGameOptions, interceptors, passRange, BlockPipeline, PIPELINE_TIMINGS, BEAT_MS, PlayerStateBase, PlayerStateFlag, rendersOnPitch, KICKOFF_CINE_MS, ballThrowArcMs, ttmThrowMs, ttmBounceHopMs, isD6FaceValue, kickArcGateCapMs, presentationMs, setPresentationMode, surfLandingSquare, isCrowdSquare, thrownCrowdLanding, type BloodSpotRelocation, type SetupTemplateSide, type SetupValidation, type InjuryTokenHold } from '@fumbbl40k/ffb-pitch';
 import { createGameSession } from './gameSessionFactory';
-import { activeGameServerVersion, serverHasBb2025WizardTargeting, serverSupportsApothecaryChoiceFlag, serverVersionBlock, setGameConnectionVersionSource } from './serverVersionGate';
+import { activeGameServerVersion, serverHasBb2025WizardTargeting, serverSupportsApothecaryChoiceFlag, serverVersionBlock, setGameConnectionVersionSource, rememberReplayServerVersion } from './serverVersionGate';
 import { noteClientVersionForReplay } from './clientVersionGate';
 import { applyLogEasterEgg, createReportLogContext, formatReportLines, logEventKey, noteReportLogContext, playerName, setBlockDefenderHint, injuryReportDedupeKey, playerActionDescription, activationCancelReport, noteActivationLogged, noteActivationActivity, openActivationBefore, tentaclesRollHeld } from './reportFormatter';
 import type { LogActionPlate } from './logActionPlates';
@@ -26040,7 +26040,10 @@ function surfaceReRollPrompt(dp: Record<string, unknown>, mine = true) {
       role: 'modifier',
     });
   }
-  const options = modifierChoice ? rawOptions : withoutCancelledDodgeSkill(rawOptions, dp, game.value, liveMovementOccurrence);
+  // Owner 12-03 (g1969950): Sure Hands never re-rolls a Secure the Ball pick-up (the server hangs on that answer). Like
+  // S18, an offer this empties is not answered for the coach: the card arms with Decline only.
+  const options = modifierChoice ? rawOptions
+    : withoutSecureTheBallSureHands(withoutCancelledDodgeSkill(rawOptions, dp, game.value, liveMovementOccurrence), dp, game.value);
   const modifyingSkill = reRollSourceName(dp.modifyingSkill);
   // Owner 2026-07-09 (C4—failed-rush/dodge reroll STALL): live fork sends offer as reRollProperties:string[] source codes (TRR/MASCOT/LONER=team re-roll, PRO=Pro) NOT legacy *Option booleans; reading only booleans found ZERO options→surfaceReRollPrompt declared turnover+never showed prompt→server waited on un-answered reroll→STALL (g286 f386: reRollProperties:["TRR"] on failed Rush→owner had to concede); parse codes like surfaceBlockPartial (booleans kept as fallback).
   // Every named server offer remains visible; eligibility belongs to the server.
@@ -31274,6 +31277,7 @@ function installReplayBundle(bundle: ReplayBundle, preflighted?: PreflightedRepl
   replay.active = true;
   replay.loading = false;
   replay.source = bundle.source;
+  rememberReplayServerVersion(bundle.serverVersion ?? null); // Sol r3: the replay's own server version, never a prior game's
   replay.error = null;
   replay.sessionKey = `${bundle.finalState.gameId}:${Date.now()}`;
   replay.hasResult = candidate.prepared.endsWithResult ?? false;
@@ -32557,6 +32561,9 @@ export const gameStore = {
     // `reRollModifierChoice`: there the server withholds a cancelled Dodge itself (spec 3.12).
     if (selected?.response === 'skill' && p.dialogId !== 'reRollModifierChoice'
       && !withoutCancelledDodgeSkill([selected], { reRolledAction: p.reRolledAction, playerId: p.playerId }, game.value, liveMovementOccurrence).length) return;
+    // Owner 12-03 (g1969950): nor a Sure Hands answer to a Secure the Ball pick-up - the server never handles it.
+    if (selected?.response === 'skill' && p.dialogId !== 'reRollModifierChoice'
+      && !withoutSecureTheBallSureHands([selected], { reRolledAction: p.reRolledAction, playerId: p.playerId }, game.value).length) return;
     // S36 sender gate: a modifier answer goes out only when its skills are EXACTLY one option of the LIVE dialog for the
     // same player and action. The server drops anything else silently (OfferedSkillService.isOfferedModifierOption),
     // which would leave the dialog open with the card gone - so a mismatch sends nothing and keeps the card.

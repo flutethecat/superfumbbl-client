@@ -128,6 +128,23 @@ function serverAtLeast(serverVersion: string | null | undefined, min: string | n
   return min !== null && RELEASED_VERSION.test(v) && RELEASED_VERSION.test(min.trim()) && compareServerVersions(v, min) >= 0;
 }
 
+/**
+ * Owner 12-03 (MetalBawks g1969950): FFB fixes the Secure the Ball + Sure Hands re-roll hang upstream in 3.5.0. Our
+ * client workaround (no Sure Hands option on that card) is for servers before it and stands down from this version on.
+ * Deprecate the workaround once no approved server is older.
+ */
+export const SECURE_THE_BALL_SURE_HANDS_FIXED_SERVER_VERSION = '3.5.0';
+
+/** The announced server still hangs on a Sure Hands answer to a Secure the Ball pick-up re-roll: anything that is not a
+ *  released version at least SECURE_THE_BALL_SURE_HANDS_FIXED_SERVER_VERSION (unknown keeps the workaround on: it only
+ *  withholds an option the server cannot answer). */
+export function serverHangsOnSecureTheBallSureHands(
+  serverVersion: string | null | undefined,
+  fixedIn: string = SECURE_THE_BALL_SURE_HANDS_FIXED_SERVER_VERSION,
+): boolean {
+  return !serverAtLeast(serverVersion, fixedIn);
+}
+
 /** Sol r2 P2: capability decisions for the live game read the version announced on the GAME connection, never the
  *  shared `lastServerVersion` (a lobby / prepared session consults the gate too and overwrites it). The store registers
  *  the source (its game session); null when there is none. */
@@ -137,6 +154,22 @@ export function setGameConnectionVersionSource(source: () => string | null): voi
 }
 export function activeGameServerVersion(): string | null {
   return gameConnectionVersionSource();
+}
+
+/** Owner 12-03 (Sol r2 on the Secure the Ball workaround): the game connection's announced version, or - while there is
+ *  none (a reconnect in progress, history rebuilt during it) - the last one a game connection announced, so a card
+ *  recorded on a 3.5.0 game is not rebuilt as if the server were unknown. Every game connection announces its version
+ *  before any dialog arrives, so a new game replaces the remembered value before it can matter. */
+let lastAnnouncedGameServerVersion: string | null = null;
+export function rememberedGameServerVersion(): string | null {
+  const live = activeGameServerVersion();
+  if (live) lastAnnouncedGameServerVersion = live;
+  return live ?? lastAnnouncedGameServerVersion;
+}
+/** Sol r3: a replay takes over the remembered version with its OWN server's announcement (null for a file: unknown),
+ *  so its cards never borrow the version of a game opened before it. */
+export function rememberReplayServerVersion(version: string | null | undefined): void {
+  lastAnnouncedGameServerVersion = version?.trim() ? version.trim() : null;
 }
 
 /**
