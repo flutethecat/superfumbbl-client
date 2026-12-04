@@ -935,5 +935,10 @@
     "url": "https://github.com/flutethecat/superfumbbl-client/releases/download/parts/walk-troll-186bdf6d.zip",
     "size": 1931696,
     "sha256": "8d11b5f0b9de8b335de41f69da09903ada399be56ff7dabb980a263ce083278f"
+  },
+  "walk/nightgoblin@93e7ed48b9aaf2ba": {
+    "url": "https://github.com/flutethecat/superfumbbl-client/releases/download/parts/walk-nightgoblin-93e7ed48.zip",
+    "size": 7003010,
+    "sha256": "1a55d59b0b10c93c2e46e0b3d2dbb5de88ff332227377585e84acaa46501ad95"
   }
 }

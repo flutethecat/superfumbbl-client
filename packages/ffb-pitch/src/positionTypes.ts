@@ -16,7 +16,7 @@
  * To refresh: edit `docs/roster-position-rings.csv` (`ownerType` column), then re-run
  * the merge that regenerates this map (see docs/regressions cases 278–279).
  */
-export type RingType = 'star' | 'blitzer' | 'thrower' | 'blocker' | 'catcher' | 'lineman' | 'bigguy' | 'special';
+export type RingType = 'star' | 'blitzer' | 'thrower' | 'blocker' | 'catcher' | 'lineman' | 'bigguy' | 'special' | 'ballchain';
 
 /** Normalise a position name for lookup: lower-case, strip everything but a–z0–9. */
 export function normalizePositionName(name: string): string {
@@ -71,6 +71,13 @@ export const POSITION_TYPE_BY_NAME: Record<string, RingType> = {
   ghoul: 'catcher',
   glorielsummerbloom: 'star',
   goblin: 'lineman',
+  // Owner 2026-12-04: Night Goblins (FUMBBL roster 10440) - Squig Herder purple, Squig Wrangler (Ball & Chain) gold,
+  // Squig Hopper red (blitzer), Cave Squig green (blocker), Night Goblin Lineman grey.
+  squigherder: 'special',
+  squigwrangler: 'ballchain',
+  squighopper: 'blitzer',
+  cavesquig: 'blocker',
+  nightgoblinlineman: 'lineman',
   goblinrenegade: 'lineman',
   grak: 'star',
   grashnakblackhoof: 'star',
@@ -211,6 +218,7 @@ export const RING_TYPE_COLORS: Record<RingType, number> = {
   bigguy: 0xe08a2a, // orange
   special: 0x8a4ab0, // purple
   star: 0xf5c518, // gold
+  ballchain: 0xf5c518, // gold, like a star's ring, but NOT a star (no star silhouette): owner 12-04 Squig Wrangler
 };
 
 /** Look up an owner-curated ring type by position name (null if not listed). */
