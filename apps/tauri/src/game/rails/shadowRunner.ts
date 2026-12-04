@@ -1,6 +1,8 @@
 import { dialogDescriptor } from '../dialogRegistry';
 import { playerActionFallbackState } from '../playerActionRegistry';
 import { staleDialogOutlivedPhase } from '../logic/staleDialog';
+import { squigOutboundCommandRefusal } from '../logic/availableActions';
+import type { GameJson } from '@fumbbl40k/ffb-protocol';
 import type { MoveRailDiagnostic, RailDiagnosticSink } from '../railDiagnostics';
 import type { DecisionContext, RailId } from './contracts';
 import {
@@ -74,6 +76,9 @@ const DIALOG_RAILS: Readonly<Record<string, RailId>> = Object.freeze({
 
 const ACTION_RAILS: Readonly<Record<string, RailId>> = Object.freeze({
   move: 'move', standUp: 'move', secureTheBall: 'move',
+  // Squig Rage (PR #369): the roll and Change action are acting-player declares judged against the offered menu rows
+  // (the move rail's offeredAction), not the copy-through special-action shadow.
+  squigRage: 'move',
   block: 'block', multipleBlock: 'block', breatheFire: 'block', chainsaw: 'block',
   stab: 'block', projectileVomit: 'block', chomp: 'block', viciousVines: 'block',
   blitz: 'blitz', blitzMove: 'blitz', blitzSelect: 'blitz', standUpBlitz: 'blitz',
@@ -285,7 +290,10 @@ export function observeShadowOutgoing(
     : String(frame.dialog?.choosingTeamId ?? frame.dialog?.teamId ?? '') || null;
   const shadowFrame = frameWithEvent(frame, { kind: 'outgoing', rail, key, command, ownerTeamId });
   const handler = shadowHandler(rail);
-  const { state, decision } = runShadowHandler(handler, shadowFrame, context);
+  const { state, decision: railDecision } = runShadowHandler(handler, shadowFrame, context);
+  // Squig Rage: the shadow refuses exactly what the client's Squig Rage boundary refuses (the server would skip it),
+  // whichever rail the command maps to, so a legacy drop reads agree-refuse instead of a misleading false-permit.
+  const decision = squigOutboundCommandRefusal(frame.game as unknown as GameJson, command) ? null : railDecision;
   if (rail === 'move') emitMoveStateDiagnostic(state, diagnostic);
   // owned = builds the wire; observed = classified but never projected. Undefined keeps generic
   // observe-only handlers in scope so their capability probe cannot pass vacuously.

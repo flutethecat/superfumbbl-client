@@ -925,5 +925,15 @@
     "url": "https://github.com/flutethecat/superfumbbl-client/releases/download/parts/walk-spawnofchaos-7b82a7c7.zip",
     "size": 27229908,
     "sha256": "6094083d3e924d132813591df771aaaeab22ea48e06493a3f900c53424f29438"
+  },
+  "walk/nightgoblin@06f3b4c43b3d7431": {
+    "url": "https://github.com/flutethecat/superfumbbl-client/releases/download/parts/walk-nightgoblin-06f3b4c4.zip",
+    "size": 7208462,
+    "sha256": "3c658987f125a868af1d340c6d3650f6e4a301f372138e198fc1ce77b92b95ef"
+  },
+  "walk/troll@186bdf6d6c8481b8": {
+    "url": "https://github.com/flutethecat/superfumbbl-client/releases/download/parts/walk-troll-186bdf6d.zip",
+    "size": 1931696,
+    "sha256": "8d11b5f0b9de8b335de41f69da09903ada399be56ff7dabb980a263ce083278f"
   }
 }

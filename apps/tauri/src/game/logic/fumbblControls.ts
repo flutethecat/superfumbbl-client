@@ -302,12 +302,13 @@ export function ffbLacksRow(a: Pick<CoachAction, 'action' | 'ruleId'>): boolean 
 
 /** FFB's popup order: SelectLogicModule (bb2025 / mixed) for a fresh player, then MoveLogicModule's acting rows. */
 export const FFB_MENU_ORDER: readonly string[] = [
+  'SQUIG_RAGE', // Squig Rage (PR #369): the roll is the only row when it is offered
   'PASS_ANY_SQUARE',
   'BLOCK', 'STAB', 'CHAINSAW', 'PROJECTILE_VOMIT', 'BREATHE_FIRE', 'MULTIPLE_BLOCK', 'BOMB', 'SHOT_TO_NOTHING_BOMB',
   'GAZE', 'MOVE', 'JUMP', 'BOUNDING_LEAP', 'BLITZ', 'FRENZIED_RUSH', 'FOUL', 'PASS', 'SHOT_TO_NOTHING', 'PUNT',
   'HAND_OVER', 'THROW_TEAM_MATE', 'KICK_TEAM_MATE', 'BEER_BARREL_BASH', 'ALL_YOU_CAN_EAT', 'KICK_EM_BLOCK',
   'KICK_EM_BLITZ', 'THE_FLASHING_BLADE', 'VICIOUS_VINES', 'FURIOUS_OUTBURST', 'RECOVER', 'STAND_UP_BLITZ', 'STAND_UP',
-  'SECURE_THE_BALL', 'FORGO', 'THEN_I_STARTED_BLASTIN', 'CHOMP', 'FUMBLEROOSKIE', 'END_MOVE', 'ILL_CARRY_YOU',
+  'SECURE_THE_BALL', 'FORGO', 'THEN_I_STARTED_BLASTIN', 'CHOMP', 'FUMBLEROOSKIE', 'END_MOVE', 'CHANGE_ACTION', 'ILL_CARRY_YOU',
   'TREACHEROUS', 'WISDOM', 'RAIDING_PARTY', 'LOOK_INTO_MY_EYES', 'BALEFUL_HEX', 'BLACK_INK', 'CATCH_OF_THE_DAY',
   'AUTO_GAZE_ZOAT', 'INCORPOREAL', 'SLASHING_NAILS', 'STAR_SKILL', 'RANGE_GRID',
 ];
@@ -322,6 +323,7 @@ export const FFB_MENU_LETTERS: Readonly<Record<string, string>> = {
   FORGO: 'F', THEN_I_STARTED_BLASTIN: '!', CHOMP: '1', FUMBLEROOSKIE: '4', END_MOVE: 'E', ILL_CARRY_YOU: '3',
   TREACHEROUS: 'A', WISDOM: 'W', RAIDING_PARTY: '2', LOOK_INTO_MY_EYES: 'Y', BALEFUL_HEX: 'X', BLACK_INK: 'L',
   CATCH_OF_THE_DAY: 'D', AUTO_GAZE_ZOAT: 'Z', INCORPOREAL: 'U', SLASHING_NAILS: 'S',
+  SQUIG_RAGE: '5', CHANGE_ACTION: '6', // PR #369 IPlayerPopupMenuKeys.KEY_SQUIG_RAGE (VK_5) / KEY_CHANGE_ACTION (VK_6)
   RANGE_GRID: 'R', // owner 11-26: IPlayerPopupMenuKeys.KEY_RANGE_GRID ("Range Grid on/off", a uiOnlyMenuItems row)
 };
 

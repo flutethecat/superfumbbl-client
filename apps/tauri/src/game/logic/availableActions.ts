@@ -2138,6 +2138,218 @@ function holdsBall(game: GameJson, playerId: string): boolean {
   return !!ball && !!pos && ball[0] === pos[0] && ball[1] === pos[1];
 }
 
+// ── Squig Rage (upstream PR christerk/ffb#369, unmerged; spec docs/artifact-orchestration/spec-squig-rage-2026-12-01.md).
+// Every predicate below keys off a player whose SERVER-SENT skills hold the trait (or the server's squigRage action /
+// awaiting flag), so a server without the skill (FUMBBL 3.4.0, our fork jar) never reaches a new path (spec §6).
+// Grantor sets mirror the properties by name, like the rest of this file: requiresRageRollBeforeDeclaringAction is
+// registered only by bb2025/SquigRage.java ("Squig Rage", a negative trait); preventsRageRollOfNearbyTeamMates only by
+// bb2025/SquigRestraint.java ("Squig Restraint").
+const SQUIG_RAGE_SKILLS = ['Squig Rage'];
+const SQUIG_RESTRAINT_SKILLS = ['Squig Restraint'];
+const SQUIG_RESTRAINT_RANGE = 3; // SquigRageService.RESTRAINT_RANGE
+// TurnMode.checkNegatraits(): REGULAR, BLITZ and BETWEEN_TURNS (TurnMode.java:10,12,21).
+const SQUIG_NEGATRAIT_TURN_MODES = new Set(['regular', 'blitz', 'betweenTurns']);
+const squigNorm = (s: string) => s.toLowerCase().replace(/[^a-z]/g, '');
+
+interface SquigActingJson {
+  playerId?: string | null; playerAction?: string | null; usedSkills?: unknown[];
+  awaitingActionDeclaration?: boolean; mustCompleteAction?: boolean;
+  hasMoved?: boolean; hasFouled?: boolean; hasBlocked?: boolean; hasPassed?: boolean;
+  hasTriggeredEffect?: boolean; forgone?: boolean;
+}
+function squigActing(game: GameJson): SquigActingJson {
+  return (game.actingPlayer ?? {}) as SquigActingJson;
+}
+function isSquigRageName(skill: unknown): boolean {
+  return SQUIG_RAGE_SKILLS.some((g) => squigNorm(String(skill)) === squigNorm(g));
+}
+function actingUsedSquigRage(acting: SquigActingJson): boolean {
+  return (acting.usedSkills ?? []).some(isSquigRageName);
+}
+
+/** The player carries Squig Rage (server-sent skills). */
+export function hasSquigRage(game: GameJson, playerId: string): boolean {
+  return !!playerId && SQUIG_RAGE_SKILLS.some((s) => hasSkill(game, playerId, s));
+}
+
+function onPitch(c: [number, number] | null): c is [number, number] {
+  return !!c && c[0] >= 0 && c[0] <= 25 && c[1] >= 0 && c[1] <= 14; // FieldCoordinateBounds.FIELD
+}
+
+/** SquigRageService.isRestrained: a STANDING (STANDING / MOVING / BLOCKED, PlayerState.isStanding) team-mate with
+ *  Squig Restraint within 3 squares (Chebyshev; UtilPlayer.findStandingPlayers excludes the player's own square).
+ *  An off-pitch player is never restrained. */
+export function squigRestrained(game: GameJson, playerId: string): boolean {
+  const pos = normSquare(findPlayer(game, playerId)?.playerCoordinate);
+  const side = playerSideIsHome(game, playerId);
+  if (!onPitch(pos) || side === null) return false;
+  for (const other of (game.fieldModel?.playerDataArray ?? []) as PlayerDataLike[]) {
+    if (other.playerId === playerId || playerSideIsHome(game, other.playerId) !== side) continue;
+    const at = normSquare(other.playerCoordinate);
+    if (!onPitch(at) || chebyshev(pos, at) > SQUIG_RESTRAINT_RANGE) continue;
+    const b = baseState(other.playerState);
+    if (b !== BASE_STANDING && b !== BASE_MOVING && b !== BASE_BLOCKED) continue;
+    if (SQUIG_RESTRAINT_SKILLS.some((s) => hasSkill(game, other.playerId, s))) return true;
+  }
+  return false;
+}
+
+/** SquigRageService.requiresRoll: the trait, a negatrait turn mode, not restrained, and for the acting player the
+ *  trait not yet used this activation with no action other than squigRage declared. Presentation only: the server
+ *  re-checks on every declare (StepInitSelecting.java:144). */
+export function squigRollRequired(game: GameJson | null | undefined, playerId: string): boolean {
+  if (!game || !hasSquigRage(game, playerId)) return false;
+  if (!SQUIG_NEGATRAIT_TURN_MODES.has(String(game.turnMode ?? ''))) return false;
+  const acting = squigActing(game);
+  if (String(acting.playerId ?? '') === playerId) {
+    if (actingUsedSquigRage(acting)) return false;
+    const action = acting.playerAction ?? null;
+    if (action && action !== 'squigRage') return false;
+  }
+  return !squigRestrained(game, playerId);
+}
+
+/** SquigRageService.isAwaitingActionDeclaration: the acting player rolled (trait used), its action is still squigRage
+ *  and the server set awaitingActionDeclaration. Sol P1-1: this server-derived state alone authorizes the declaration
+ *  menu; a Pro use (also in usedSkills, bb2025 RollMechanic) must not veto it. */
+export function squigAwaitingDeclaration(game: GameJson | null | undefined): boolean {
+  if (!game) return false;
+  const acting = squigActing(game);
+  return !!acting.playerId && acting.playerAction === 'squigRage' && acting.awaitingActionDeclaration === true
+    && actingUsedSquigRage(acting);
+}
+
+/** SquigRageService.isActivationBlocked: another player may not be activated while the Squig awaits a declaration. */
+export function squigActivationBlocks(game: GameJson | null | undefined, playerId: string): boolean {
+  if (!game || !playerId) return false;
+  return String(squigActing(game).playerId ?? '') !== playerId && squigAwaitingDeclaration(game);
+}
+
+/** SquigRageService.isBlockForced (mustCompleteAction && action BLOCK && !hasBlocked), narrowed to an acting player
+ *  carrying the trait so no other mustCompleteAction path changes (spec §6). Pure model: released by the echo. */
+export function squigBlockForced(game: GameJson | null | undefined): boolean {
+  if (!game) return false;
+  const acting = squigActing(game);
+  const id = String(acting.playerId ?? '');
+  return !!id && acting.mustCompleteAction === true && acting.playerAction === 'block' && acting.hasBlocked !== true
+    && hasSquigRage(game, id);
+}
+
+/** ActingPlayer.hasActedIgnoring(Squig Rage) (SquigRageService.hasActedApartFromRoll). */
+function squigHasActedApartFromRoll(acting: SquigActingJson): boolean {
+  return !!(acting.hasMoved || acting.hasFouled || acting.hasBlocked || acting.hasPassed || acting.hasTriggeredEffect
+    || acting.forgone || (acting.usedSkills ?? []).some((s) => !isSquigRageName(s)));
+}
+
+/** SquigRageService.canChangeDeclaredAction: rolled, a declared action other than squigRage, not forced, and nothing
+ *  done apart from the roll (hasActedIgnoring; a Pro use counts, as upstream). */
+export function squigChangeActionAvailable(game: GameJson | null | undefined): boolean {
+  if (!game) return false;
+  const acting = squigActing(game);
+  const id = String(acting.playerId ?? '');
+  const action = acting.playerAction ?? null;
+  return !!id && hasSquigRage(game, id) && !!action && action !== 'squigRage' && actingUsedSquigRage(acting)
+    && acting.mustCompleteAction !== true && !squigHasActedApartFromRoll(acting);
+}
+
+/** Client states whose upstream logic module supports Change action (MoveLogicModule and AbstractBlockLogicModule
+ *  descendants, bb2025 Bomb / ThrowKeg, mixed ThenIStartedBlastin; PR #369 `supportsChangeAction`), narrowed to the
+ *  states a server step accepts the withdrawal in (StepInitSelecting, StepSelectBlitzTarget, StepInitPunt,
+ *  StepThenIStartedBlastin). Synchronous multi-block, gaze-target selection and Furious Outburst stay out. */
+export const SQUIG_CHANGE_ACTION_STATES: ReadonlySet<string> = new Set([
+  'MOVE', 'BLITZ', 'SELECT_BLITZ_TARGET', 'FOUL', 'PASS', 'HAND_OVER', 'GAZE', 'GAZE_MOVE', 'PUNT',
+  'THROW_TEAM_MATE', 'KICK_TEAM_MATE', 'KICK_EM_BLITZ', 'PUTRID_REGURGITATION_BLITZ',
+  'BLOCK', 'KICK_EM_BLOCK', 'BOMB', 'THROW_KEG', 'THEN_I_STARTED_BLASTIN',
+]);
+
+/** Upstream "Change action" (ClientStateAwt menuItems, key 6): re-sends acting(player, SQUIG_RAGE) (LogicModule.perform). */
+function squigChangeActionRow(): CoachAction {
+  return {
+    action: 'squigRage', get label() { return t('hud.actions.text.changeAction'); }, kind: 'declare', enabled: true,
+    ffbAction: 'CHANGE_ACTION',
+  };
+}
+
+/** Owner 12-03 ("put a notice on the client that Squig Rage is still undergoing testing"): either roster fields a
+ *  player whose server-sent skills hold Squig Rage. Server-derived (a server without the skill never sends it). */
+export function rosterHasSquigRage(game: GameJson | null | undefined): boolean {
+  if (!game) return false;
+  return [...(game.teamHome?.playerArray ?? []), ...(game.teamAway?.playerArray ?? [])]
+    .some((pl) => hasSquigRage(game, String((pl as { playerId?: unknown }).playerId ?? '')));
+}
+
+/** FFB 3.5.0 (upstream #379, StepSelectBlitzTarget.executeStep): while the declared Blitz may still be changed, a
+ *  self-target during target selection is NOT a cancel - DeclaredActionChange.returnToActionSelection withdraws the
+ *  Blitz (refunded), keeps the Squig activated and awaiting a declaration, hides the dialog and pushes a new Select.
+ *  No confirmEndAction follows. Pure model; the server re-checks canChange itself. */
+export function squigBlitzTargetSelfClickReturns(game: GameJson | null | undefined): boolean {
+  return !!game && String(game.turnMode ?? '') === 'selectBlitzTarget' && squigChangeActionAvailable(game);
+}
+
+/** Why a clientActingPlayer must not leave for Squig Rage (null = no Squig Rage objection). The wire-boundary check
+ *  behind the store's seams; the server would silently skip every one of these (spec S-3, S-5, S-6). */
+export type SquigRefusal =
+  | { kind: 'forcedBlock'; playerId: string }
+  | { kind: 'rollFirst'; playerId: string }
+  | { kind: 'awaiting'; playerId: string }
+  | { kind: 'noChange'; playerId: string };
+export function squigActingPlayerRefusal(
+  game: GameJson | null | undefined,
+  playerId: string | null | undefined,
+  playerAction: string | null | undefined,
+): SquigRefusal | null {
+  if (!game) return null;
+  const actingId = String(squigActing(game).playerId ?? '');
+  if (squigBlockForced(game)) return { kind: 'forcedBlock', playerId: actingId };
+  if (!playerId) return null;
+  if (squigActivationBlocks(game, playerId)) return { kind: 'awaiting', playerId: actingId };
+  if (playerAction === 'squigRage') {
+    if (squigRollRequired(game, playerId)) return null;
+    if (actingId === playerId && squigChangeActionAvailable(game)) return null;
+    return hasSquigRage(game, playerId) ? { kind: 'noChange', playerId } : null;
+  }
+  if (squigRollRequired(game, playerId)) return { kind: 'rollFirst', playerId };
+  return null;
+}
+
+const SQUIG_FORCED_END_TURN_MODES = new Set(['regular', 'blitz']);
+/** Squig Rage: the refusal for ANY outbound command (null = no objection). One pure predicate shared by the store's
+ *  sendCommand backstop and the rail shadow (so its diagnostics agree with what the client actually refuses):
+ *  clientActingPlayer per squigActingPlayerRefusal; End Turn (regular / blitz) and a walk during the forced Block. */
+export function squigOutboundCommandRefusal(
+  game: GameJson | null | undefined,
+  command: Readonly<Record<string, unknown>>,
+): SquigRefusal | null {
+  if (!game) return null;
+  const id = String(command.netCommandId ?? '');
+  if (id === 'clientActingPlayer') {
+    return squigActingPlayerRefusal(game, command.playerId == null ? null : String(command.playerId),
+      command.playerAction == null ? null : String(command.playerAction));
+  }
+  if (!squigBlockForced(game)) return null;
+  const actingId = String(squigActing(game).playerId ?? '');
+  if (id === 'clientEndTurn' && SQUIG_FORCED_END_TURN_MODES.has(String(command.turnMode ?? game.turnMode ?? ''))) {
+    return { kind: 'forcedBlock', playerId: actingId };
+  }
+  if (id === 'clientMove' || id === 'clientBlitzMove') return { kind: 'forcedBlock', playerId: actingId };
+  return null;
+}
+
+/** The user-facing text for a refusal (the forced-block copy doubles as the persistent banner, Q9). */
+export function squigRefusalText(game: GameJson, refusal: SquigRefusal): string {
+  const p0 = squigPlayerName(game, refusal.playerId);
+  switch (refusal.kind) {
+    case 'forcedBlock': return t('hud.squigRage.mustBlock', { p0 });
+    case 'rollFirst': return t('hud.squigRage.rollFirst');
+    case 'awaiting': return t('hud.squigRage.declareOrEndFirst', { p0 });
+    default: return t('hud.squigRage.cannotChange', { p0 });
+  }
+}
+
+function squigPlayerName(game: GameJson, playerId: string): string {
+  return String((findRosterPlayer(game, playerId) as { playerName?: string } | undefined)?.playerName ?? playerId);
+}
+
 /** Law 10d: fresh declares are legal only before the acting player has activation progress. This port can call
  *  `playerDeclareSet` for an already-acting player because `deriveClientState` falls back to SELECT_PLAYER when its
  *  action is null/unmapped (`clientStateMachine.ts:144-156`; call site below). Every field read here is carried by
@@ -3246,6 +3458,15 @@ function playerDeclareSet(game: GameJson, playerId: string, p: PlayerDataLike, c
   // exercise the active/inactive branches. (The bit is set for both teams at a turn flip, but availableActions
   // only builds for MY side on MY turn, so the raw !active read is safe here.)
   if (!(ps & FLAG_ACTIVE) && !isActing) return out; // not activatable → no declares
+  // Squig Rage (PR #369 bb2025 SelectLogicModule.actionContext): a player who must roll is offered ONLY the roll
+  // (early return before every other row). Key 5, label "Roll for Squig Rage" (ClientStateSelect itemConfigs).
+  if (base !== BASE_STUNNED && squigRollRequired(game, playerId)) {
+    out.push({
+      action: 'squigRage', get label() { return t('hud.actions.text.rollForSquigRage'); }, kind: 'declare', enabled: true,
+      ffbAction: 'SQUIG_RAGE',
+    });
+    return out;
+  }
   // Owner 2026-08-22 / 09-28 (Spec S15B, option B): an otherwise-normal standing Big Guy with an activation
   // negatrait gets an explicit top-row Activate affordance. It declares the ordinary `move` (exactly one
   // clientActingPlayer): a declaration does NOT roll, the server rolls Animal Savagery / Bone Head / Really Stupid /
@@ -3582,7 +3803,8 @@ function playerDeclareSet(game: GameJson, playerId: string, p: PlayerDataLike, c
     // Upstream label "Forgo Activation" (bb2025 ClientStateSelect:311-312); a text row, no icon.
     // Owner 11-16: the row is offered to the BALL CARRIER only (the stalling case it exists for); upstream offers it to
     // every standing player, so this is a deliberate narrowing of the menu, not of the rule (forgoAvailable is unchanged).
-    if (!prone && forgoAvailable(game, playerId) && holdsBall(game, playerId)) {
+    // Squig Rage (PR #369 SelectLogicModule:394-398): no Forgo once the roll has activated the player.
+    if (!prone && forgoAvailable(game, playerId) && holdsBall(game, playerId) && !squigAwaitingDeclaration(game)) {
       out.push({
         action: 'forgo', get label() { return t('hud.actions.text.forgoActivation'); }, kind: 'declare', enabled: true,
         get reason() { return t('hud.actions.reason.forgoActivation'); },
@@ -3739,6 +3961,9 @@ function pristineActivationTypeTransitions(
   // neither SelectBlitzTargetLogicModule.actionContext nor BlitzLogicModule (MoveLogicModule.actionContext: MOVE only
   // for a GAZE action) offers a declaration. The skill rows and End Activation are added by the caller as before;
   // the empty-square cancel-and-walk (convertBlitzToMove) and the other-player switch are separate routes.
+  // EXCEPTION (Squig Rage, PR #369): StepSelectBlitzTarget DOES accept CLIENT_ACTING_PLAYER(acting, squigRage) from a
+  // Squig that has only rolled (:179-188, DeclaredActionChange). That withdrawal is the "Change action" row added by
+  // the caller (squigChangeActionAvailable), never a re-declare row here. Do not "fix" that carve-out away.
   if (currentAction === 'blitzMove') return [];
   // Owner 10-05 (P0): a player that has STOOD UP (the paid 3-MA stand, actingPlayer.standingUp with currentMove 3)
   // has moved - it may still switch to Blitz / Pass / Foul / Hand-off (the stand folds into those), but never to a
@@ -3835,6 +4060,19 @@ function availableActionsRaw(
   // same declare set even mid-activation — clicking them switches (the store ends the prior activation first).
   // An un-actionable player (stunned/off-pitch) contributes no rows.
   if (state === 'SELECT_PLAYER' || (p && !clickedIsActing)) {
+    // Squig Rage (PR #369 SelectLogicModule.playerInteraction / isActivationBlocked): while the Squig awaits its
+    // declaration no other own player gets a menu.
+    if (squigActivationBlocks(game, selectedPlayerId)) return [];
+    // Squig Rage, roll passed (or teammate knocked down): the server's awaiting state alone authorizes the fresh
+    // declare set (Sol P1-1: a Pro use also sits in usedSkills), minus Forgo (dropped in playerDeclareSet), plus End
+    // Activation (SelectLogicModule:406-408; acting-null, which spends the activation). No direct re-declare rows
+    // later (pristineActivationTypeTransitions stays strict): upstream's Change action is the only way back (Q4).
+    if (clickedIsActing && p && squigAwaitingDeclaration(game)) {
+      return [
+        ...playerDeclareSet(game, selectedPlayerId, p, ctx),
+        { action: '', label: endActivationRowLabel(game, actingId, ctx.commandUnanswered === true), kind: 'endMove', enabled: true },
+      ];
+    }
     // Owner o66s #7: End Turn is NO LONGER a context-menu item — the coach ends the turn from the HUD End Turn
     // button (which is now disabled off-turn). Keeps the right-click menu to per-player declares only.
     return p && declaresAllowed(game) ? playerDeclareSet(game, selectedPlayerId, p, ctx) : [];
@@ -3864,7 +4102,11 @@ function availableActionsRaw(
   // already routes turnMode thenIStartedBlastin → CLIENT_END_TURN. Neither state joins declaredActionStates: the
   // predicate-gated extras there (trio/CotD/wisdom/…) are NOT in these modules' actionContext upstream.
   if (state === 'FURIOUS_OUTBURST' || state === 'THEN_I_STARTED_BLASTIN') {
-    return [{ action: '', get label() { return t('hud.actions.text.endActivation'); }, kind: 'endMove', enabled: true }];
+    const end: CoachAction = { action: '', get label() { return t('hud.actions.text.endActivation'); }, kind: 'endMove', enabled: true };
+    // Squig Rage: Change action after End (ThenIStartedBlastinLogicModule.supportsChangeAction; StepThenIStartedBlastin:87-94).
+    return clickedIsActing && SQUIG_CHANGE_ACTION_STATES.has(state) && squigChangeActionAvailable(game)
+      ? [end, squigChangeActionRow()]
+      : [end];
   }
   // Star S8: KICK_EM_BLOCK joins the state-keyed list (KickEmBlockLogicModule extends the mixed BlockLogicModule —
   // its actionContext inherits the block-family extras and END_MOVE); KICK_EM_BLITZ was already present.
@@ -4094,7 +4336,23 @@ function availableActionsRaw(
     // Spec S15B #3: the store holds a live activate intent for this unmoved mover, so the End row rolls the negatrait.
     const rollsOnEnd = state === 'MOVE' && !!actingId && ctx.bigGuyActivateRollPlayerId === actingId
       && !actingHasActed(game, actingId);
+    // Squig Rage forced Block (PR #369 BlockLogicModule.actionContext: early return before END_MOVE): the block-flavor
+    // and star rows above stay; no End Activation and no Change action until the server echoes the block.
+    if (state === 'BLOCK' && squigBlockForced(game)) return out;
+    // FFB 3.5.0 (#379): in Blitz target selection, while the Blitz may still be changed, upstream's End (a self-target)
+    // returns the Squig to action selection instead of ending. An "End Activation" row would not end anything, so the
+    // one row is Change action (same outcome); the coach ends from the awaiting menu that follows.
+    if (state === 'SELECT_BLITZ_TARGET' && clickedIsActing && squigBlitzTargetSelfClickReturns(game)) {
+      out.push(squigChangeActionRow());
+      return out;
+    }
     out.push({ action: '', label: rollsOnEnd ? bigGuyRollEndLabel(game, actingId) : endActivationRowLabel(game, actingId, ctx.commandUnanswered === true), kind: 'endMove', enabled: true });
+    // Squig Rage: "Change action" grouped after End in the first menu (ClientStateAwt.menuItems), offered only while
+    // the server would accept the withdrawal (SquigRageService.canChangeDeclaredAction). In a declared Blitz this is
+    // the one narrow carve-out from the 11-30 "End Activation only" ruling (Q3): StepSelectBlitzTarget:179-188 accepts it.
+    if (clickedIsActing && SQUIG_CHANGE_ACTION_STATES.has(state) && squigChangeActionAvailable(game)) {
+      out.push(squigChangeActionRow());
+    }
     return out;
   }
 

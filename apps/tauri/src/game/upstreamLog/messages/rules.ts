@@ -180,6 +180,29 @@ function chompRemoved(r: Report, out: UpstreamPrinter, game: GameJson | null): v
   out.printlnT(out.getIndent() + 1, ` got unchomped ${bool(r.successful) ? 'and is free to move again.' : 'but is still held by another player.'}`);
 }
 
+/** Squig Rage (upstream PR #369 client/report/bb2025/SquigRageMessage.java:16-37, verbatim): the outcome only; the roll
+ *  itself is the confusionRoll. JSON: playerId, defenderId (KNOCKS_DOWN_TEAM_MATE only), status. */
+function squigRage(r: Report, out: UpstreamPrinter, game: GameJson | null): void {
+  const status = String(r.status ?? '');
+  if (!status) return;
+  out.player(out.getIndent() + 1, false, playerById(game, r.playerId));
+  switch (status) {
+    case 'MUST_BLOCK':
+      out.printlnT(out.getIndent() + 1, ' must block an opponent they are marking.');
+      break;
+    case 'KNOCKS_DOWN_TEAM_MATE':
+      out.printT(out.getIndent() + 1, ' knocks down team-mate ');
+      out.player(out.getIndent() + 1, false, playerById(game, r.defenderId));
+      out.printlnT(out.getIndent() + 1, '.');
+      break;
+    case 'DISTRACTED':
+      out.printlnT(out.getIndent() + 1, ' is distracted.');
+      break;
+    default:
+      break;
+  }
+}
+
 function chompRoll(r: Report, out: UpstreamPrinter, game: GameJson | null): void {
   out.println(out.getIndent(), 'roll', `Chomp Roll [ ${num(r.roll)} ]`);
   out.player(out.getIndent() + 1, false, playerById(game, r.attackerId));
@@ -959,6 +982,7 @@ export const RULES_MESSAGES: Record<string, UpstreamRendererSet> = {
   saboteurRoll: { BB2025: saboteurRoll },
   solidDefenceRoll: { BB2020: solidDefence2020, BB2025: setupAgain('Solid Defence', ' may select 1 player to setup again') },
   stallerDetected: both(stallerDetected),
+  squigRage: { BB2025: squigRage },
   steadyFootingRoll: { BB2025: steadyFootingRoll },
   swarmingPlayersRoll: { BB2020: swarming2020, BB2025: swarming2025 },
   swoopDirectionRoll: { BB2025: swoopDirection },

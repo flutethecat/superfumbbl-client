@@ -22,12 +22,19 @@ import type { ClientMode, ServerCommandVersion } from '@fumbbl40k/ffb-protocol';
  *  until the client is re-vetted; spectating and replays stay allowed. Put '3.4.0' back here when that work ships.
  *
  *  Lifted in the release that follows 1.0.332: the client was re-vetted against the released 3.4.0 (upstream
- *  c66198ac4: reworked reroll dialogs, the Ball & Chain reroll preference, Broken Shoulder), so 3.4.0 is approved again. */
-export const APPROVED_FFB_SERVER_VERSIONS: readonly string[] = ['3.3.1', '3.4.0'];
+ *  c66198ac4: reworked reroll dialogs, the Ball & Chain reroll preference, Broken Shoulder), so 3.4.0 is approved again.
+ *
+ *  2026-12-03: 3.5.0 = FUMBBL's live game server from 2026-12-03 (upstream/Live 4c66fcc73). Vetted against upstream's
+ *  wire diff from 3.4.0: Squig Rage (PR #369 as merged, plus #379 blitz-target return and #380 change-action icon),
+ *  CatchScatterThrowInMode catchMissedBomb (server-internal), the Secure the Ball Sure Hands fix (our workaround stands
+ *  down from 3.5.0, SECURE_THE_BALL_SURE_HANDS_FIXED_SERVER_VERSION) and server-only step fixes. */
+export const APPROVED_FFB_SERVER_VERSIONS: readonly string[] = ['3.3.1', '3.4.0', '3.5.0'];
 
 /** The FFB protocol versions this client speaks (the join identification reports the newest). Separate from the
- *  coach-seat approval list above: suspending a server version must not change what the client says it speaks. */
-export const SPOKEN_FFB_PROTOCOL_VERSIONS: readonly string[] = ['3.3.1', '3.4.0'];
+ *  coach-seat approval list above: suspending a server version must not change what the client says it speaks.
+ *  2026-12-03: 3.5.0 added with its approval (clientIdentity: approving a server version moves our protocol forward).
+ *  The join's protocolVersion is logged by the server only (ServerCommandHandlerJoin), never checked. */
+export const SPOKEN_FFB_PROTOCOL_VERSIONS: readonly string[] = ['3.3.1', '3.4.0', '3.5.0'];
 
 export interface ServerVersionBlock {
   /** The server's announced version. */

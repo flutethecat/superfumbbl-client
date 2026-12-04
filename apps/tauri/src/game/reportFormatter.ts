@@ -1108,6 +1108,17 @@ const formatters: Record<string, (report: Report, game: GameJson | null, context
     const victim = chompeeId ? ` on ${pn(g, String(chompeeId))}` : '';
     return `${pn(g, chomper)} | Chomp${victim}: ${hiddenTag('rolls ')}${d6(r.roll)}${min} | ${r.successful ? 'CHOMPED' : FAILS}`;
   },
+  // Squig Rage (PR #369 ReportSquigRage{playerId, defenderId, status}): the roll's OUTCOME only (the roll is the
+  // confusionRoll). Our style says "teammate" and "Distracted" (Q8); the upstream-style log keeps upstream's words.
+  squigRage: (r, g) => {
+    const who = `${pn(g, r.playerId)} (Squig Rage)`;
+    switch (String(r.status ?? '')) {
+      case 'MUST_BLOCK': return `${who} must block an opponent`;
+      case 'KNOCKS_DOWN_TEAM_MATE': return `${who} knocks down teammate ${pn(g, r.defenderId)}`;
+      case 'DISTRACTED': return `${who} is Distracted`;
+      default: return who;
+    }
+  },
   chompRemoved: (r, g) =>
     r.successful ? `${pn(g, r.playerId)} is no longer chomped` : `${pn(g, r.playerId)} stays chomped`,
   // #138 log batch (ReportSkillRoll-family: playerId/successful/roll/minimumRoll/reRolled):
@@ -1769,6 +1780,7 @@ const PLAYER_ACTION_DESCRIPTIONS: Readonly<Record<string, string | null>> = {
   secureTheBall: 'secures the ball', breatheFire: 'starts a Breathe Fire action', chainsaw: 'starts a Chainsaw action', stab: 'starts a Stab action',
   projectileVomit: 'starts a Projectile Vomit action', autoGazeZoat: 'uses Hypnotic Gaze', forgo: 'forgoes the activation', incorporeal: 'becomes incorporeal',
   chomp: 'starts a Chomp action', punt: 'starts a Punt action', puntMove: 'starts a Punt action',
+  squigRage: 'rolls for Squig Rage', // PR #369 PlayerAction.SQUIG_RAGE description
 };
 /** The narration of a declaration, or null when upstream shows nothing for it (an unknown value is silent too). */
 export function playerActionDescription(action: unknown): string | null {

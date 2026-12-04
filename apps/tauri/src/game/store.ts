@@ -12,7 +12,7 @@ import { injuryPresentation, armourPresentation, skipsArmourDiceOnCasualty, type
 import { rerollPresentation, isFailedLonerGateReport, lonerGatedUse } from './rerollPresentation';
 export { reportedAutomaticRerollSkill } from './rerollPresentation';
 import { presentStages } from './replay/presentationStages';
-import { actionRollPresentation, dodgeUsedBreakTackle, hidesPassedNegatraitRoll, type ActionRollCue } from './actionRollPresentation';
+import { actionRollPresentation, dodgeUsedBreakTackle, hidesPassedNegatraitRoll, squigRageOutcomeCue, squigOutcomeFollowsRoll, type ActionRollCue, type SquigRageOutcome } from './actionRollPresentation';
 import { skillUsePresentation } from './skillUsePresentation';
 import { LiveSpectateTransport } from './replay/liveSpectateTransport';
 import { SpectatorPublication, type SpectatorPublishedPosition } from './replay/spectatorPublication';
@@ -129,7 +129,7 @@ import { friendlySpectateError, spectateServerStatusError } from './spectateErro
 import { deriveReaction } from './logic/order66Reactions';
 import { blastinStaleRerollDialog, blastinChooserIsMe, blastinChoosingText, blastinShotWideText, isBlastinSecondBeat, nextBlastinBeatFact, turnSideIsHome, type BlastinBeatFact } from './blastinSecondBeat';
 import { endActionConfirmText, actingTeamBlitzUsed } from './logic/blitzConsumedCopy';
-import { availableActions, actingHasActed, movesRandomly, playerPinned, adjacentDownEnemyIds, handOffCatcherAllowed, isBallCarrier, passTargetAllowed, passAnySquareAvailable, PASS_CLICK_THROWS_AT_ANY_PLAYER_SQUARE, throwMateCanPickUp, blitzBlockMoveAvailable, blitzBlockMoveVerdict, blitzBlockFitsAfterSteps, rushPromptBeforeAttack, BALL_AND_CHAIN_PREVENTED_DECLARES, moveSquareInfo, blockAlternativeOffers, BLOCK_KIND_LABEL, chompAvailableAgainst, canBeBlocked, catchOfTheDayAvailable, goredByTheBullAvailable, hasUnusedSkillNamed, highKickNomineeIds, incorporealAvailable, incorporealIsActive, onTheBallReactionAvailability, serverMoveSquares, sameSquare, normSquare, ttmRangeSquares, kickEmCommitAllowed, kickEmTargetIds, blastinTargetIds, hasWideRailActivationRuleForAction, wideRailActivationOptions, zoatBlitzTargetStageHeld, zoatBlitzTargetAcked, zoatBlitzGazeSendable, adjacentStandingEnemyIds, handOffReceiverIdsFrom, type WideRailActivationOption } from './logic/availableActions';
+import { availableActions, actingHasActed, movesRandomly, playerPinned, adjacentDownEnemyIds, handOffCatcherAllowed, isBallCarrier, passTargetAllowed, passAnySquareAvailable, PASS_CLICK_THROWS_AT_ANY_PLAYER_SQUARE, throwMateCanPickUp, blitzBlockMoveAvailable, blitzBlockMoveVerdict, blitzBlockFitsAfterSteps, rushPromptBeforeAttack, BALL_AND_CHAIN_PREVENTED_DECLARES, moveSquareInfo, blockAlternativeOffers, BLOCK_KIND_LABEL, chompAvailableAgainst, canBeBlocked, catchOfTheDayAvailable, goredByTheBullAvailable, hasUnusedSkillNamed, highKickNomineeIds, incorporealAvailable, incorporealIsActive, onTheBallReactionAvailability, serverMoveSquares, sameSquare, normSquare, ttmRangeSquares, kickEmCommitAllowed, kickEmTargetIds, blastinTargetIds, hasWideRailActivationRuleForAction, wideRailActivationOptions, zoatBlitzTargetStageHeld, zoatBlitzTargetAcked, zoatBlitzGazeSendable, adjacentStandingEnemyIds, handOffReceiverIdsFrom, squigActingPlayerRefusal, squigOutboundCommandRefusal, hasSquigRage, squigRefusalText, squigBlockForced, squigChangeActionAvailable, squigRollRequired, squigActivationBlocks, squigAwaitingDeclaration, squigBlitzTargetSelfClickReturns, type SquigRefusal, type WideRailActivationOption } from './logic/availableActions';
 import { dialogInstanceKey } from './logic/dialogDispatch';
 import { RE_ROLL_FOR_TARGETS_PROPERTIES, buildOpponentBlockSelectionCommand, buildReRollForTargetsCommand, opponentBlockSelectionRows, opponentBlockSelectionTeamId, reRollForTargetsOptions, reRollForTargetsPropertiesOptions, reRollForTargetsTargets } from './multiBlockTargetDialogs';
 /** reRollForTargets and its current-server form reRollForTargetsProperties share one card, answer and decline. */
@@ -1271,7 +1271,7 @@ const legacyState = reactive({
   /** Owner 07-08: FALLS OVER toast (failed Dodge dropDodge / Rush dropGfi) — the fall is the cue, independent of armour. */
   fallOver: null as { square: [number, number]; seq: number } | null,
   /** #132 (07-22): NEGATRAIT confusion-roll cue — one `confusionRoll` report serves the 6 confusion negatraits (`trait` = wire confusionSkill; Bloodlust has its own `bloodLustRoll`, whose failure rides this cue too); effect is server-model-carried (⚖). Over-token toast per #83 "a failed gated-roll must not vanish". `hasTarget` (Animal Savagery only, owner 08-17): set ONLY when a same-batch `animalSavagery` report names the attacker — server-sent, never client-derived; absent means the batch didn't carry the distinction (e.g. multi-target choice dialog interrupts the message). */
-  negatraitCue: null as { playerId: string; trait: string; successful: boolean; roll?: number; needed?: number; hasTarget?: boolean; seq: number } | null,
+  negatraitCue: null as { playerId: string; trait: string; successful: boolean; roll?: number; needed?: number; hasTarget?: boolean; outcome?: SquigRageOutcome; outcomeTargetId?: string; seq: number } | null,
   /** Kick-off EVENT splash — banner + name + 2d6 (img null for Weather Change, which the weather dice follow). */
   kickoffCine: null as { result: string; roll: number[]; img: string | null; outcome?: KickoffOutcome | null } | null,
   /** The authoritative kick-off result opens a coach mini-phase, so its KICK may dwell at the apex. */
@@ -1531,7 +1531,8 @@ const legacyState = reactive({
   /** Ordered, server-derived EndGame transaction. */
   endGame: freshEndGameState(),
   /** Owner 07-10 (g315): feedback when a SENT action got NO server response (e.g. unacked block) — turns a silent drop into a visible "why nothing happened". */
-  actionNotice: null as { text: string; seq: number } | null,
+  /** `title`: the toast's heading (Squig Rage notices); absent = the chat stack's default. */
+  actionNotice: null as { text: string; seq: number; title?: string } | null,
   /** S46: the failed Blastin' report of the live activation (second-beat projection); cleared when the turn mode leaves thenIStartedBlastin, on a new game, reconnect seed or seek. */
   blastinBeat: null as BlastinBeatFact | null,
   /** S46: identity of the live second beat (game:shooter@frame it was first seen); null outside it. Keys the one-pick send latch and the picker notice. */
@@ -1931,11 +1932,16 @@ function cancelGameTimeout(timer: ReturnType<typeof setTimeout>): void {
   globalThis.clearTimeout(timer);
   gameTimeouts.delete(timer);
 }
+/** Neon r2: the Squig whose Blitz-to-Move hand-off (convertBlitzToMove after a #379 return) is running, or null. The
+ *  view keeps the awaiting auto-menu shut meanwhile. Fails open: every exit clears it, a 2 s game timeout backs that,
+ *  and (Sol r4) clearing the game timeouts - leave, teardown, reconnect boundaries - clears it with its backstop. */
+const squigConvertHandOff = ref<string | null>(null);
 function clearAllGameTimeouts(preserveConnection = false): void {
   for (const [timer, owner] of gameTimeouts) {
     if (preserveConnection && owner === 'connection') continue;
     globalThis.clearTimeout(timer); gameTimeouts.delete(timer);
   }
+  squigConvertHandOff.value = null;
 }
 function scheduleConnectionTimeout(callback: () => void, delayMs: number): ReturnType<typeof setTimeout> {
   return scheduleGameTimeout(callback, delayMs, 'connection');
@@ -7212,6 +7218,7 @@ async function pauseSpectatorView(): Promise<void> {
       const lonerUse = lonerGatedUse(reports);
       let reportIndex = -1;
       let hiddenRerolledResult = false; // owner 11-24: this frame's rerolled result was a hidden passed negatrait roll
+      const frameSquigOutcomes: NonNullable<ReturnType<typeof squigRageOutcomeCue>>[] = [];
       for (const report of reports) {
         reportIndex++;
         const pid = String(report.playerId ?? '');
@@ -7219,6 +7226,10 @@ async function pauseSpectatorView(): Promise<void> {
         const coordinate = position.model.fieldModel.playerDataArray.find((player) => player.playerId === pid)?.playerCoordinate;
         const cue = skillUsePresentation(report, coordinate, position.durableProjection.block, playerName(position.model, pid));
         if (cue) state.skillUsed = { ...cue, seq: (state.skillUsed?.seq ?? 0) + 1 };
+        // Squig Rage (Sol P2): the outcome cue rides the server's squigRage report on spectator / replay playback too;
+        // collected here, shown after its own roll's cue when that roll is in this frame (squigOutcomeFollowsRoll).
+        const squigOutcome = squigRageOutcomeCue(report);
+        if (squigOutcome) frameSquigOutcomes.push(squigOutcome);
         const rollCoordinate = observedFailedMovementDestination(position.durableProjection.movementOccurrence, pid) ?? coordinate;
         const roll = actionRollPresentation(report, reports, position.model, rollCoordinate, true, reroll);
         // Astra r2: the same in-place reroll caption as the live publisher (the held failed die re-rolls; no second die)
@@ -7290,8 +7301,16 @@ async function pauseSpectatorView(): Promise<void> {
           scheduleGameTimeout(() => releaseRerollResultPin(pin.seq), presentationMs(REROLL_RESULT_PIN_TAIL_MS));
         }
       };
+      const showSquigOutcomes = () => {
+        for (const outcome of frameSquigOutcomes) state.negatraitCue = { ...outcome, seq: (state.negatraitCue?.seq ?? 0) + 1 };
+      };
+      const squigOutcomeAfterRoll = squigOutcomeFollowsRoll(frameSquigOutcomes, [...firstRolls, ...rerolledRolls]);
       const staged = await presentStages([
-        { delayBefore: 0, present: () => { if (earlierRerolls) showRerolledRolls(); showRolls(firstRolls); } },
+        { delayBefore: 0, present: () => {
+          if (earlierRerolls) showRerolledRolls();
+          showRolls(firstRolls);
+          if (!squigOutcomeAfterRoll) showSquigOutcomes(); // a standalone outcome (a later frame than its roll) shows at once
+        } },
         { delayBefore: failBeat, present: () => {
           if (rerollCue?.proFailed) showProFailedSplash(rerollCue.pid);
           else if (reroll && rerollSplashWanted(reroll.isTeam, reroll.raw)) showRerollSplash(reroll.pid, reroll.source, reroll.isTeam, reroll.raw, reroll.proRescuedBy);
@@ -7304,6 +7323,8 @@ async function pauseSpectatorView(): Promise<void> {
           { delayBefore: lonerPillBeat, present: () => showLonerFailedSplash(reroll.lonerPid ?? reroll.pid, reroll.lonerRoll) },
           { delayBefore: presentationMs(LONER_FAILED_SPLASH_HOLD_MS), present: () => {} },
         ] : []),
+        // Squig Rage (Sol P2): the outcome follows its roll's cue by one fail beat.
+        ...(squigOutcomeAfterRoll ? [{ delayBefore: presentationMs(FAIL_BEAT_MS), present: showSquigOutcomes }] : []),
       ], signal);
       if (!staged) { if (reviewRerollPin) releaseRerollResultPin(reviewRerollPin.seq); return; }
       // Sol r1 #3: the spectator's published-position presenter (review, and live after Pause -> Go to live) shows the
@@ -10284,7 +10305,9 @@ const WISDOM_PCHOICE_MODE = 'wisdomOfTheWhiteDwarf';
 const DIALOG_INSTANCE_PCHOICE_MODES = new Set([WISDOM_PCHOICE_MODE, 'pickMeUp', 'feed',
   'animalSavagery', 'divingTackle', 'divingCatch', 'declareDivingCatch', 'card', 'block', 'raidingParty',
   'balefulHex', 'blackInk', 'autoGazeZoat', 'armBar', 'briberyAndCorruption',
-  'catch', 'indomitable', 'lordOfChaos', 'illCarryYou', 'furiousOutburst']);
+  'catch', 'indomitable', 'lordOfChaos', 'illCarryYou', 'furiousOutburst',
+  // Squig Rage (PR #369 StepSquigRage:177-183): a team can field two Squigs, each failing in the same turn (spec S-4).
+  'squigRage']);
 /** @internal Pin seam: the player-choice modes keyed per server dialog instance (sorted). */
 export function dialogInstancePlayerChoiceModes(): string[] {
   return [...DIALOG_INSTANCE_PCHOICE_MODES].sort();
@@ -10341,6 +10364,8 @@ const PCHOICE_HEADERS: Record<string, string> = {
   quickBite: 'Select player to take a quick bite',
   furiousOutburst: 'Select a player to stab',
   catch: 'Select a player that should catch', // FFB 3.4.0 PlayerChoiceMode.CATCH.getDialogHeader
+  // Squig Rage (Q8): our copy ("teammate"), not upstream's "Select a team-mate to knock down or skip to become distracted".
+  get squigRage() { return $t('hud.squigRage.pickHeader'); },
 };
 /** #240: successful leaps armed from the server's pre-move `actingPlayer.leaping` flag, awaiting their leapRoll confirmation. */
 const leapMovesAwaitingReport = new Set<string>();
@@ -12674,6 +12699,9 @@ function applyFrameContents(frame: QueuedFrame) {
       const declinedSkillNorm = String((report as { skill?: unknown }).skill ?? '').toLowerCase().replace(/[^a-z]/g, '');
       const isSkillDecline = String(report.reportId) === 'skillUse'
         && (report as { used?: unknown }).used === false && declinedSkillNorm === 'standfirm';
+      // Squig Rage (Sol P2): the standalone, dice-less outcome report drives its own cue (it can arrive frames after the roll).
+      const squigOutcome = squigRageOutcomeCue(report);
+      if (squigOutcome) state.negatraitCue = { ...squigOutcome, seq: (state.negatraitCue?.seq ?? 0) + 1 };
       if (!isActionRoll && !isSkillUse && !isSkillDecline) continue; // skip non-candidates before the lookup
       const data = game.value.fieldModel.playerDataArray.find((d) => d.playerId === pid);
       const raw = (data?.playerCoordinate as [number, number] | undefined)
@@ -16060,6 +16088,14 @@ function releaseStaleLatches(reason: string): void {
     declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; declarationAwaitingEchoAction = null; noteDeclarationLatchChange();
     releaseRefusedDeclarationCorrelations(refusedFor);
     log('system', `play: declaration not answered by the server (${reason}) - released`);
+    // Squig Rage (spec §6): our roll prediction mirrors upstream, but a wrong guess means the server skipped the
+    // declare silently (StepInitSelecting:144). Say so for a Squig Rage player; nothing is resent.
+    const g = game.value;
+    if (g && refusedFor && hasSquigRage(g, refusedFor)) {
+      const text = $t('hud.squigRage.serverRefused');
+      log('system', `⚠ ${text}`);
+      state.actionNotice = { text, seq: (state.actionNotice?.seq ?? 0) + 1, title: $t('hud.squigRage.title') };
+    }
   }
   if (cancelInFlight) {
     setCancelInFlight(false); serverClearedActor = !srvActingId;
@@ -17312,6 +17348,9 @@ function consumeDeclarationIntent(): void {
   const intent = declarationIntent;
   const acting = game.value?.actingPlayer as { playerId?: string | null; playerAction?: string | null } | undefined;
   if (intent && String(acting?.playerId ?? '') === intent.playerId && String(acting?.playerAction ?? '') === intent.action) declarationIntent = null;
+  // Neon r1 (FFB 3.5.0 StepSquigRage): a failed roll with no reroll moves the Squig straight to a forced Block, so
+  // 'squigRage' never shows as applied there; any server-set action for the Squig answers the roll request.
+  else if (intent?.action === 'squigRage' && String(acting?.playerId ?? '') === intent.playerId && String(acting?.playerAction ?? '')) declarationIntent = null;
 }
 /** Owner 11-03 (Sol r1 #4 / r5): the action a standalone Block hold rides. The attacker's applied action, unless our own
  *  declaration for this attacker (this turn) asked for a different one that the applied model does not show yet: then
@@ -17322,7 +17361,9 @@ function expectedAttackAction(g: GameJson, attackerId: string):
   const acting = g.actingPlayer as { playerId?: string | null; playerAction?: string | null } | undefined;
   const applied = String(acting?.playerId ?? '') === attackerId ? (String(acting?.playerAction ?? '') || null) : null;
   const intent = declarationIntent;
-  if (intent && intent.playerId === attackerId && intent.turnKey === currentTurnKey(g) && intent.action && intent.action !== applied) {
+  // A Squig Rage roll request is never the attack (Neon r1): the forced Block that may follow keeps its chooser - upstream
+  // BlockLogicExtension.playerInteraction offers the alternatives, and StepInitSelecting CLIENT_BLOCK takes usingChomp.
+  if (intent && intent.action !== 'squigRage' && intent.playerId === attackerId && intent.turnKey === currentTurnKey(g) && intent.action && intent.action !== applied) {
     const ackDeadline = intent.at + BLOCK_CHOICE_ACK_MS;
     return { action: intent.action, applied, ackDeadline, expired: Date.now() >= ackDeadline };
   }
@@ -18072,6 +18113,35 @@ function sendAnsweredDialogCommand(
     latchAnsweredDialogInstance(expectedKey, expectedInstance);
   }
   return sent;
+}
+/** Squig Rage teammate choice (PR #369 PlayerChoiceMode.SQUIG_RAGE). */
+const SQUIG_RAGE_PCHOICE_MODE = 'squigRage';
+/** Sol P1-4: how long an accepted pick may go unanswered while its exact occurrence stays live before the coach may
+ *  pick again. Generous: the server answers a pick within one frame. */
+const SQUIG_PICK_RECOVERY_MS = 8000;
+/** Sol P1-4: the Squig Rage teammate pick fails OPEN. A refused send re-arms the same occurrence at once (the rail was
+ *  cleared before the callback and `once(key)` already marked it). An accepted send whose exact dialog occurrence is
+ *  still live and unanswered after SQUIG_PICK_RECOVERY_MS releases the answered latch and re-arms the pick, so the coach
+ *  can answer again. Never answers on the coach's behalf. */
+function squigPickAfterSend(sent: boolean, key: string, instanceKey: string | null, instanceRef: object | null): void {
+  const rearm = () => {
+    pregameHandled.delete(key);
+    drivePregameStep();
+  };
+  if (!sent) {
+    log('system', 'play: Squig Rage pick not sent - choose again');
+    rearm();
+    return;
+  }
+  const gameId = String(game.value?.gameId ?? '');
+  scheduleGameTimeout(() => {
+    const g = game.value;
+    if (!g || String(g.gameId ?? '') !== gameId || !instanceKey || !instanceRef) return;
+    if (g.dialogParameter !== instanceRef || !dialogInstanceLive(instanceKey)) return; // the server moved on
+    if (answeredDialogInstanceRef === instanceRef) clearAnsweredDialogInstance();
+    log('system', 'play: Squig Rage pick unanswered by the server - choose again');
+    rearm();
+  }, SQUIG_PICK_RECOVERY_MS);
 }
 /** Hide an exact locally-declined dialog occurrence when upstream deliberately expects no command. */
 function acknowledgeAnsweredDialogInstance(
@@ -19394,6 +19464,98 @@ export function installBlitzTargetLockTestHarness(
       blockInFlight = priorBlockInFlight;
       blitzDriving = priorBlitzDriving;
       blitzAttackerId = priorBlitzAttackerId;
+    },
+  };
+}
+
+/** @internal Squig Rage (PR #369) test seam over the production declaration / end / End Turn / switch / chainsaw
+ *  senders, so the wire-boundary refusals are exercised exactly where the views reach them. */
+export function installSquigRageTestHarness(
+  fixture: GameJson,
+  send: (command: Record<string, unknown>) => boolean | void,
+): {
+  declare(playerId: string, playerAction: string): void;
+  move(playerId: string, path: [number, number][]): void;
+  endActivation(blitzConfirmed?: boolean): void;
+  endTurn(): void;
+  switchTo(playerId: string): boolean;
+  chainsaw(attackerId: string, defenderId: string): boolean;
+  block(attackerId: string, defenderId: string): boolean;
+  sendRaw(command: Record<string, unknown>): boolean;
+  notice(): string | null;
+  noticeTitle(): string | null;
+  chooseJump(playerId: string): void;
+  toggleJump(): void;
+  declareGaze(playerId: string): void;
+  setGame(next: GameJson): void;
+  /** A recorded End request (gaze / Blitz) awaiting the server's confirmEndAction. */
+  endConfirmPending(): boolean;
+  convertBlitzToMove(square: [number, number]): void;
+  /** Sol r4: leaveGame's residual-state teardown step (cancels every game timeout). */
+  leaveGameResidualReset(): void;
+  dispose(): void;
+} {
+  const priorGame = game.value;
+  const priorSession = session;
+  const priorPlay = { ...play };
+  const priorInteractiveSetup = interactiveSetup;
+  const priorSrvId = srvActingId;
+  const priorSrvAction = srvActingAction;
+  const priorBlockInFlight = blockInFlight;
+  const priorNotice = state.actionNotice;
+  const priorChainsawSent = chainsawBlockSent;
+  const reset = () => {
+    declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false;
+    actorClearWaiters.clear(); declarationIntent = null; blockInFlight = false; chainsawBlockSent = null;
+    endConfirmRequest = null; endActivationConfirmedByCoach = false;
+  };
+  const adopt = (next: GameJson) => {
+    game.value = next;
+    srvActingId = String(next.actingPlayer?.playerId ?? '') || null;
+    srvActingAction = String(next.actingPlayer?.playerAction ?? '') || null;
+  };
+  reset();
+  adopt(fixture);
+  state.actionNotice = null;
+  play.active = true;
+  play.coach = String((fixture.teamHome as { coach?: string }).coach ?? 'home-coach');
+  interactiveSetup = true;
+  session = {
+    send(command: Record<string, unknown>) {
+      if (send(command) === false) throw new Error('test transport refusal');
+    },
+  } as unknown as GameSession;
+  return {
+    declare: (playerId, playerAction) => gameStore.declareAction(playerId, playerAction),
+    move: (playerId, path) => gameStore.playerMove(playerId, path),
+    endActivation: (blitzConfirmed = false) => gameStore.endActivation({ blitzConfirmed }),
+    endTurn: () => gameStore.playerEndTurn(),
+    switchTo: (playerId) => gameStore.switchFriendlyActivation(playerId, 'end', { declareMove: false }),
+    chainsaw: (attackerId, defenderId) => gameStore.sendStandaloneChainsaw(attackerId, defenderId),
+    block: (attackerId, defenderId) => gameStore.sendBlock(attackerId, defenderId),
+    sendRaw: (command) => sendCommand(command),
+    notice: () => state.actionNotice?.text ?? null,
+    noticeTitle: () => state.actionNotice?.title ?? null,
+    chooseJump: (playerId) => gameStore.chooseJump(playerId),
+    toggleJump: () => gameStore.toggleJump(),
+    declareGaze: (playerId) => gameStore.declareGazeIntent(playerId),
+    setGame: (next) => adopt(next),
+    endConfirmPending: () => endConfirmRequest !== null,
+    convertBlitzToMove: (square) => gameStore.convertBlitzToMove(square),
+    leaveGameResidualReset: () => clearLeaveGameResidualState(),
+    dispose() {
+      session = priorSession;
+      game.value = priorGame;
+      play.active = priorPlay.active;
+      play.coach = priorPlay.coach;
+      play.autoPregame = priorPlay.autoPregame;
+      interactiveSetup = priorInteractiveSetup;
+      srvActingId = priorSrvId;
+      srvActingAction = priorSrvAction;
+      reset();
+      blockInFlight = priorBlockInFlight;
+      chainsawBlockSent = priorChainsawSent;
+      state.actionNotice = priorNotice;
     },
   };
 }
@@ -23549,11 +23711,18 @@ function movementLatchOnFrame(cmd: Record<string, unknown> | undefined): void {
     arrayCutShort = { playerId: latch.playerId, turnKey: currentTurnKey(g) };
   }
 }
+/** Squig Rage (PR #369 StepSquigRage:148-149): its roll rides the existing confusionRoll with confusionSkill "Squig Rage". */
+function isSquigRageConfusionReport(r: { confusionSkill?: unknown }): boolean {
+  return String(r.confusionSkill ?? '').toLowerCase().replace(/[^a-z]/g, '') === 'squigrage';
+}
 function plannerOnModelApplied(cmd?: Record<string, unknown>) {
   movementLatchOnFrame(cmd);
   // Owner 11-03: a failed negatrait roll is remembered even with no plan (lastFailedGate), for a plan started after it.
   for (const r of ((cmd?.reportList as { reports?: { reportId?: unknown; playerId?: unknown; successful?: unknown; confusionSkill?: unknown }[] } | undefined)?.reports ?? [])) {
     if (String(r.reportId ?? '') !== 'confusionRoll') continue;
+    // Squig Rage (spec S-9): its roll is not a gate. The activation's fate is the squigRage report (a knocked-down
+    // teammate lets the Squig continue), so a failed Squig Rage roll never marks a failed gate.
+    if (isSquigRageConfusionReport(r)) continue;
     const rolledId = String(r.playerId ?? '');
     if (r.successful === false && rolledId) {
       lastFailedGate = { playerId: rolledId, skill: String(r.confusionSkill ?? '').trim() || 'negatrait', turnKey: game.value ? currentTurnKey(game.value) : '' };
@@ -23564,6 +23733,7 @@ function plannerOnModelApplied(cmd?: Record<string, unknown>) {
   // Owner 10-09: remember a FAILED negatrait roll for the plan's player in any phase (see failedGate).
   for (const r of ((cmd?.reportList as { reports?: { reportId?: unknown; playerId?: unknown; successful?: unknown; confusionSkill?: unknown }[] } | undefined)?.reports ?? [])) {
     if (String(r.reportId ?? '') !== 'confusionRoll' || String(r.playerId ?? '') !== p.playerId) continue;
+    if (isSquigRageConfusionReport(r)) continue; // spec S-9: see above
     if (r.successful === false) p.failedGate = String(r.confusionSkill ?? '').trim() || 'negatrait';
     else if (r.successful === true) p.failedGate = null;
   }
@@ -24319,6 +24489,23 @@ function ownedBlitzTargetDialogCommandPermitted(g: GameJson, command: Record<str
   return !!targetId && (g.fieldModel?.playerDataArray ?? []).some((data) => data.playerId === targetId);
 }
 
+/** Squig Rage (Sol P1-2): PR #369 bb2025 StepSelectBlitzTarget.java:179-188 accepts CLIENT_ACTING_PLAYER(acting,
+ *  squigRage) as the "Change action" withdrawal while its selectBlitzTarget dialog stays live. Exact capability: that
+ *  dialog, addressed to me, for the acting player I control, the action `squigRage`, and only while the model says the
+ *  server would accept it (squigChangeActionAvailable: the Squig has rolled and done nothing else). Inert unless the
+ *  server sent the trait. */
+function ownedSquigRageBlitzWithdrawalPermitted(g: GameJson, command: Record<string, unknown>): boolean {
+  if (String(command.netCommandId ?? '') !== NetCommandId.CLIENT_ACTING_PLAYER) return false;
+  if (String(command.playerAction ?? '') !== 'squigRage') return false;
+  const dialog = g.dialogParameter as { dialogId?: unknown; teamId?: unknown } | null | undefined;
+  if (String(dialog?.dialogId ?? '') !== 'selectBlitzTarget') return false;
+  const actingId = String((g.actingPlayer as { playerId?: unknown } | null | undefined)?.playerId ?? '');
+  if (!actingId || String(command.playerId ?? '') !== actingId || !iControlPlayer(actingId)) return false;
+  const myTeamId = String((myPlayTeam(g) as { teamId?: unknown } | undefined)?.teamId ?? '');
+  if (dialog?.teamId != null && String(dialog.teamId) !== myTeamId) return false;
+  return squigChangeActionAvailable(g);
+}
+
 /** The victims a BB2020 `selectGazeTarget` dialog offers. Upstream `SelectGazeTargetLogicModule.isValidGazeTarget`:
  *  not on the acting team, and its PlayerState `hasTacklezones()` - anywhere on the pitch, with no distance check (the
  *  server step `StepSelectGazeTarget` accepts any non-acting-team player). The dialog itself carries no ids
@@ -24383,6 +24570,7 @@ function sendPlayerBlitzTarget(attackerId: string, defenderId: string): boolean 
 function ownedDeclarationInsideLiveDialogPermitted(g: GameJson, command: Record<string, unknown>): boolean {
   return isOwnedOnTheBallDialogCommand(onTheBallFrame(g), command)
     || ownedBlitzTargetDialogCommandPermitted(g, command)
+    || ownedSquigRageBlitzWithdrawalPermitted(g, command)
     || ownedGazeTargetDialogCommandPermitted(g, command)
     || ownedSwoopCoordinateCommandPermitted(g, command)
     || ownedPlaceCarriedCoordinateCommandPermitted(g, command)
@@ -24493,6 +24681,19 @@ function plannerOutboundMoveRefusal(cmd: Readonly<Record<string, unknown>>): str
   if (!plannerBatchEligible(p, g, { pipelined: pipelinedFirstStepSend })) return 'this move is not eligible to batch';
   return null;
 }
+/** Squig Rage: the refusal for an outbound command (null = no Squig Rage objection). See squigActingPlayerRefusal. */
+function squigOutboundRefusal(cmd: Readonly<Record<string, unknown>>): SquigRefusal | null {
+  return play.active ? squigOutboundCommandRefusal(game.value, cmd) : null;
+}
+const SQUIG_FORCED_END_TURN_MODES = new Set(['regular', 'blitz']);
+/** One notice per refusal (log + the action notice), the forced-block text doubling as the banner copy. */
+function squigRefusalNotice(refusal: SquigRefusal): void {
+  const g = game.value;
+  if (!g) return;
+  const text = squigRefusalText(g, refusal);
+  log('system', `⚠ ${text}`);
+  state.actionNotice = { text, seq: (state.actionNotice?.seq ?? 0) + 1, title: $t('hud.squigRage.title') };
+}
 function sendCommand(cmd: Record<string, unknown>): boolean {
   if (!play.active || spectatorTransport?.review.source === 'live-review' || !replayAllowsGameCommand(replay.active)) {
     observeOutgoingShadow(cmd, 'dropped');
@@ -24522,6 +24723,17 @@ function sendCommand(cmd: Record<string, unknown>): boolean {
     log('system', cancelInFlight
       ? 'play: cancel already sent - not sent again until the server answers'
       : 'play: nothing declared - no cancel sent');
+    return false;
+  }
+  // Squig Rage (PR #369; spec §5 file 5): the backstop for every caller. A command the server would silently skip is
+  // refused here with a notice instead (fail closed, the Blitz precedent): a non-roll declare for a Squig that must
+  // roll, any acting-player change while the server-forced Block is pending, another player while the Squig awaits
+  // its declaration, and End Turn / a walk during the forced Block (StepInitSelecting:113-127,144,370-372). Pure model
+  // predicates keyed off the server-sent trait: inert on servers without it, released by the server's echo.
+  const squigRefusal = squigOutboundRefusal(cmd);
+  if (squigRefusal) {
+    observeOutgoingShadow(cmd, 'dropped');
+    squigRefusalNotice(squigRefusal);
     return false;
   }
   // Owner 11-13: the backstop for every caller (End Turn, Confirm, force-advance, an unknown-prompt attempt...): no
@@ -30282,10 +30494,11 @@ function drivePregameStep() {
               // P0: retain the EXACT Solid Defence occurrence — the setup surface that follows must move
               // only these players (StepApplyKickoffResult.validSolidDefence rejects anything else).
               if (pcm === SOLID_DEFENCE_TURN_MODE) retainSolidDefenceSelection(game.value, picked);
-              sendAnsweredDialogCommand(endGameDecision
+              const answered = sendAnsweredDialogCommand(endGameDecision
                 ? answerEndGameDecision(endGameDecision, picked)
                 : { netCommandId: NetCommandId.CLIENT_PLAYER_CHOICE, playerChoiceMode: pcm, playerIds: picked },
               answerInstanceKey, answerInstanceRef);
+              if (pcm === SQUIG_RAGE_PCHOICE_MODE) squigPickAfterSend(answered, key, answerInstanceKey, answerInstanceRef);
             }
           },
         });
@@ -31545,6 +31758,8 @@ export const gameStore = {
   },
   /** FIX 15: one shared predicate covers every store/model decision surface. */
   interactiveDecisionSurfaceOpen: () => plannerPromptPending(),
+  /** Neon r2: the Squig whose Blitz-to-Move hand-off is running (reactive), or null. */
+  squigConvertHandOff: () => squigConvertHandOff.value,
   /** Owner 10-21: a decision card addressed to the local coach is on screen (game-load rank panel pause). */
   localDecisionCardOpen: (opts?: { besidesInducementBuy?: boolean }): boolean => localDecisionCardOpen(opts),
   /** Owner 10-09: a confirmed step of this player is still queued or on screen (the action-dice arrival wait). */
@@ -32974,6 +33189,12 @@ export const gameStore = {
     // Sol r1 P1 (g1960010): in hitAndRun CLIENT_END_TURN only cancels the move-away. It goes through the one Cancel Hit
     // and Run latch - never the End Turn latch, which would outlive the server resuming the Blitz.
     if (String(g.turnMode ?? '') === 'hitAndRun') { gameStore.cancelHitAndRun(); return; }
+    // Squig Rage (Q1): the server ignores End Turn while the forced Block is pending (StepInitSelecting:370-372; the
+    // Java client swallows it in BlockLogicModule.endTurn). Refused with the reason, before any End Turn latch arms.
+    if (squigBlockForced(g) && SQUIG_FORCED_END_TURN_MODES.has(String(g.turnMode ?? ''))) {
+      squigRefusalNotice({ kind: 'forcedBlock', playerId: String((g.actingPlayer as { playerId?: string | null } | undefined)?.playerId ?? '') });
+      return;
+    }
     // Astra review: the scoring run is still presenting and the touchdown frame is queued behind it - the server has
     // already ended this turn, so an End Turn now would land on the setup phase. Ignore the click until it applies.
     if (touchdownResolutionQueued()) return;
@@ -34147,6 +34368,13 @@ export const gameStore = {
   playerMove(playerId: string, path: [number, number][]) {
     if (!play.active || !game.value || path.length === 0) return;
     if (!iControlPlayer(playerId)) { log('system', 'ignored: not your player / not your turn'); return; }
+    // Squig Rage (Q5): a square click / planner confirm never declares Move for a Squig that must roll first, nor
+    // for another player while the Squig awaits its declaration, nor during the server-forced Block. Never chains
+    // roll-then-move (the roll can force a Block).
+    {
+      const squigRefusal = squigActingPlayerRefusal(game.value, playerId, 'move');
+      if (squigRefusal) { squigRefusalNotice(squigRefusal); return; }
+    }
     followupHandled.clear();
     // Owner 09-08 (live game 1940387): when THIS player is already the server's acting player under a walk-capable
     // action (Secure the Ball, Stand Up, Move…), re-declaring `move` REPLACES that action on the server — the coach's
@@ -34187,6 +34415,14 @@ export const gameStore = {
     // here so this alternate activation-switch seam cannot bypass the central end-action authorization.
     if (blitzEndConfirmationRequired(game.value)) {
       log('system', lt('store.gameStore.blitzEndBlockedConfirm'));
+      return false;
+    }
+    // Squig Rage (spec S-5/S-6): upstream refuses the switch while the Squig awaits its declaration
+    // (SelectLogicModule isActivationBlocked) and while the server-forced Block is pending (StepInitSelecting:124-127).
+    // The 'end' disposition's acting-null would otherwise END the Squig's activation on the server.
+    if (squigBlockForced(game.value) || squigActivationBlocks(game.value, playerId)) {
+      squigRefusalNotice(squigActingPlayerRefusal(game.value, playerId, 'move')
+        ?? { kind: 'awaiting', playerId: String((game.value.actingPlayer as { playerId?: string | null } | undefined)?.playerId ?? '') });
       return false;
     }
     const requestSeq = ++friendlySwitchRequestSeq;
@@ -34249,6 +34485,13 @@ export const gameStore = {
     if (movesRandomly(game.value, playerId) && BALL_AND_CHAIN_PREVENTED_DECLARES.has(playerAction)) {
       log('system', `ignored: ${playerName(game.value, playerId)} has Ball and Chain - only a Move action is allowed`);
       return;
+    }
+    // Squig Rage (spec §5 file 5, Q5): refuse before any intent is armed. Only real PlayerAction declarations are
+    // judged here; the skill elections that also route through this seam (I'll Carry You...) are not declarations and
+    // upstream keeps them during the forced Block (BlockLogicModule.actionContext before its early return).
+    if (playerActionDescriptor(playerAction)) {
+      const squigRefusal = squigActingPlayerRefusal(game.value, playerId, playerAction);
+      if (squigRefusal) { squigRefusalNotice(squigRefusal); return; }
     }
     // Owner 09-09: upstream declares ONCE — a plain-Move re-declare on the player the server already has acting
     // under a walk-capable action (Secure the Ball, Stand Up, Move…) would REPLACE that action server-side
@@ -34320,7 +34563,7 @@ export const gameStore = {
     // BB2025 SelectLogicModule sends SECURE_THE_BALL with a literal false as well. Never let a stale
     // actingPlayer.leaping echo turn this independent action into a jump-shaped declaration.
     // F2-1: bb2025 SelectLogicModule:237-239 sends FORGO with a literal false too.
-    const FORCED_FLAT_DECLARES = new Set(['throwKey', 'allYouCanEat', 'kickEmBlock', 'kickEmBlitz', 'furiousOutburst', 'thenIStartedBlastin', 'theFlashingBlade', 'secureTheBall', 'removeConfusion', 'forgo']);
+    const FORCED_FLAT_DECLARES = new Set(['throwKey', 'allYouCanEat', 'kickEmBlock', 'kickEmBlitz', 'furiousOutburst', 'thenIStartedBlastin', 'theFlashingBlade', 'secureTheBall', 'removeConfusion', 'forgo', 'squigRage']); // squigRage: SelectLogicModule + LogicModule.perform send a literal false (PR #369)
     // A newly selected ordinary mover starts with the same literal false as SelectLogicModule's MOVE declaration;
     // never leak the former mover's jump toggle across the server-owned player replacement.
     const leaping = playerAction === 'move' && leapingOverride !== undefined
@@ -34797,6 +35040,14 @@ export const gameStore = {
       gameStore.cancelHitAndRun();
       return;
     }
+    // Squig Rage (spec S-5, T-3): End Activation / Esc / a click on the acting player is ignored by the server while the
+    // forced Block is pending (StepInitSelecting:113-127; BlockLogicModule END_MOVE guard). Refuse with the reason and
+    // touch nothing else (no latch, no intent cleared). Released by the server's block echo.
+    if (play.active && game.value && squigBlockForced(game.value)) {
+      endActivationConfirmedByCoach = false;
+      squigRefusalNotice({ kind: 'forcedBlock', playerId: String((game.value.actingPlayer as { playerId?: string | null } | undefined)?.playerId ?? '') });
+      return;
+    }
     priorActivationEndSeq += 1; // Astra r3 F2: an End / deselect abandons a declaration queued behind a cancel
     const coachConfirmedEnd = options.gazeEndConfirmed === true || endActivationConfirmedByCoach;
     endActivationConfirmedByCoach = false;
@@ -34847,6 +35098,16 @@ export const gameStore = {
     if (String(g.turnMode ?? '') === 'selectBlitzTarget') {
       const ownId = String(g.actingPlayer?.playerId ?? '');
       if (ownId) {
+        // FFB 3.5.0 (#379): a Squig whose Blitz may still be changed is RETURNED to action selection by this self-target
+        // (refunded, still activated, awaiting a declaration; no confirmEndAction follows). So no End request is
+        // recorded: a Yes given here must never answer a later confirmEndAction. If the server disagrees and asks, the
+        // coach answers its card (fails open, never auto-answered).
+        if (squigBlitzTargetSelfClickReturns(game.value)) {
+          if (sendCommand({ netCommandId: NetCommandId.CLIENT_TARGET_SELECTED, playerId: ownId })) {
+            log('system', 'play: Squig Rage - back to action selection (server withdraws the blitz)');
+          }
+          return;
+        }
         const cancelSent = sendCommand({ netCommandId: NetCommandId.CLIENT_TARGET_SELECTED, playerId: ownId });
         // Owner 11-30: bb2025 StepSelectBlitzTarget answers this self-target with its own confirmEndAction when the
         // blitzer has acted; a Yes the coach gave on our Blitz card for this End answers it (one question).
@@ -35233,6 +35494,9 @@ export const gameStore = {
     const acting = game.value.actingPlayer as { playerId?: string | null; playerAction?: string | null } | undefined;
     const pid = acting?.playerId ?? null;
     if (!pid || !iControlPlayer(pid)) { log('system', 'ignored: not your acting player'); return; }
+    // Squig Rage: a Squig awaiting its declaration (action squigRage) has no action to toggle on; re-sending squigRage
+    // would be a Change action the server ignores. The badge / shortcut declares a Move with jump on (rig g1168).
+    if (squigAwaitingDeclaration(game.value)) { gameStore.declareAction(pid, 'move', true); return; }
     const turningOn = !isJumping();
     sendCommand({ netCommandId: NetCommandId.CLIENT_ACTING_PLAYER, playerId: pid, playerAction: acting?.playerAction ?? null, leaping: turningOn });
     log('system', `play: JUMP ${turningOn ? 'ON' : 'OFF'} (server confirms)`);
@@ -35251,7 +35515,9 @@ export const gameStore = {
     }, playerId).some((action) => action.action === 'jump' && action.enabled);
     if (!offered) return;
     const actingId = String((game.value.actingPlayer as { playerId?: string | null } | undefined)?.playerId ?? '');
-    if (actingId === playerId) gameStore.toggleJump();
+    // A Squig that rolled and still awaits its declaration (action squigRage) has no action to toggle a jump on:
+    // Pogo/Leap/Jump declares a Move with jump on, as for a fresh player (PR #369 SelectLogicModule after the roll).
+    if (actingId === playerId && !squigAwaitingDeclaration(game.value)) gameStore.toggleJump();
     else gameStore.declareAction(playerId, 'move', true);
   },
 
@@ -35545,21 +35811,35 @@ export const gameStore = {
     if (String(g.turnMode ?? '') !== 'selectBlitzTarget') { log('system', 'convertBlitzToMove: no pending blitz to convert'); return; }
     const sideHome = (g.teamHome?.playerArray ?? []).some((p) => p.playerId === ownId);
     if (!!(sideHome ? g.turnDataHome?.blitzUsed : g.turnDataAway?.blitzUsed)) { log('system', '⚠ convertBlitzToMove: blitz already consumed — abort (fail-safe)'); return; }
+    // FFB 3.5.0 (#379): for a Squig whose Blitz may still be changed, the self-target does NOT end the activation - the
+    // server returns it to action selection with its acting id RETAINED (action squigRage, awaitingActionDeclaration).
+    // That returned state is the ack here; the Move is then declared from it (Sol r1 P2).
+    const squigReturn = squigBlitzTargetSelfClickReturns(game.value);
     // 1. cancel the pending blitz the server's way (self-target; blitzUsed stays false — the un-consume).
-    sendCommand({ netCommandId: NetCommandId.CLIENT_TARGET_SELECTED, playerId: ownId });
+    if (!sendCommand({ netCommandId: NetCommandId.CLIENT_TARGET_SELECTED, playerId: ownId })) return;
     log('system', 'play: CONVERT blitz→move (cancel target)');
+    const handOffDone = () => { if (squigConvertHandOff.value === ownId) squigConvertHandOff.value = null; };
+    if (squigReturn) { squigConvertHandOff.value = ownId; scheduleGameTimeout(handOffDone, 2000); }
     // 2. ack-gate on the activation ending → re-declare MOVE; 3. ack-gate on move mode → step to `square`.
     const start = Date.now();
     const awaitMove = (t0: number) => {
       if (!game.value) return;
-      if (String((game.value.actingPlayer ?? {} as { playerId?: string | null }).playerId ?? '') === ownId) { gameStore.stepMove(ownId, square); return; }
-      if (Date.now() - t0 >= 900) { log('system', 'convertBlitzToMove: move-mode ack timeout (player in move — step manually)'); return; }
+      const acting = (game.value.actingPlayer ?? {}) as { playerId?: string | null; playerAction?: string | null };
+      // Squig return: the id never left, so the ack is the Move action itself.
+      if (String(acting.playerId ?? '') === ownId && (!squigReturn || acting.playerAction === 'move')) { handOffDone(); gameStore.stepMove(ownId, square); return; }
+      if (Date.now() - t0 >= 900) { handOffDone(); log('system', 'convertBlitzToMove: move-mode ack timeout (player in move — step manually)'); return; }
       scheduleGameTimeout(() => awaitMove(t0), 20);
     };
     const awaitEnded = () => {
       if (!game.value) return;
       if (srvActingId == null) { gameStore.declareAction(ownId, 'move'); awaitMove(Date.now()); return; }
-      if (Date.now() - start >= 900) { log('system', 'convertBlitzToMove: cancel ack timeout — convert aborted'); return; }
+      if (squigReturn && srvActingId === ownId && squigAwaitingDeclaration(game.value)) {
+        gameStore.declareAction(ownId, 'move');
+        awaitMove(Date.now());
+        return;
+      }
+      // Fails open: nothing more is sent; the coach acts from whatever state the server reached.
+      if (Date.now() - start >= 900) { handOffDone(); log('system', 'convertBlitzToMove: cancel ack timeout — convert aborted'); return; }
       scheduleGameTimeout(awaitEnded, 20);
     };
     awaitEnded();
@@ -35635,7 +35915,11 @@ export const gameStore = {
     if (!play.active || !game.value) return false;
     const flags = blockFlagsFromKind('chainsaw');
     const acting = game.value.actingPlayer as { playerId?: string | null; playerAction?: string | null } | undefined;
-    if (String(acting?.playerId ?? '') !== attackerId || String(acting?.playerAction ?? '') !== 'block') {
+    // Squig Rage (Sol P1-3): during the server-forced Block the server refuses every re-declaration, so the chainsaw
+    // rides clientBlock{usingChainsaw:true} alone, as upstream's BlockLogicExtension sends it (PR #369
+    // BlockLogicExtension.java:126-127,169-171).
+    if (String(acting?.playerId ?? '') !== attackerId || String(acting?.playerAction ?? '') !== 'block'
+        || squigBlockForced(game.value)) {
       // already chainsaw / Blitz / other action: flag only, still latched against a duplicate in the same frame
       const sentNow = gameStore.sendBlock(attackerId, defenderId, flags);
       if (sentNow) chainsawBlockSent = { attackerId, frameSeq: state.appliedFrameSeq };

@@ -32,6 +32,8 @@ export const ModelChangeId = {
   ACTING_PLAYER_SET_HELD_IN_PLACE: 'actingPlayerSetHeldInPlace',
   ACTING_PLAYER_SET_MUST_COMPLETE_ACTION: 'actingPlayerSetMustCompleteAction',
   ACTING_PLAYER_SET_FELL_FROM_RUSH: 'actingPlayerSetFellFromRush',
+  // Squig Rage (upstream PR #369, ModelChangeId.java:38): BOOLEAN, ActingPlayer.awaitingActionDeclaration.
+  ACTING_PLAYER_SET_AWAITING_ACTION_DECLARATION: 'actingPlayerSetAwaitingActionDeclaration',
   FIELD_MODEL_ADD_BLOOD_SPOT: 'fieldModelAddBloodSpot',
   FIELD_MODEL_ADD_CARD: 'fieldModelAddCard',
   FIELD_MODEL_ADD_CARD_EFFECT: 'fieldModelAddCardEffect',

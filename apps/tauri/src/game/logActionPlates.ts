@@ -114,6 +114,7 @@ export const LOG_ACTION_ICONS = {
   tentacles: { icon: { type: 'emoji', emoji: '\u{1F419}' }, label: 'Tentacles' },
   shadowing: { icon: { type: 'emoji', emoji: '\u{1F464}' }, label: 'Shadowing' },
   savagery: { icon: { type: 'emoji', emoji: '\u{1F43A}' }, label: 'Animal Savagery' },
+  squigRage: { icon: { type: 'emoji', emoji: '\u{1F621}' }, label: 'Squig Rage' }, // PR #369 squigRage report
   confusion: { icon: { type: 'emoji', emoji: '\u{1F635}' }, label: 'Negative trait' },
   dauntless: { icon: { type: 'emoji', emoji: '\u{1F4AA}' }, label: 'Dauntless' },
   regeneration: { icon: { type: 'emoji', emoji: '\u{267B}\u{FE0F}' }, label: 'Regeneration' },
@@ -194,7 +195,7 @@ export const REPORT_ACTION_KIND: Readonly<Record<string, LogActionKind | null>> 
   chompRoll: 'chomp', chompRemoved: 'chomp', animosityRoll: 'animosity', alwaysHungryRoll: 'alwaysHungry',
   saboteurRoll: 'saboteur', chainsawRoll: 'chainsaw', gettingEvenRoll: 'gettingEven', dwarfenWisdomRoll: 'dwarfenWisdom',
   puntDirectionRoll: 'punt', puntDistanceRoll: 'punt', swoopDirectionRoll: 'swoop', swoopPlayer: 'swoop',
-  twoForOne: 'twoForOne', tentaclesShadowingRoll: 'tentacles', animalSavagery: 'savagery', projectileVomit: 'vomit',
+  twoForOne: 'twoForOne', tentaclesShadowingRoll: 'tentacles', animalSavagery: 'savagery', squigRage: 'squigRage', projectileVomit: 'vomit',
   breatheFire: 'breatheFire', lookIntoMyEyesRoll: 'lookIntoMyEyes', weepingDaggerRoll: 'dagger', swarmingPlayersRoll: 'swarming',
   nervesOfSteel: 'nervesOfSteel', indomitable: 'indomitable', pickMeUp: 'pickMeUp', raidingParty: 'raidingParty',
   thrownKeg: 'keg', bombOutOfBounds: 'bomb', bombExplodesAfterCatch: 'bomb', cloudBurster: 'cloudBurster',

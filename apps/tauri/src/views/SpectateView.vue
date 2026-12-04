@@ -245,7 +245,9 @@ import { isBreatheFireReRollAction } from '../game/breatheFireOutcome';
 import { nominateBlitzTarget } from '../game/logic/blitzTargetNomination';
 import { blitzTargetCostText, blitzTargetCostShortText, blitzTargetRollTraits, actingTeamBlitzUsed } from '../game/logic/blitzConsumedCopy';
 import { kickEmCancelDecision } from '../game/logic/kickEmBlitzCancel';
-import { allowsFumblerooskieAction, bigGuyRollEndLabel, endActivationRowLabel, playerPinned, blitzBlockMoveVerdict, blitzBlockFitsAfterSteps, throwMateCanPickUp } from '../game/logic/availableActions';
+import { allowsFumblerooskieAction, bigGuyRollEndLabel, endActivationRowLabel, playerPinned, blitzBlockMoveVerdict, blitzBlockFitsAfterSteps, throwMateCanPickUp, squigActivationBlocks, squigRefusalText, squigBlockForced, squigAwaitingDeclaration, squigRollRequired, squigChangeActionAvailable, squigBlitzTargetSelfClickReturns, rosterHasSquigRage, hasSquigRage } from '../game/logic/availableActions';
+import { squigAwaitingMenuKey as squigAwaitingMenuKeyFor, squigAwaitingMenuShouldOpen, squigEndGestureHeld, squigTestingNoticeGameKey, squigTestingNoticeDismissed, squigNoticeTop, squigEscStep } from '../game/squigRageUi';
+import { squigOutcomeCueText } from '../game/actionRollPresentation';
 import { rootedBlitzEndServerConfirmed, rootedBlitzReadyArm, rootedBlitzReadyReconcile, rootedBlitzReadyStageLive } from '../game/logic/rootedBlitzReady';
 import { deriveClientState, type ClientStateContext, type ClientStateId } from '../game/logic/clientStateMachine';
 import { localMoverId, selectPlayerLeftClick, commitLocalWalk, proneTeammateSwitchMenu } from '../game/logic/localSelection';
@@ -583,7 +585,7 @@ import { setupTapDecision } from '../game/setupTap';
 import { padRerollOrder, padRerollYSource, raiseDeadPadKey } from '../game/padCardRules';
 import { CONTROL_PRIORITY_GAME, MOUSE_MIDDLE, actionsForInput, activeInput, resolveKeyActions, setActiveControlContext, connectedPadCount, registerActionHandler, registerAnalogHandler, registerHoldHandler, registerPointerStickHandler, setPlayerCardHook, type ControlActionId, type InputSource } from '../game/controls';
 import { anchorPanelPosition, beginScaledPanelResize, bindPointerCompletion, captureScaledPanelLayout, clampPanelPositionWithOverhang, dodgePanelObstacle, hasEdgeAnchor, persistClampedPanelPosition, rectOverhang, resizablePanelStyle, resolvePanelPosition, scaledPanelStyle, type EdgePanelPosition, type PanelOverhang } from '../game/edgePanelLayout';
-import { createHudClearanceSync, createHudDragEnds, measureHudTopDom } from '../game/hudTopClearance';
+import { createHudClearanceSync, createHudDragEnds, measureHudTopDom, plateLayoutBox, originOffsetY } from '../game/hudTopClearance';
 import { hudBottomClearance } from '../game/hudBottomClearance';
 import { autoDirectorBadgeState, bindAutoDirectorManualHold } from '../game/autoDirectorBadge';
 import { appShellModalOwnsKeyboard } from '../game/settingsDialog';
@@ -1419,6 +1421,7 @@ function measureTopPanel() {
   } else {
     centerPanelBox.value = null;
   }
+  measureSquigNoticeTop();
 }
 /** Bug 10-13 (JLeav, sideways): tell the renderer how far down the fixed top HUD reaches, so in E-W (dugouts along the
  *  top) the coach can scroll the INJURED / KO / RESERVES boxes and the turn track out from under the coach plates and
@@ -1457,8 +1460,37 @@ onBeforeUnmount(() => {
   if (hudSyncRaf) cancelAnimationFrame(hudSyncRaf);
   hudSyncRaf = 0;
 });
+/** Rig g1171: the Squig testing notice's top, under both coach plates (squigNoticeTop). Measured with the top panel
+ *  (mount, resize, HUD reflow), with the HUD clearance (plate resize: text size, font) and when the notice shows. */
+const squigNoticeTopPx = ref<number | null>(null);
+function measureSquigNoticeTop(): void {
+  const host = pitchHost.value;
+  if (!host) { squigNoticeTopPx.value = null; return; }
+  const plates: Array<{ box: ReturnType<typeof plateLayoutBox>; currentScale: number }> = [];
+  for (const [id, selector] of [['coach-home', '.coach-panel.slot-left'], ['coach-away', '.coach-panel.slot-right']] as const) {
+    const el = host.querySelector<HTMLElement>(selector);
+    if (!el || !el.getClientRects().length || !(el.offsetHeight > 0)) continue;
+    const style = getComputedStyle(el);
+    const rendered = el.getBoundingClientRect();
+    const customScale = settings.uiLayout[id]?.scale;
+    const playingScale = customScale != null
+      ? customScale * COACH_ACTIVE_SCALE_MULTIPLIER
+      : Number.parseFloat(style.getPropertyValue('--coach-panel-active-scale')) || 1;
+    const children = Array.from(el.querySelectorAll<HTMLElement>('[data-panel-overhang], .prayer-tag'))
+      .filter((child) => child.getClientRects().length).map((child) => child.getBoundingClientRect());
+    plates.push({
+      box: plateLayoutBox({
+        offsetTop: el.offsetTop, offsetHeight: el.offsetHeight, renderedTop: rendered.top, renderedHeight: rendered.height,
+        children, playingScale, originOffset: originOffsetY(style.transformOrigin, el.offsetHeight), id,
+      }),
+      currentScale: rendered.height / el.offsetHeight,
+    });
+  }
+  squigNoticeTopPx.value = squigNoticeTop(plates, host.getBoundingClientRect().height);
+}
 function measureHudTopNow(previous: ReadonlySet<string>): { clearance: number; included: Set<string> } | null {
   const host = pitchHost.value;
+  measureSquigNoticeTop();
   if (!host || !renderer) return null;
   // Bug 11-12: the bottom clearance is measured here too, so it runs exactly when the top one does - never while a HUD
   // panel is being dragged or resized (the camera must not chase the pointer), once when the drag ends.
@@ -2101,7 +2133,8 @@ watch(
     if (!text) return;
     const id = ++chatToastId;
     const timer = window.setTimeout(() => removeChatToast(id), 6000);
-    chatToasts.push({ id, sender: '', text, side: 'unknown', timer, owner: 'match' });
+    // Squig Rage (rig 12-01): a titled notice heads its toast (the stack's default heading reads "Chat").
+    chatToasts.push({ id, sender: gameStore.state.actionNotice?.title ?? '', text, side: 'unknown', timer, owner: 'match' });
     while (chatToasts.length > CHAT_TOAST_MAX) {
       const dropped = chatToasts.shift();
       if (dropped) clearTimeout(dropped.timer);
@@ -4081,6 +4114,9 @@ watch(() => gameStore.state.negatraitCue?.seq, () => {
   })();
   const text = (() => {
     if (cue.successful) return label;
+    // Squig Rage (Sol P2): the outcome comes only from the server's squigRage report (cue.outcome); the roll's own cue
+    // (no outcome) stays neutral below ("Squig Rage!").
+    if (cue.outcome) return squigOutcomeCueText({ trait: label, outcome: cue.outcome, outcomeTargetId: cue.outcomeTargetId }, gameStore.game.value, $t);
     if (!namedPlayer) return `${label}!`;
     switch (label) {
       case 'Really Stupid': return $t('hud.text.namedplayerIsReallyStupid', { namedPlayer });
@@ -4100,7 +4136,7 @@ watch(() => gameStore.state.negatraitCue?.seq, () => {
   })();
   // Owner 09-25: the OPPOSING stand heckles a failed activation ("Maybe not what I would have done."); a Rat Ogre
   // failing Animal Savagery earns its own line ("Best big guy in the game!"). Pro is a skill roll, not an activation.
-  if (renderer && namedPlayer && label !== 'Pro') {
+  if (renderer && namedPlayer && label !== 'Pro' && !cue.outcome) { // Squig Rage: one quip, on the roll
     const g = gameStore.game.value;
     const side = playerSide(cue.playerId);
     const player = g ? [...g.teamHome.playerArray, ...g.teamAway.playerArray].find((pl) => pl.playerId === cue.playerId) : null;
@@ -7545,6 +7581,38 @@ const furiousOutburstInstruction = computed(() => {
 const hitAndRunInstruction = computed(() => hitAndRunInstructionVisible(gameStore.game.value, o66Ctx(), {
   playing: gameStore.isPlaying.value, myTurn: !!gameStore.myTurn.value, controlsActing: (id) => gameStore.iControl(id),
 }));
+// Owner 12-03 ("put a notice on the client that Squig Rage is still undergoing testing"): one dismissible notice per
+// game when either roster fields a Squig Rage player (server-sent skills). Coach, spectator and replay. Not modal: it
+// covers no control, answers nothing and never blocks input; dismissed once, it stays gone for that game this session.
+const squigNoticeTick = ref(0);
+const squigTestingNoticeKey = computed(() => squigTestingNoticeGameKey(gameStore.game.value));
+const squigTestingNoticeVisible = computed(() => {
+  void squigNoticeTick.value;
+  const key = squigTestingNoticeKey.value;
+  // Rig g1171: it sat on the High Kick / "Choose a blitz target" banners. It now lives in the top-left corner, away from
+  // the centred turn / phase banners, and (Neon r1) steps aside while any decision is up - a server dialog, a decision
+  // card, the move-stop banner or the forced-Block instruction - so on a narrow window a centred confirmation panel
+  // never covers its Dismiss and it never covers their buttons. It comes back when they go.
+  const g = gameStore.game.value;
+  return !!key && !squigTestingNoticeDismissed.has(key) && !g?.dialogParameter && !gameStore.interactiveDecisionSurfaceOpen()
+    && !moveStopBanner.value && !squigBlockForced(g);
+});
+watch(squigTestingNoticeVisible, (shown) => { if (shown) void nextTick(measureSquigNoticeTop); });
+const squigNoticeStyle = computed(() => (squigNoticeTopPx.value != null ? { top: `${squigNoticeTopPx.value}px` } : {}));
+function dismissSquigTestingNotice(): void {
+  const key = squigTestingNoticeKey.value;
+  if (key) squigTestingNoticeDismissed.add(key);
+  squigNoticeTick.value += 1;
+}
+// Squig Rage (Q9): the server-forced Block, for the acting coach only (spectators get the log line and the cue). Pure
+// received state (squigBlockForced): it goes with the server's block echo, no timer.
+const squigForcedBlockInstruction = computed(() => {
+  const g = gameStore.game.value;
+  if (!g || !gameStore.isPlaying.value || !gameStore.myTurn.value || !squigBlockForced(g)) return null;
+  const actingId = String((g.actingPlayer as { playerId?: string | null } | undefined)?.playerId ?? '');
+  if (!actingId || !gameStore.iControl(actingId)) return null;
+  return squigRefusalText(g, { kind: 'forcedBlock', playerId: actingId });
+});
 // F1-1: while the coach's hand-off is in the HAND_OVER action (the "Hand-off to Any Player" toggle), say so: an
 // opponent can take the ball in that state only. Pure received state; it goes with the server's echo.
 const handOffAnyPlayerInstruction = computed(() => handOffToAnyPlayerActive(gameStore.game.value, o66Ctx(), {
@@ -10075,7 +10143,9 @@ function pitchRightClick(x: number, y: number): boolean {
     // Same walking hold as today's right-click: never an End while the token is still moving.
     const seen = renderer.movementOnScreen(actingId);
     if (o66RightClickGate.swallow(actingId, { inFlight: seen.inFlight || gameStore.isPlanWalking(actingId), progress: seen.progress }, performance.now())) return true;
+    const forcedBlock = !!g && squigBlockForced(g); // Neon r2: the end is refused there; the Squig stays selected
     clearO66Arms();
+    if (forcedBlock) renderer.selectPlayer(actingId);
     requestEndActivation();
     return true;
   }
@@ -10803,6 +10873,12 @@ function endActivationLabel(playerId: string): string {
 /** R3/R4: assemble the acting-player rows (availableActions rows for MOVE/blitz-confirm, router endMove, blitz flavors,
  *  Show pass template, Throw Pass, Bounding Leap) as pure data — no UI placed, no callback run. Shared by openO66Menu
  *  and the openContextMenu disposition (spec-pass-rail-rightclick-menu v3). */
+/** Squig Rage states in which the acting player has no End Activation row (availableActions omits it). */
+function squigEndRowWithheld(g: GameJson): boolean {
+  const acting = (g.actingPlayer ?? {}) as { playerAction?: string | null; awaitingActionDeclaration?: boolean };
+  return squigBlockForced(g) || squigBlitzTargetSelfClickReturns(g)
+    || (acting.playerAction === 'squigRage' && acting.awaitingActionDeclaration !== true);
+}
 function assembleActingPlayerRows(target: ContextTarget, x: number, y: number): MenuItem[] {
   const g = gameStore.game.value;
   if (!g) return [];
@@ -10818,7 +10894,7 @@ function assembleActingPlayerRows(target: ContextTarget, x: number, y: number): 
       ix.playerId,
       () => openO66Menu(target, x, y),
     ));
-  } else if (ix.kind === 'endMove') {
+  } else if (ix.kind === 'endMove' && !squigEndRowWithheld(g)) {
     items.push({ ffb: 'END_MOVE', label: endActivationLabel(target.playerId), endActivation: true, action: endActivationFromMenu });
   }
   {
@@ -10862,8 +10938,10 @@ function assembleActingPlayerRows(target: ContextTarget, x: number, y: number): 
         action: () => { gameStore.useBoundingLeap(); ctxMenu.visible = false; },
       });
     }
-    // R3: router, mapped, and fallback sources normalize to one marked cancellation row.
-    if (target.playerId === actingId && !items.some((item) => item.endActivation)) {
+    // R3: router, mapped, and fallback sources normalize to one marked cancellation row. Squig Rage (Neon r1): never
+    // where availableActions withholds it - the forced Block, the #379 changeable Blitz target, and the unresolved roll
+    // (the server refuses an End Activation in each).
+    if (target.playerId === actingId && !items.some((item) => item.endActivation) && !squigEndRowWithheld(g)) {
       items.push({ ffb: 'END_MOVE', label: endActivationLabel(target.playerId), endActivation: true, action: endActivationFromMenu });
     }
   }
@@ -11157,6 +11235,9 @@ function openContextMenu(target: ContextTarget, x: number, y: number) {
           endActivationFromMenu();
           return;
         }
+        // Neon r2: no empty menu (the forced-Block Squig has no rows; upstream BlockLogicModule.playerInteraction
+        // ignores the click) - and in touch mode the ActionCenter rows are left as they are.
+        if (!rows.length) { ctxMenu.visible = false; return; }
         placeCtxMenu(rows, x, y, target.playerId);
         return;
       }
@@ -11802,6 +11883,49 @@ function openActingRushPromptMenu(actingId: string) {
   const at = renderer?.playerScreenPos(actingId);
   openO66Menu(target, at?.x ?? 200, at?.y ?? 200);
 }
+/** Squig Rage (Q2; PR #369 bb2025 ClientStateSelect.showMenuAfterSquigRage): after a passed roll (or a teammate knocked
+ *  down) the Squig's action menu opens ONCE per awaiting occurrence - my turn, my player, no server dialog up. A
+ *  server-signal trigger (the awaiting echo), never a target click; it opens the menu only, nothing is sent. The
+ *  occurrence key resets when the awaiting state goes away, as upstream's menuShownForPlayerId. */
+let squigMenuShownFor: string | null = null;
+const squigAwaitingMenuKey = computed(() => {
+  const key = squigAwaitingMenuKeyFor({
+    playMode: props.mode === 'play', game: gameStore.game.value, isPlaying: gameStore.isPlaying.value,
+    myTurn: !!gameStore.myTurn.value, iControl: (id) => gameStore.iControl(id),
+  });
+  // Neon r2: during a Blitz-to-Move hand-off the #379 return is not a menu moment - it waits, as behind a dialog.
+  return key && gameStore.squigConvertHandOff() === key ? `dialog:${key}` : key;
+});
+/** The Squig whose awaiting menu the auto-open put up (closed again when that awaiting state ends). */
+let squigMenuOpenFor: string | null = null;
+// Neon r1: a decision surface - the mount replays it, so a reconnect landing on an awaiting Squig opens its menu too.
+watchDecisionSurface(() => squigAwaitingMenuKey.value, (key) => {
+  // Neon r2: the awaiting state ended (a declaration - e.g. Blitz-to-Move's Move): its menu does not float on.
+  if (squigMenuOpenFor && key.replace(/^dialog:/, '') !== squigMenuOpenFor) {
+    if (ctxMenu.visible && ctxMenu.playerId === squigMenuOpenFor) ctxMenu.visible = false;
+    squigMenuOpenFor = null;
+  }
+  const decision = squigAwaitingMenuShouldOpen(key, squigMenuShownFor);
+  if (!decision.open) { squigMenuShownFor = decision.shownFor; return; }
+  void nextTick(() => {
+    if (squigAwaitingMenuKey.value !== key || rightClickOwnedByPrompt()) return;
+    // Neon r2: latched only once the menu really opened - a reconnect frame landing while Pixi mounts retries on the
+    // mount replay instead of being marked shown.
+    if (!openSquigAwaitingMenu(key)) return;
+    squigMenuShownFor = key;
+    squigMenuOpenFor = key;
+  });
+});
+/** Open the awaiting Squig's action menu at its token (opens a menu only; nothing is sent). */
+function openSquigAwaitingMenu(playerId: string): boolean {
+  if (!renderer) return false;
+  renderer.selectPlayer(playerId);
+  const target = renderer.contextTargetFor(playerId);
+  if (!target) return false;
+  const at = renderer.playerScreenPos(playerId);
+  openO66Menu(target, at?.x ?? 200, at?.y ?? 200);
+  return true;
+}
 /** Owner 11-28 (g1968308): what a click on the mover clears - the plotted route and every target armed on it (the pass,
  *  hand-off, punt, foul, gaze, block and blitz arms, an armed card), nothing sent. Unlike clearO66Arms it keeps the
  *  mover selected (Sol r3: clearing the selection dropped an undeclared mover and, in touch mode, the menu just opened)
@@ -12029,6 +12153,14 @@ const o66PendingConfirmLabel = computed(() => {
 });
 
 /** Esc clears an undeclared preview locally or cancels a declared action with its state-specific wire; otherwise it closes the popup, ends the activation, then opens Game Menu. */
+/** Squig Rage: an end gesture (Esc's end step, right-click on grass, pad B) closes local UI only and keeps the Squig
+ *  selected - while it awaits its declaration (an end would spend the activation) and, Neon r1, during its forced Block
+ *  (upstream BlockLogicModule END_MOVE / StepInitSelecting refuse an end until the Block is thrown). */
+function squigEndGestureHeldOrForced(g: GameJson | null | undefined): boolean {
+  if (squigEndGestureHeld(g, (id) => gameStore.iControl(id))) return true;
+  const actingId = String((g?.actingPlayer as { playerId?: string | null } | undefined)?.playerId ?? '');
+  return !!g && !!actingId && squigBlockForced(g) && gameStore.iControl(actingId);
+}
 function escO66Cascade(allowed?: ReadonlySet<string>) {
   const g = gameStore.game.value;
   const st = g ? deriveClientState(g, o66Ctx()) : null;
@@ -12077,7 +12209,31 @@ function escO66Cascade(allowed?: ReadonlySet<string>) {
     hasSelection: hasSelection.value,
   });
 
-  // Controller support P2a: the pad's B takes only the dismiss / cancel outcomes (PAD_CANCEL_KINDS).
+  // Owner 12-03 item 5: on a Squig awaiting its declaration, Esc never sends on its own (an end would spend the
+  // activation); it closes local UI only. End Activation stays the explicit menu row.
+  if ((decision.kind === 'undeclare' || decision.kind === 'clear-selection'
+      || (decision.kind === 'ask-end-activation' && decision.level === 3))
+      && squigEndGestureHeldOrForced(g)) {
+    // Neon r1 / Sol r2 (squigEscStep): the top surface first - an open Game Menu closes; a staged forced-Block target is
+    // dropped (local only, as abort-preview); a context menu / popup closes; then the keyboard's Esc opens the Game
+    // Menu. The Squig stays selected and nothing is sent.
+    const step = squigEscStep({
+      decisionKind: decision.kind,
+      gameMenuOrSettingsOpen: ui.gameMenuOpen || ui.settingsOpen,
+      localOpen: ctxMenu.visible || popup.visible,
+      pad: !!allowed,
+    });
+    if (step === 'close-game-menu') { ui.gameMenuOpen = false; ui.settingsOpen = false; return; }
+    ctxMenu.visible = false;
+    popup.visible = false;
+    // Sol r3: clearO66Arms (via clearTtmTargetingSurface) clears the selection; the acting Squig is selected again.
+    if (step === 'drop-staged-attack') { clearO66Arms(); if (actingId) renderer?.selectPlayer(actingId); playCancelCue(); return; }
+    if (step === 'open-game-menu') ui.gameMenuOpen = true;
+    if (step === 'none' && allowed && !allowed.has(decision.kind)) padCascadeRefused = true;
+    return;
+  }
+  // Controller support P2a: the pad's B takes only the dismiss / cancel outcomes (PAD_CANCEL_KINDS). Sol r3: after
+  // the held-Squig branch above, which is local-only, so B drops a staged forced-Block target too.
   if (allowed && !allowed.has(decision.kind)) { padCascadeRefused = true; return; }
   switch (decision.kind) {
     case 'hold-keep':
@@ -12754,7 +12910,7 @@ const touchEndControlNow = computed(() => {
     setup: !!setupPhase.value || endTurnButtonKind.value === 'confirmSetup' });
 });
 function touchEndTurn(heldOn: string): void {
-  if (heldOn !== touchTurnKey.value || !gameStore.myTurn.value || endTurnUnavailableDuringReaction.value) return;
+  if (heldOn !== touchTurnKey.value || !gameStore.myTurn.value || endTurnUnavailableDuringReaction.value || squigForcedBlockInstruction.value) return;
   // The panels' own phase-end buttons are hidden in touch mode; the hold runs the same end they ran.
   const end = touchEndControlNow.value;
   if (end.action === 'highKick') { confirmHighKick(); return; }
@@ -13402,7 +13558,7 @@ const runAction = createInGameActionRunner({
   escapeCascade,
   confirm: confirmShortcut,
   // Round-6 finding 3: touch mode ends the turn only through the action center's held control (no key / pad press).
-  endTurnAvailable: () => !touchModeActive.value && gameStore.isPlaying.value && gameStore.myTurn.value && !endTurnUnavailableDuringReaction.value,
+  endTurnAvailable: () => !touchModeActive.value && gameStore.isPlaying.value && gameStore.myTurn.value && !endTurnUnavailableDuringReaction.value && !squigForcedBlockInstruction.value,
   endTurn,
   toggleRoster: quickToggleRoster,
   toggleLogExpand: () => {
@@ -13952,8 +14108,30 @@ onMounted(async () => {
         // but only its explicit Blitz confirmation may authorize the terminal wire.
         const clickState = deriveClientState(g, o66Ctx());
         const clickActingId = String((g.actingPlayer as { playerId?: string | null } | undefined)?.playerId ?? '');
+        // FFB 3.5.0 (#379, upstream SelectBlitzTargetLogicModule.playerInteraction): a click on a Squig whose Blitz may
+        // still be changed sends the self-target, which the server answers by returning it to action selection (Blitz
+        // refunded, still activated). Nothing is lost, so no card; the gesture's own repeat latch applies.
+        if (playerId === clickActingId && clickState === 'SELECT_BLITZ_TARGET' && gameStore.iControl(clickActingId)
+            && squigBlitzTargetSelfClickReturns(g)) { cancelSelectBlitzTargetGesture(); return; }
         // FUMBBL Controls: the acting player's click opens its menu, or deselects when it has none (MoveLogicModule).
         if (playerId === clickActingId && requiresBlitzEndConfirmation(clickState) && !fumbblControls()) return;
+        // Squig Rage (PR #369 SelectLogicModule.playerInteraction / isActivationBlocked): while the Squig awaits its
+        // declaration another own player is neither selected nor switched to; the Squig stays selected, with the notice.
+        if (clickActingId && gameStore.iControl(playerId) && squigActivationBlocks(g, playerId)) {
+          renderer?.selectPlayer(clickActingId);
+          const sq = playerSquareById(clickActingId);
+          const at = sq && renderer ? renderer.squareToCanvas(sq) : null;
+          showToast(squigRefusalText(g, { kind: 'awaiting', playerId: clickActingId }), at?.x ?? 200, (at?.y ?? 200) - 20, 2600);
+          return;
+        }
+        // Parity of play (upstream/Live bb2025 SelectLogicModule.playerInteraction:55-62): a left-click on the Squig
+        // awaiting its declaration (active, not blocked) returns selectAction(actionContext) - its menu opens again, e.g.
+        // after Esc closed it. A menu of the already-activated player; nothing is sent.
+        if (playerId === clickActingId && !touchModeActive.value && gameStore.iControl(playerId) && squigAwaitingDeclaration(g)
+            && !rightClickOwnedByPrompt()) {
+          openSquigAwaitingMenu(playerId);
+          return;
+        }
         // Owner 10-15: with a route plotted during a Hand-off, a teammate click arms the Hand-off card from the route's
         // destination (never the router's one-click hand-off from the current square).
         if (clickState === 'HAND_OVER' && !fumbblControls() /* fumbbl-gate:hand-off-at-destination */ && clickActingId && playerId !== clickActingId && gameStore.iControl(clickActingId)
@@ -13984,6 +14162,14 @@ onMounted(async () => {
             autoShowPopup(playerId);
             return;
           }
+        }
+        // FFB 3.5.0 (#379): ending this Blitz in target selection returns the Squig to action selection, where another
+        // player cannot be activated (isActivationBlocked) - a switch would never complete. Upstream ignores a teammate
+        // click here (SelectBlitzTargetLogicModule); we show the mid-activation note and send nothing.
+        if (ix.kind === 'switchFriendlyActivation' && clickState === 'SELECT_BLITZ_TARGET' && squigBlitzTargetSelfClickReturns(g)) {
+          renderer?.selectPlayer(clickActingId);
+          showMidActivationToast(g, clickActingId);
+          return;
         }
         if (ix.kind === 'switchFriendlyActivation') {
           // Owner 10-15 P0 #3 / Astra r2 F5 + r3 F3: a player who HAS acted is never switched away from (upstream ignores
@@ -14578,7 +14764,11 @@ onMounted(async () => {
           // Owner 08-20: activation-menu property carriers must choose an explicit parent action before the
           // after-ACK skill election. Suppress only the standing left-click auto-Move shortcut; render the same
           // server-derived legal declare list the right-click menu already uses. Ordinary players are unchanged.
-          if (hasWideRailActivationRule(g, ix.playerId)) {
+          // Owner 12-04: a left-click on ANY own player with Squig Rage opens its action menu (upstream's click), never the
+          // local walk select: its activation starts with the Squig Rage roll, which the menu offers. Neon r1: only while
+          // it has a declare to offer - an acted / dugout Squig shows its card only, like every other player.
+          if (hasWideRailActivationRule(g, ix.playerId)
+              || (hasSquigRage(g, ix.playerId) && ix.actions.some((a) => a.kind === 'declare'))) {
             const items = o66ActionMenuItems(withoutOwnedWideRailLegacyRows(ix.actions), ix.playerId, () => {});
             if (items.length === 0) items.push({ get label() { return $t('hud.text.noActionsAvailable'); }, disabled: true });
             placeCtxMenu(items, clickX, clickY, ix.playerId);
@@ -17027,6 +17217,9 @@ function endTurn() {
   // Astra pass 5 (10-04): with an End Activation prompt open (and nobody idle) End Turn sent clientEndTurn straight
   // over it. The open prompt is answered first.
   if (endActConfirm.value) return;
+  // Squig Rage (Q1): End Turn is disabled up front during the server-forced Block - no "End Turn?" card, just the
+  // reason (the keyboard / pad shortcut reaches here even with the button disabled): the store's refusal notice.
+  if (squigForcedBlockInstruction.value) { gameStore.playerEndTurn(); return; }
   // Owner 09-14: CONFIRM SETUP is a placement confirmation, not a turn with activations — nobody has "acted", so
   // the idle-player guard below would always fire. Send it straight through.
   const turnMode = String(gameStore.game.value?.turnMode ?? '');
@@ -17162,6 +17355,29 @@ function askEndActivation(kind: EndActivationConfirmKind, origin: EndActivationO
     rearmIfEndRefused(sentBefore); // g1960010: a refused End never leaves the picker torn down
     return;
   }
+  // Squig Rage (spec §3 Blitz c): a Squig that has only rolled gets the Blitz back but its activation is spent
+  // (StepSelectBlitzTargetEnd / StepInitSelecting:198-203 deactivate it). Copy only; the wire is the same endActivation.
+  // FFB 3.5.0 (#379): in target selection the same End is a withdrawal instead - the Blitz is refunded and the Squig
+  // stays activated to choose another action (StepSelectBlitzTarget -> DeclaredActionChange.returnToActionSelection).
+  if (kind === 'blitz' && squigBlitzTargetSelfClickReturns(gameStore.game.value)) {
+    endActConfirm.value = {
+      kind,
+      get text() { return $t('hud.squigRage.withdrawBlitz'); },
+      confirmLabel: $t('hud.actions.text.changeAction'),
+      get title() { return $t('hud.actions.text.changeAction'); },
+    };
+    return;
+  }
+  if (kind === 'blitz' && squigChangeActionAvailable(gameStore.game.value)) {
+    endActConfirm.value = {
+      kind,
+      get text() { return $t('hud.squigRage.cancelBlitzActivationUsed'); },
+      confirmLabel: $t('hud.text.cancelBlitz'),
+      get title() { return $t('hud.text.cancelBlitz'); },
+    };
+    endActConfirm.value.cancels = true;
+    return;
+  }
   // Owner 09-15: a blitz that has NOT started (no move, no block) is CANCELLED, not ended — the server refunds the
   // Blitz action for the turn — so the prompt says so. Copy only; the wire is the same endActivation.
   if (kind === 'blitz' && blitzUntouched(gameStore.game.value)) {
@@ -17274,6 +17490,8 @@ function cancelGestureOnEmptyPitch(): void {
     // Go back leaves the nomination exactly as it was; confirming clears them and sends the same endActivation.
     if (cancelDeclaredFoul) { requestEndActivation(); return; }
     clearO66Arms();
+    // Neon r2: clearO66Arms drops the selection; a held Squig (staged forced-Block target) stays selected, as on Esc.
+    if (actingId && squigEndGestureHeldOrForced(gRc)) renderer?.selectPlayer(actingId);
     playCancelCue();
   } else {
     // #231 (owner-fg 07-29): a right-click DURING A BLITZ activation must CONFIRM before ending — a stray
@@ -17317,6 +17535,13 @@ function endActivationByEscape(): void {
  *  real deselect is the implicit end-activation (a safe no-op when nothing is active). Shared with the pad's B. */
 function deselectByClickOff(): void {
   if (proneMenuJustDismissed()) return; // Astra r9 F1: this gesture only closed the prone-teammate menu
+  // Owner 12-03 item 5: Esc's end step (and the right-click on grass / pad B sharing it) on a Squig awaiting its
+  // declaration closes local UI only; the Squig stays selected and nothing is sent.
+  if (squigEndGestureHeldOrForced(gameStore.game.value)) {
+    ctxMenu.visible = false;
+    popup.visible = false;
+    return;
+  }
   const cancels = endingCancelsAction();
   if (gameStore.declarationInFlight()) gameStore.cancelPlan(); // Astra r1 F2: the committed walk goes with the cancel
   renderer?.clearSelection();
@@ -17944,12 +18169,12 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
           <span class="sb-cell sb-turn slot-left" :class="sbSlots.left" :data-active="sbLeftPanel?.playing ?? false"
             :title="$t('hud.uiPanel.p0TurnP1', { p0: sbLeftPanel?.coach ?? (sbSlots.left === 'home' ? $t('hud.uiPanel.home') : $t('hud.uiPanel.away')), p1: sbLeftPanel?.turnNr ?? 0 })">{{ $t('hud.uiPanel.turnP0', { p0: sbLeftPanel?.turnNr ?? 0 }) }}</span>
           <button v-if="gameStore.isPlaying.value && !touchModeActive" class="sb-cell end-turn"
-            :disabled="!gameStore.myTurn.value || endTurnUnavailableDuringReaction"
+            :disabled="!gameStore.myTurn.value || endTurnUnavailableDuringReaction || !!squigForcedBlockInstruction"
             :aria-disabled="highKickAnswerHeld || undefined"
             :data-held="highKickAnswerHeld"
             :data-opponent="!gameStore.myTurn.value"
             :data-setup="endTurnButtonKind === 'confirmSetup'"
-            :title="!gameStore.myTurn.value ? $t('hud.uiPanel.waitingForOpponent') : endTurnUnavailableDuringReaction ? $t('hud.uiPanel.endTurnUnavailableDuring') : highKickAnswerHeld ? $t('hud.highKickWaitingForLanding') : setupPhase ? $t('hud.uiPanel.confirmYourSetup') : $t('hud.uiPanel.endTheCurrentTurn')"
+            :title="!gameStore.myTurn.value ? $t('hud.uiPanel.waitingForOpponent') : squigForcedBlockInstruction ? squigForcedBlockInstruction : endTurnUnavailableDuringReaction ? $t('hud.uiPanel.endTurnUnavailableDuring') : highKickAnswerHeld ? $t('hud.highKickWaitingForLanding') : setupPhase ? $t('hud.uiPanel.confirmYourSetup') : $t('hud.uiPanel.endTheCurrentTurn')"
             @click="endTurn()">{{ endTurnButtonText }}<PadGlyph name="View" class="end-turn-glyph" /></button>
           <span class="sb-cell sb-turn slot-right" :class="sbSlots.right" :data-active="sbRightPanel?.playing ?? false"
             :title="$t('hud.uiPanel.p0TurnP1', { p0: sbRightPanel?.coach ?? (sbSlots.right === 'home' ? $t('hud.uiPanel.home') : $t('hud.uiPanel.away')), p1: sbRightPanel?.turnNr ?? 0 })">{{ $t('hud.uiPanel.turnP0', { p0: sbRightPanel?.turnNr ?? 0 }) }}</span>
@@ -18280,7 +18505,7 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
         <!-- Touch mode (spec-touch-mode-2026-11-12 section 4): the action center replaces the floating menu and the Confirm bars. -->
         <ActionCenter v-if="actionCenterModeNow !== 'hidden' || (touchModeActive && !!touchOverrideRows)" :mode="actionCenterModeNow === 'hidden' ? 'inspect' : actionCenterModeNow" :rows="actionCenterRows" :show-back="!!touchMenuRows"
           :override="touchOverrideRows" :confirm-label="touchConfirmLabel" :can-cancel="touchCanCancel || (actionCenterModeNow === 'respond' && !!touchStage)"
-          :end-turn-label="$t(touchEndControlNow.labelKey)" :end-turn-enabled="gameStore.myTurn.value && !endTurnUnavailableDuringReaction" :end-turn-held="highKickAnswerHeld"
+          :end-turn-label="$t(touchEndControlNow.labelKey)" :end-turn-enabled="gameStore.myTurn.value && !endTurnUnavailableDuringReaction && !squigForcedBlockInstruction" :end-turn-held="highKickAnswerHeld"
           :hold-ms="settings.touchEndTurnHoldMs" :button-px="settings.touchButtonSize"
           :turn-key="touchTurnKey" @run="runActionCenterRow" @confirm="touchConfirm()" @cancel="touchCancel()" @end-turn="touchEndTurn" @back="actionCenterBack()"
           @formations="setupPanelSection = 'templates'" @saved-setups="setupPanelSection = 'saved'; savedSetupsCollapsed = false" />
@@ -18588,6 +18813,11 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
         <PitchConfirmationPanel v-if="hitAndRunInstruction" class="pitch-instruction" :label="$t('hud.hitAndRunPickSquare')"
           test-id="hit-and-run-instruction" compact>
           {{ $t('hud.hitAndRunPickSquare') }}
+        </PitchConfirmationPanel>
+
+        <PitchConfirmationPanel v-if="squigForcedBlockInstruction" class="pitch-instruction" :label="squigForcedBlockInstruction"
+          test-id="squig-forced-block-instruction" compact>
+          {{ squigForcedBlockInstruction }}
         </PitchConfirmationPanel>
 
         <PitchConfirmationPanel v-if="handOffAnyPlayerInstruction" class="pitch-instruction" :label="$t('hud.handOffAnyPlayerActive')"
@@ -20095,6 +20325,15 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
              move) surface a top banner below the scoreboard so the coach knows the ball is about to fall. Driven
              off fumblerooskieActive (the existing election signal), so it clears the instant the ball settles. -->
         <div v-if="fumblerooskieActive" class="fumblerooskie-banner">{{ $t('hud.fumblerooskieBanner.ballWillDropOn') }}</div>
+
+        <!-- Owner 12-03: Squig Rage support is still being tested (one dismissible, non-blocking notice per game). -->
+        <div v-if="squigTestingNoticeVisible" class="squig-testing-notice" :style="squigNoticeStyle" role="status" data-testid="squig-testing-notice">
+          <span class="squig-testing-tag">{{ $t('hud.squigRage.testingTag') }}</span>
+          <span class="squig-testing-notice-text">{{ $t('hud.squigRage.testingNotice') }}</span>
+          <button type="button" class="squig-testing-notice-close" data-testid="squig-testing-notice-close"
+            :aria-label="$t('hud.squigRage.dismissNotice')" :title="$t('hud.squigRage.dismissNotice')"
+            @click.stop="dismissSquigTestingNotice()">&#x2715;</button>
+        </div>
 
         <ul v-if="ctxMenu.visible && !touchModeActive" class="context-menu" :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }">
           <li v-for="(item, i) in ctxMenu.items" :key="i" :data-disabled="item.disabled ?? false"
@@ -25983,6 +26222,33 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
 /* #6 (owner ruling 08-17): Jump Up shows ONLY as an inline icon on the Move row — no text prefix. Sized to
    the row's line-box and baseline-aligned via vertical-align (matches row height, no layout shift). */
 .ctx-item-icon { width: 0.6rem; height: 0.6rem; object-fit: contain; vertical-align: -0.05rem; margin-right: 3px; }
+.squig-testing-tag { display: inline-block; margin-left: 6px; padding: 0 4px; border-radius: 3px; font-size: max(var(--ui-min-text-size, 12px), 0.72em); font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; vertical-align: middle; color: #1d1405; background: #e0a030; } /* owner 12-03: the Squig Rage testing notice's tag (the notice only) */
+.squig-testing-notice {
+  /* Left side, under both coach plates: `top` comes from measureSquigNoticeTop (plate bottoms at playing size + 8 px);
+     the value here is only the fallback before a plate is measured. Away from the centred turn / phase banners (High
+     Kick, "Choose a blitz target"); it hides while a decision or confirmation panel is up (squigTestingNoticeVisible). */
+  position: absolute;
+  z-index: 41;
+  left: 12px;
+  top: 210px;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: min(300px, 26vw);
+  min-width: 180px;
+  padding: 6px 8px 6px 12px;
+  border-radius: 8px;
+  font-size: max(var(--ui-min-text-size, 12px), 0.82rem);
+  line-height: 1.3;
+  color: #f2f2f2;
+  background: rgba(20, 20, 24, 0.86);
+  border: 1px solid #e0a030aa;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+  pointer-events: auto;
+}
+.squig-testing-notice .squig-testing-tag { margin-left: 0; flex: none; }
+.squig-testing-notice-close { flex: none; padding: 0 6px; border: none; background: transparent; color: inherit; font-size: max(var(--ui-min-text-size, 12px), 1rem); cursor: pointer; opacity: 0.8; }
+.squig-testing-notice-close:hover { opacity: 1; }
 .ctx-shortcut { float: right; margin-left: 10px; padding: 0 3px; border: 1px solid currentColor; border-radius: 2px; font-size: 0.85em; line-height: 1.2; opacity: 0.75; } /* FUMBBL keyboard shortcuts: the FFB popup letter */
 .submenu-arrow { float: right; color: var(--ui-muted); }
 .submenu {

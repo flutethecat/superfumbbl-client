@@ -1,5 +1,5 @@
 import type { GameJson } from '@fumbbl40k/ffb-protocol';
-import { availableActions, allowsFumblerooskieAction, fumblerooskieAvailable } from '../logic/availableActions';
+import { availableActions, allowsFumblerooskieAction, fumblerooskieAvailable, squigChangeActionAvailable } from '../logic/availableActions';
 import type { MoveRailDiagnostic } from '../railDiagnostics';
 import type { DecisionContext, PresentationEnvelope, RailFrame, RailHandler } from './contracts';
 
@@ -280,6 +280,7 @@ function actingPlayerIntent(
   // silently rewrite a legal fresh Pogo command back to false. Upstream's literal-flat declares stay flat;
   // notably BB2025 SelectLogicModule sends SECURE_THE_BALL with `leaping=false` every time.
   let leaping = playerAction === 'throwKey' || playerAction === 'allYouCanEat' || playerAction === 'secureTheBall'
+    || playerAction === 'squigRage' // PR #369: SelectLogicModule / LogicModule.perform send SQUIG_RAGE with a literal false
     ? false
     : state.leaping;
   const requestedLeaping = command.leaping === true;
@@ -295,10 +296,16 @@ export function deriveMoveDecision(
   frame: Readonly<MoveRailFrame>,
   context: Readonly<DecisionContext>,
 ): MoveDecision | null {
-  if (context.audience !== 'player' || !context.maySend || frame.dialog != null) return null;
+  if (context.audience !== 'player' || !context.maySend) return null;
   const command = frame.event.command;
   const id = String(command?.netCommandId ?? '');
   if (!command) return null;
+  // Squig Rage (Sol P1-2): the Change action withdrawal is accepted under a live selectBlitzTarget dialog
+  // (StepSelectBlitzTarget:179-188); the menu offer (offeredAction) still decides it.
+  const squigBlitzWithdrawal = id === 'clientActingPlayer' && String(command.playerAction ?? '') === 'squigRage'
+    && String((frame.dialog as { dialogId?: unknown } | null | undefined)?.dialogId ?? '') === 'selectBlitzTarget'
+    && squigChangeActionAvailable(frame.game as unknown as GameJson);
+  if (frame.dialog != null && !squigBlitzWithdrawal) return null;
   if (id === 'clientActingPlayer') return actingPlayerIntent(state, frame, context, command);
   if (state.status !== 'active' || !state.actingTeamId || context.myTeamId !== state.actingTeamId) return null;
   if (id === 'clientMove') return exactMoveIntent(state, command, context.authorizedMoveArray === true);

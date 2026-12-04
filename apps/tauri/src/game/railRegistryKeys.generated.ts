@@ -154,6 +154,7 @@ export const PLAYER_ACTIONS = [
   "chomp",
   "punt",
   "puntMove",
+  "squigRage",
 ] as const;
 
 export type PlayerAction = (typeof PLAYER_ACTIONS)[number];

@@ -1259,7 +1259,9 @@ export const UPSTREAM_LOG_TABLES: UpstreamLogTables = {
     "evaluator": "DEFAULT"
    },
    "Sure Hands": {
-    "props": [],
+    "props": [
+     "canRerollPickUp"
+    ],
     "cancels": [
      "forceOpponentToDropBallOnPushback"
     ],
@@ -3222,6 +3224,13 @@ export const UPSTREAM_LOG_TABLES: UpstreamLogTables = {
     "defaultValue": 0,
     "evaluator": "DEFAULT"
    },
+   "Consummate Professional": {
+    "props": [],
+    "cancels": [],
+    "confusion": "is confused",
+    "defaultValue": 0,
+    "evaluator": "DEFAULT"
+   },
    "Crushing Blow": {
     "props": [],
     "cancels": [],
@@ -3476,7 +3485,8 @@ export const UPSTREAM_LOG_TABLES: UpstreamLogTables = {
    "Hatred": {
     "props": [
      "canRerollSingleSkull",
-     "canBeGainedByGettingEven"
+     "canBeGainedByGettingEven",
+     "doesNotCountAsAdvancement"
     ],
     "cancels": [],
     "confusion": "is confused",
@@ -3509,6 +3519,15 @@ export const UPSTREAM_LOG_TABLES: UpstreamLogTables = {
     "confusion": "is confused",
     "defaultValue": 0,
     "evaluator": "ROLL"
+   },
+   "I'll Carry You": {
+    "props": [
+     "canCarryPartner"
+    ],
+    "cancels": [],
+    "confusion": "is confused",
+    "defaultValue": 0,
+    "evaluator": "DEFAULT"
    },
    "I'll be back!": {
     "props": [
@@ -4118,6 +4137,24 @@ export const UPSTREAM_LOG_TABLES: UpstreamLogTables = {
     "defaultValue": 0,
     "evaluator": "DEFAULT"
    },
+   "Squig Rage": {
+    "props": [
+     "requiresRageRollBeforeDeclaringAction"
+    ],
+    "cancels": [],
+    "confusion": "flies into a rage",
+    "defaultValue": 0,
+    "evaluator": "DEFAULT"
+   },
+   "Squig Restraint": {
+    "props": [
+     "preventsRageRollOfNearbyTeamMates"
+    ],
+    "cancels": [],
+    "confusion": "is confused",
+    "defaultValue": 0,
+    "evaluator": "DEFAULT"
+   },
    "Stab": {
     "props": [
      "canPerformArmourRollInsteadOfBlock",
@@ -4186,8 +4223,7 @@ export const UPSTREAM_LOG_TABLES: UpstreamLogTables = {
      "smallIcon",
      "preventRaiseFromDead",
      "ignoreTacklezonesWhenDodging",
-     "isHurtMoreEasily",
-     "passesAreInterceptedEasier"
+     "isHurtMoreEasily"
     ],
     "cancels": [
      "allowsRaisingLineman"
@@ -4204,7 +4240,9 @@ export const UPSTREAM_LOG_TABLES: UpstreamLogTables = {
     "evaluator": "DEFAULT"
    },
    "Sure Hands": {
-    "props": [],
+    "props": [
+     "canRerollPickUp"
+    ],
     "cancels": [
      "forceOpponentToDropBallOnPushback"
     ],
@@ -4273,7 +4311,8 @@ export const UPSTREAM_LOG_TABLES: UpstreamLogTables = {
    "Team Captain": {
     "props": [
      "canSaveReRolls",
-     "needsToBeSetUp"
+     "needsToBeSetUp",
+     "doesNotCountAsAdvancement"
     ],
     "cancels": [],
     "confusion": "is confused",
@@ -4603,6 +4642,11 @@ export const UPSTREAM_LOG_TABLES: UpstreamLogTables = {
      "included": false,
      "reportString": "Blast It!"
     },
+    "Consummate Professional": {
+     "modifier": -1,
+     "included": false,
+     "reportString": "Consummate Professional"
+    },
     "Diving Catch": {
      "modifier": -1,
      "included": false,
@@ -4616,7 +4660,7 @@ export const UPSTREAM_LOG_TABLES: UpstreamLogTables = {
     "Inaccurate Pass or Scatter": {
      "modifier": 1,
      "included": false,
-     "reportString": "Inaccurate Pass or Scatter"
+     "reportString": "Scatter"
     },
     "Nerves of Steel": {
      "modifier": 0,
@@ -4727,6 +4771,11 @@ export const UPSTREAM_LOG_TABLES: UpstreamLogTables = {
      "included": false,
      "reportString": "Break Tackle",
      "useStrength": true
+    },
+    "Consummate Professional": {
+     "modifier": -1,
+     "included": false,
+     "reportString": "Consummate Professional"
     },
     "Diving Tackle": {
      "modifier": 2,
@@ -4862,6 +4911,11 @@ export const UPSTREAM_LOG_TABLES: UpstreamLogTables = {
      "included": false,
      "reportString": "Accurate Pass"
     },
+    "Consummate Professional": {
+     "modifier": -1,
+     "included": false,
+     "reportString": "Consummate Professional"
+    },
     "Extra Arms": {
      "modifier": -1,
      "included": false,
@@ -4974,6 +5028,11 @@ export const UPSTREAM_LOG_TABLES: UpstreamLogTables = {
      "included": true,
      "reportString": "8 Tacklezones"
     },
+    "Consummate Professional": {
+     "modifier": -1,
+     "included": false,
+     "reportString": "Consummate Professional"
+    },
     "Diving Tackle": {
      "modifier": 2,
      "included": false,
@@ -4991,6 +5050,11 @@ export const UPSTREAM_LOG_TABLES: UpstreamLogTables = {
     }
    },
    "JUMP_UP_MODIFIER": {
+    "Consummate Professional": {
+     "modifier": -1,
+     "included": false,
+     "reportString": "Consummate Professional"
+    },
     "Jump Up": {
      "modifier": -1,
      "included": false,
@@ -5165,6 +5229,11 @@ export const UPSTREAM_LOG_TABLES: UpstreamLogTables = {
      "included": true,
      "reportString": "0 ignoring all negative modifiers due to Big Hand"
     },
+    "Consummate Professional": {
+     "modifier": -1,
+     "included": false,
+     "reportString": "Consummate Professional"
+    },
     "Extra Arms": {
      "modifier": -1,
      "included": false,
@@ -5216,6 +5285,11 @@ export const UPSTREAM_LOG_TABLES: UpstreamLogTables = {
      "modifier": 8,
      "included": true,
      "reportString": "8 Tacklezones"
+    },
+    "Consummate Professional": {
+     "modifier": -1,
+     "included": false,
+     "reportString": "Consummate Professional"
     },
     "Fumbled Throw": {
      "modifier": 1,
@@ -5354,11 +5428,6 @@ export const UPSTREAM_LOG_TABLES: UpstreamLogTables = {
     "foulAssist": false,
     "registeredTo": "Lethal Flight"
    },
-   "Lightning": {
-    "kind": "static",
-    "value": 1,
-    "foulAssist": false
-   },
    "Mighty Blow": {
     "kind": "variableAttacker",
     "foulAssist": false,
@@ -5411,11 +5480,6 @@ export const UPSTREAM_LOG_TABLES: UpstreamLogTables = {
     "value": 1,
     "niggling": false,
     "registeredTo": "Lethal Flight"
-   },
-   "Lightning": {
-    "kind": "static",
-    "value": 1,
-    "niggling": false
    },
    "Mighty Blow": {
     "kind": "variableAttacker",
@@ -5502,11 +5566,11 @@ export const UPSTREAM_LOG_TABLES: UpstreamLogTables = {
    "Time-out": "Turn marker moves back by one if kicking team is on turn 6, 7 or 8 or forward otherwise.",
    "Solid Defence": "The kicking team may setup D3+3 of its players again.",
    "High Kick": "A player on the receiving team may try to catch the ball directly.",
-   "Cheering Fans": "The team with the most enthusiastic fans gains an additonal offensive assist on their next block.",
+   "Cheering Fans": "The team with the most enthusiastic fans gains an additional offensive assist on their next block.",
    "Weather Change": "The weather changes suddenly.",
    "Brilliant Coaching": "The team with the best coaching gains a re-roll.",
    "Quick Snap": "The offence may reposition D3+3 of their open players 1 square each.",
-   "Charge": "The kicking team can select D3+3 open players to perform Move, Blitz, TTM and KTM actions as it was a regular team turn.",
+   "Charge": "The kicking team can select D3+3 open players to perform Move, Blitz, TTM and KTM actions as if it was a regular team turn.",
    "Dodgy Snack": "A random player gets either -MA and -AV for the Drive or is sent to reserves.",
    "Pitch Invasion": "Random players are being stunned by the crowd."
   },
@@ -5848,6 +5912,8 @@ export const UPSTREAM_LOG_TABLES: UpstreamLogTables = {
    "treacherous": "to steal the ball from %g team mate",
    "rushAdditionalSquareOnce": "to rush an additional square",
    "addStrengthToRoll": "to add %g strength to the roll",
+   "addDodgeModifier": "to improve the dodge roll",
+   "addAgilityModifier": "to improve the agility roll",
    "gainGrantedSkill": "to gain a skill for this turn",
    "ignoreSentOff": "to not be ejected",
    "moveOpenTeamMate": "to move a team-mate",
@@ -5883,7 +5949,8 @@ export const UPSTREAM_LOG_TABLES: UpstreamLogTables = {
    "reRollPuntDirection": "to re-roll the punt direction",
    "reRollPuntDistance": "to re-roll the punt distance",
    "avoidDodging": "to avoid dodge rolls",
-   "grantSkillToTeamMate": "to grant a team-mate a skill for this turn"
+   "grantSkillToTeamMate": "to grant a team-mate a skill for this turn",
+   "illCarryYou": "to pick up %g team-mate"
   },
   "playerActions": {
    "move": "starts a Move Action",
@@ -5921,7 +5988,8 @@ export const UPSTREAM_LOG_TABLES: UpstreamLogTables = {
    "forgo": "forgoes the activation.",
    "incorporeal": "becomes incorporeal",
    "chomp": "starts a Chomp action",
-   "puntMove": "starts a Punt action"
+   "puntMove": "starts a Punt action",
+   "squigRage": "rolls for Squig Rage"
   },
   "genders": {
    "male": {

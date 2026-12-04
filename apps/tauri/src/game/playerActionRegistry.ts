@@ -98,6 +98,9 @@ export const PLAYER_ACTION_REGISTRY = {
   // availableActions.ts:1557-1567,1690-1695 offers both through declareAction.
   punt: a('selectable', 'PUNT', 'client-declare'),
   puntMove: a('selectable', 'PUNT', 'client-declare'),
+  // Squig Rage (upstream PR #369): bb2025 SelectLogicModule client-declares SQUIG_RAGE (wire "squigRage") for the
+  // roll and for Change action; no client state of its own (forceDispatch, like forgo) -> SELECT_PLAYER.
+  squigRage: a('selectable', null, 'client-declare'),
 } satisfies Record<PlayerAction, PlayerActionDescriptor>;
 
 export function playerActionDescriptor(value: string): PlayerActionDescriptor | null {

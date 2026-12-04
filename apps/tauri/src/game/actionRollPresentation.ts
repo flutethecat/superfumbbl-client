@@ -180,3 +180,47 @@ export function actionRollPresentation(report: Record<string, unknown>, reports:
   }
   return result;
 }
+
+/** Squig Rage outcome statuses (PR #369 ReportSquigRage.Outcome). */
+export type SquigRageOutcome = 'MUST_BLOCK' | 'KNOCKS_DOWN_TEAM_MATE' | 'DISTRACTED';
+/** Squig Rage (Sol P2): the outcome cue, driven ONLY by the server's own `squigRage` report, whenever it arrives - with
+ *  the roll, after a declined reroll offer (StepSquigRage:136-139, no new roll), or after the teammate choice (:189-193).
+ *  The roll's own cue stays neutral ("Squig Rage!"); nothing here is inferred from neighbouring reports or the board. */
+export function squigRageOutcomeCue(report: { reportId?: unknown; playerId?: unknown; status?: unknown; defenderId?: unknown }):
+  { playerId: string; trait: string; successful: false; outcome: SquigRageOutcome; outcomeTargetId?: string } | null {
+  if (String(report.reportId ?? '') !== 'squigRage') return null;
+  const status = String(report.status ?? '');
+  if (status !== 'MUST_BLOCK' && status !== 'KNOCKS_DOWN_TEAM_MATE' && status !== 'DISTRACTED') return null;
+  const playerId = String(report.playerId ?? '');
+  if (!playerId) return null;
+  const target = typeof report.defenderId === 'string' && report.defenderId ? report.defenderId : undefined;
+  return { playerId, trait: 'Squig Rage', successful: false, outcome: status, ...(target ? { outcomeTargetId: target } : {}) };
+}
+
+/** Squig Rage (Sol P2, spectator / replay): when the outcome rides the same frame as its failed roll, its cue must come
+ *  AFTER that roll's (neutral) cue, or the staged roll cue replaces it; a standalone outcome shows directly. */
+export function squigOutcomeFollowsRoll(
+  outcomes: readonly { playerId: string }[],
+  rolls: readonly Pick<ActionRollCue, 'trait'>[],
+): boolean {
+  return outcomes.some((o) => rolls.some((r) => r.trait?.playerId === o.playerId && r.trait.trait === 'Squig Rage'));
+}
+
+/** Squig Rage outcome cue text (the pill over the Squig). The teammate's name is the roster's `playerName` (the server
+ *  field), never derived; an unknown id reads as "a teammate". `t` is the caller's translator (kept out of this module). */
+export function squigOutcomeCueText(
+  cue: { trait: string; outcome: SquigRageOutcome; outcomeTargetId?: string },
+  game: GameJson | null | undefined,
+  t: (key: string, params?: Record<string, unknown>) => string,
+): string {
+  const players = [
+    ...((game?.teamHome as { playerArray?: { playerId?: string; playerName?: string }[] } | undefined)?.playerArray ?? []),
+    ...((game?.teamAway as { playerArray?: { playerId?: string; playerName?: string }[] } | undefined)?.playerArray ?? []),
+  ];
+  const mate = cue.outcomeTargetId ? players.find((p) => p.playerId === cue.outcomeTargetId) : undefined;
+  const mateName = typeof mate?.playerName === 'string' && mate.playerName.trim() ? mate.playerName : t('hud.squigRage.teammate');
+  const outcome = cue.outcome === 'MUST_BLOCK' ? t('hud.squigRage.cueMustBlock')
+    : cue.outcome === 'KNOCKS_DOWN_TEAM_MATE' ? t('hud.squigRage.cueKnocksDown', { p0: mateName })
+      : t('hud.squigRage.cueDistracted');
+  return `${cue.trait || 'Squig Rage'}: ${outcome}`;
+}

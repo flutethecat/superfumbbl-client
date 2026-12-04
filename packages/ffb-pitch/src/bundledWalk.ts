@@ -42,6 +42,13 @@ const ROLE_ALIASES: Record<string, Record<string, string>> = {
     slannlineman: 'lineman', slannthrower: 'thrower', slanncatcher: 'catcher', slannblitzer: 'blitzer',
     lineman: 'lineman', thrower: 'thrower', catcher: 'catcher', blitzer: 'blitzer', kroxigor: 'kroxigor',
   },
+  // Squig Rage test roster (upstream PR #369; owner 12-01): the BB2025 "Night Goblin" roster's positions on our own
+  // Night Goblin sheets (the Secret League "Night Goblin" art). Cross-roster squig sheets: CROSS_RACE_ROLES below.
+  // Squig Herder / Squig Wrangler / Squig Hopper / Cave Squig match the exported kit-coloured Night Goblin sheets by
+  // name (art repo production-128/nightgoblin/claude-v01{,-away}/team-stage, owner 12-01).
+  nightgoblin: {
+    nightgoblinlineman: 'nightgoblin',
+  },
   orc: {
     orclineman: 'lineman',
     orcthrower: 'thrower',
@@ -56,6 +63,22 @@ const ROLE_ALIASES: Record<string, Record<string, string>> = {
     blackorcblocker: 'blackorcblocker',
   },
 };
+
+/** A roster position drawn with ANOTHER bundled race's sheet (our own art either way), checked after the roster's own
+ *  roles and aliases, for the plain and the league-tagged roster key alike:
+ *  - Night Goblin Trained Troll: the SAME troll as our other Goblin teams, goblin/trainedtroll (owner 12-01), not the
+ *    Hill Goblin stone-troll recolour.
+ *  Every other Night Goblin position is its own Night Goblin sheet (no squig-race sheets: those are one orange kit). */
+const CROSS_RACE_ROLES: Record<string, Record<string, { race: string; role: string }>> = {
+  nightgoblin: {
+    trainedtroll: { race: 'goblin', role: 'trainedtroll' },
+  },
+};
+
+function crossRaceRole(raceKey: string, name: string): { race: string; role: string } | undefined {
+  const cross = CROSS_RACE_ROLES[raceKey]?.[name];
+  return cross && BUNDLED_ROLES.get(cross.race)?.has(cross.role) ? { ...cross } : undefined;
+}
 
 /** Roles the bundle actually ships, per race, straight from the manifest (the art role keys are the
  *  normalised BB2025 position names, e.g. 'Jaguar Warrior Blocker' -> 'jaguarwarriorblocker'). */
@@ -85,12 +108,18 @@ export function resolveBundledWalkRole(
   const primary = BUNDLED_ROLES.has(normalize(race)) ? normalize(race) : rosterRaceKey(race);
   const primaryRole = roleIn(primary, name);
   if (primaryRole) return { race: primary, role: primaryRole };
+  const cross = crossRaceRole(primary, name);
+  if (cross) return cross;
   // Owner 11-17: a league copy of a roster carries a trailing tag ("Malal (WOBBL)") — fall back to the plain roster.
   const tagged = splitTrailingParen(race);
   if (tagged) {
     for (const key of new Set([normalize(tagged.head), rosterRaceKey(tagged.head)])) {
-      const role = key !== primary ? roleIn(key, name) : undefined;
+      if (key === primary) continue;
+      const role = roleIn(key, name);
       if (role) return { race: key, role };
+      // Sol P2: "Night Goblin (WOBBL)" draws its cross-roster positions too
+      const taggedCross = crossRaceRole(key, name);
+      if (taggedCross) return taggedCross;
     }
   }
   // Owner 11-17: a player converted from another roster is named "Position (Roster)" ("Rat Ogre (Clan Moulder)",

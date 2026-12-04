@@ -46,6 +46,10 @@ export const UPSTREAM_SILENT_REPORTS: ReadonlySet<string> = new Set([
  */
 export const UPSTREAM_UNPORTED_REPORTS: ReadonlySet<string> = new Set(['cardEffectRoll']);
 
+/** Report ids from an UNMERGED upstream PR (not yet in the fork server's ReportId.java): squigRage = christerk/ffb#369.
+ *  Drop an id from here once the fork jar carries it. */
+export const UPSTREAM_PENDING_PR_REPORTS: ReadonlySet<string> = new Set(['squigRage']);
+
 /** ffb-common ReportId, in its own order (the wire names). */
 export const UPSTREAM_REPORT_IDS: readonly string[] = [
   'none', 'nervesOfSteel', 'alwaysHungryRoll', 'argueTheCall', 'catchRoll', 'cloudBurster', 'confusionRoll', 'dauntlessRoll',
@@ -73,6 +77,7 @@ export const UPSTREAM_REPORT_IDS: readonly string[] = [
   'prayersAndInducementsBought', 'throwAtPlayer', 'steadyFootingRoll', 'mascotUsed', 'teamEvent', 'teamCaptainRoll',
   'gettingEvenRoll', 'saboteurRoll', 'chompRoll', 'chompRemoved', 'puntDirectionRoll', 'puntDistanceRoll',
   'swoopDirectionRoll', 'swoopDistanceRoll', 'dwarfenWisdomRoll',
+  'squigRage', // upstream PR #369 ReportId.SQUIG_RAGE (unmerged; ReportId.java:74)
 ];
 
 /** One StatusReport per log: the state lives beside the log's own context object (any object the caller keeps). */

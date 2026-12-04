@@ -28128,6 +28128,128 @@
    "league": "secret-league"
   },
   {
+   "race": "nightgoblin",
+   "role": "squigherder",
+   "side": "home",
+   "file": "nightgoblin/squigherder-home.png",
+   "footY": 60,
+   "columns": 9,
+   "fps": 10,
+   "rows": [
+    "S",
+    "SE",
+    "E",
+    "NE",
+    "N",
+    "NW",
+    "W",
+    "SW"
+   ],
+   "league": "secret-league"
+  },
+  {
+   "race": "nightgoblin",
+   "role": "squigherder",
+   "side": "away",
+   "file": "nightgoblin/squigherder-away.png",
+   "footY": 60,
+   "columns": 9,
+   "fps": 10,
+   "rows": [
+    "S",
+    "SE",
+    "E",
+    "NE",
+    "N",
+    "NW",
+    "W",
+    "SW"
+   ],
+   "league": "secret-league"
+  },
+  {
+   "race": "nightgoblin",
+   "role": "squigwrangler",
+   "side": "home",
+   "file": "nightgoblin/squigwrangler-home.png",
+   "footY": 68,
+   "frame": 72,
+   "columns": 9,
+   "fps": 10,
+   "rows": [
+    "S",
+    "SE",
+    "E",
+    "NE",
+    "N",
+    "NW",
+    "W",
+    "SW"
+   ],
+   "league": "secret-league"
+  },
+  {
+   "race": "nightgoblin",
+   "role": "squigwrangler",
+   "side": "away",
+   "file": "nightgoblin/squigwrangler-away.png",
+   "footY": 68,
+   "frame": 72,
+   "columns": 9,
+   "fps": 10,
+   "rows": [
+    "S",
+    "SE",
+    "E",
+    "NE",
+    "N",
+    "NW",
+    "W",
+    "SW"
+   ],
+   "league": "secret-league"
+  },
+  {
+   "race": "nightgoblin",
+   "role": "cavesquig",
+   "side": "home",
+   "file": "nightgoblin/cavesquig-home.png",
+   "footY": 60,
+   "columns": 9,
+   "fps": 10,
+   "rows": [
+    "S",
+    "SE",
+    "E",
+    "NE",
+    "N",
+    "NW",
+    "W",
+    "SW"
+   ],
+   "league": "secret-league"
+  },
+  {
+   "race": "nightgoblin",
+   "role": "cavesquig",
+   "side": "away",
+   "file": "nightgoblin/cavesquig-away.png",
+   "footY": 60,
+   "columns": 9,
+   "fps": 10,
+   "rows": [
+    "S",
+    "SE",
+    "E",
+    "NE",
+    "N",
+    "NW",
+    "W",
+    "SW"
+   ],
+   "league": "secret-league"
+  },
+  {
    "race": "numas",
    "role": "bedouin",
    "side": "home",

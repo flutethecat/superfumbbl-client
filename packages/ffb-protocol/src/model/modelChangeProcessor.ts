@@ -372,6 +372,9 @@ const handlers: Record<string, Handler> = {
       for (const f of ['goingForIt', 'dodging', 'hasBlocked', 'hasFouled', 'hasPassed', 'hasMoved', 'hasFed',
         'leaping', 'standingUp', 'sufferingBloodlust', 'sufferingAnimosity', 'hasJumped', 'jumpsWithoutModifiers',
         'heldInPlace', 'mustCompleteAction', 'fellFromRush', 'hasTriggeredEffect']) ap[f] = false;
+      // Squig Rage (PR #369 ActingPlayer.setPlayerId clears it). Only a model that carries the field (a server that
+      // knows it) is touched, so a FUMBBL 3.4.0 model stays byte-identical to its own snapshot.
+      if ('awaitingActionDeclaration' in ap) ap.awaitingActionDeclaration = false;
     }
     ap.playerId = next;
   },
@@ -383,6 +386,7 @@ const handlers: Record<string, Handler> = {
   [ModelChangeId.ACTING_PLAYER_SET_HELD_IN_PLACE]: actingPlayerSetter('heldInPlace'),
   [ModelChangeId.ACTING_PLAYER_SET_MUST_COMPLETE_ACTION]: actingPlayerSetter('mustCompleteAction'),
   [ModelChangeId.ACTING_PLAYER_SET_FELL_FROM_RUSH]: actingPlayerSetter('fellFromRush'),
+  [ModelChangeId.ACTING_PLAYER_SET_AWAITING_ACTION_DECLARATION]: actingPlayerSetter('awaitingActionDeclaration'),
 
   [ModelChangeId.FIELD_MODEL_ADD_BLOOD_SPOT]: fieldModelAdd('bloodspotArray'),
   [ModelChangeId.FIELD_MODEL_ADD_CARD]: (game, change) => {
