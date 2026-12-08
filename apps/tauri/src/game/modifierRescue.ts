@@ -47,6 +47,33 @@ export function modifierRescueKinds(report: Readonly<Record<string, unknown>>): 
   return isModifierRescueReport(report) ? RESCUE_KINDS[String(report.skillUse)]! : [];
 }
 
+/** Owner 12-07 (JLeav, FUMBBL g1971429): a successful Steady Footing roll saves a player whose Dodge / Rush failed for
+ *  good (bb2025 StepMoveDodge.failDodge 323-353 and StepGoForIt hand over to STEADY_FOOTING; StepSteadyFooting 222-239
+ *  then goes on with NEXT_STEP to END_MOVING, which carries on with the rest of the move stack, StepEndMoving 259-264).
+ *  The player stays standing in the square he failed into and his move goes on, exactly as after a successful reroll.
+ *  The report names no roll kind: the caller passes the kind of the player's own failed roll. */
+export function isSteadyFootingSave(report: Readonly<Record<string, unknown>>): boolean {
+  return String(report.reportId ?? '') === 'steadyFootingRoll' && report.successful === true
+    && typeof report.playerId === 'string' && report.playerId !== '';
+}
+
+/** A report that makes the player's earlier failed movement roll stop counting as a failure: a used modifier skill
+ *  (same die passes) or a successful Steady Footing roll (the failure stands, the fall does not happen). */
+export function isFailedRollRescueReport(report: Readonly<Record<string, unknown>>): boolean {
+  return isModifierRescueReport(report) || isSteadyFootingSave(report);
+}
+
+/** The failed movement roll a successful Steady Footing roll by `playerId` saves: a Dodge or a Rush (the two movement
+ *  roll kinds whose failure falls the player). A failed Pick Up never falls the player, so it is never saved. */
+export function steadyFootingRescuedRoll(
+  report: Readonly<Record<string, unknown>>,
+  playerId: string,
+  failed: RescuedMovementRoll | 'trapdoor' | null,
+): RescuedMovementRoll | null {
+  if (!isSteadyFootingSave(report) || String(report.playerId) !== playerId) return null;
+  return failed === 'dodge' || failed === 'gfi' ? failed : null;
+}
+
 export type ModifierPassRoll = 'dodge' | 'jump' | 'agility';
 
 /** Owner 10-26: the splash for "Swift As The Breeze or Consummate Professional used to pass something" - only these two

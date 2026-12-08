@@ -1,5 +1,5 @@
 {
- "count": 174,
+ "count": 176,
  "icons": [
   {
    "name": "Catch",
@@ -1043,6 +1043,18 @@
    "name": "Consummate Professional",
    "key": "consummateprofessional",
    "label": "CP",
+   "category": "Trait"
+  },
+  {
+   "name": "Squig Rage",
+   "key": "squigrage",
+   "label": "SR",
+   "category": "Trait"
+  },
+  {
+   "name": "Squig Restraint",
+   "key": "squigrestraint",
+   "label": "SRT",
    "category": "Trait"
   }
  ]

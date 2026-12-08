@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Night Goblin crest">
+  <path d="M32 3 L57 11 V32 C57 45 47 55 32 61 C17 55 7 45 7 32 V11 Z" fill="var(--crest-team, #C2333C)" stroke="#0E0F12" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M10 31 V13 L32 6" fill="none" stroke="#E9E2CF" stroke-width="2" stroke-linecap="round" opacity=".55"/>
+  <path d="M55 13 V32 C55 43 46 52 32 58" fill="none" stroke="var(--crest-team-dark, #7E1F27)" stroke-width="2" stroke-linecap="round"/>
+  <path d="M46 16 A6 6 0 1 0 50 26 A4.6 4.6 0 1 1 46 16 Z" fill="#E9E2CF" stroke="#0E0F12" stroke-width="1.2" stroke-linejoin="round"/>
+  <circle cx="32" cy="33" r="17" fill="#8DBB6B" stroke="#0E0F12" stroke-width="2"/>
+  <path d="M18 38 C20 47 26 50 32 50 C38 50 44 47 46 38 Z" fill="#5E8F48"/>
+  <path d="M19 38 Q32 52 45 38 Q43 51 32 52 Q21 51 19 38 Z" fill="#0E0F12"/>
+  <path d="M21 39 L24 45 L27 40 L30 46 L32 41 L34 46 L37 40 L40 45 L43 39 Z" fill="#E9E2CF"/>
+  <path d="M21 27 L29 26 L28 31 Z M43 27 L35 26 L36 31 Z" fill="#D9A93A" stroke="#0E0F12" stroke-width="1.4" stroke-linejoin="round"/>
+  <path d="M24 26 L30 24.5 M40 26 L34 24.5" fill="none" stroke="#0E0F12" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="26" cy="29" r="1" fill="#0E0F12"/><circle cx="38" cy="29" r="1" fill="#0E0F12"/>
+</svg>

@@ -3,7 +3,7 @@ import { blockOutcomePresentation } from './blockOutcomePresentation';
 import { ballProjectilePresentation, createBallOutContext, createBallProjectileContext, type BallOutContext, KNOWN_PROJECTILE_ANIMATION_TYPES, throwPresentationKind, type BallProjectileContext, type ThrowPresentationKind } from './ballProjectilePresentation';
 export { throwPresentationKind } from './ballProjectilePresentation';
 import { createKickoffWeatherContext, kickoffWeatherPresentation, type KickoffWeatherContext, type PregamePresentationCue } from './kickoffWeatherPresentation';
-import { isModifierRescueReport, modifierRescueKinds, modifierPassSplashCue, type ModifierPassRoll } from './modifierRescue';
+import { isFailedRollRescueReport, isSteadyFootingSave, modifierRescueKinds, modifierPassSplashCue, steadyFootingRescuedRoll, type ModifierPassRoll } from './modifierRescue';
 import { captureTurnPresentationBefore, createTurnPresentationContext, turnoverArmAfterReport, turnoverArmStep, turnPresentation, TURN_RESCUE_CONTEXT_KEYS, type TurnPresentationBefore, type TurnPresentationContext } from './turnPresentation';
 import { apothecaryChoiceOutcomeClaim, apothecaryFixUpClaims, apothecaryFixUpCue, apothecaryFixUpVerdict, apothecaryOutcomePresentation, regenerationFixUpClaims, sendOffOutcomePresentation, type ApothecaryFixUpClaim } from './officialResultPresentation';
 import { pushPresentation, type PendingPush } from './pushPresentation';
@@ -9827,7 +9827,9 @@ function settleReceivedMovementAfterFrame(
     if (occurrence.gameId !== currentGameId()) { receivedMovementOccurrences.delete(playerId); continue; }
     const rolls = reports.filter((report) => movementRollReport(report)
       && String(report.playerId ?? '') === playerId);
-    const successful = rolls.some((report) => movementRollOutcome(report)?.successful === true);
+    // Owner 12-07 (g1971429): a successful Steady Footing roll after the failure resolves it like a passing roll.
+    const successful = rolls.some((report) => movementRollOutcome(report)?.successful === true)
+      || reports.some((report) => isSteadyFootingSave(report) && String(report.playerId) === playerId);
     const rerollResolved = rolls.some((report) => report.reRolled === true);
     const fell = reports.some((report) => {
       if (String(report.reportId ?? '') !== 'injury'
@@ -9939,7 +9941,7 @@ function settleMovementIntentAfterFrame(
   const owns = (report: Record<string, unknown>): boolean =>
     String(report.playerId ?? report.defenderId ?? '') === intent.playerId;
   const rollSettled = reports.some((report) => owns(report) && (movementRollOutcome(report)?.successful === true
-      || isModifierRescueReport(report))); // owner 10-26 (g1075): the modifier makes the failed roll pass
+      || isFailedRollRescueReport(report))); // owner 10-26 (g1075) / 12-07 (g1971429): a modifier or Steady Footing saved it
   const fell = reports.some((report) => {
     if (String(report.reportId ?? '') !== 'injury' || !owns(report)) return false;
     const injuryType = injuryTypeName(report.injuryType).toLowerCase();
@@ -12552,7 +12554,9 @@ function applyFrameContents(frame: QueuedFrame) {
   // Swift As The Breeze / Consummate Professional get their splash after the rescue's beat (every seat; replay too).
   if (!playback.catchingUp) {
     for (const report of reports) {
-      if (!isModifierRescueReport(report)) continue;
+      // Owner 12-07 (g1971429): a successful Steady Footing roll saves the failed roll too (no splash: modifierPassSplashCue
+      // names only the two modifier skills).
+      if (!isFailedRollRescueReport(report)) continue;
       const rescuedId = String(report.playerId);
       rerollableRollByPlayer.delete(rescuedId);
       // Sol r1 #1: the failed roll's action hold drops on THIS frame (the server already re-evaluated the same die); a
@@ -17003,6 +17007,13 @@ interface PlannerPlan {
    *  not a cancelled plan — so it retires quietly instead of the "lost the activation" warning. A later successful
    *  re-roll clears it. */
   failedRoll: PlanResolution | null;
+  /** Sol 12-07: where `failedRoll` was reported (commandNr * 1000 + report index; null without a commandNr). A save
+   *  (modifier or Steady Footing) settles only a failure reported BEFORE it, so a stale frame delivered again can never
+   *  settle a newer failure and send the next segment early. */
+  failedRollAt: number | null;
+  /** Sol 12-07 r2: the newest movement roll / save report the plan has taken (same encoding). A report at or before it
+   *  is a stale delivery: skipped before it changes any obligation or the failure above, on every send of the plan. */
+  rollReportsSeenTo: number | null;
   /** Owner 10-09: "Really stupid rolls are surfacing the plan canceled notice, it shouldn't need to". The negatrait
    *  (Bone Head, Really Stupid, Unchannelled Fury, Take Root, Animal Savagery...) whose `confusionRoll` the server last
    *  reported FAILED for the plan's player. When the plan then cannot go on (the server drops the activation or the
@@ -18404,7 +18415,7 @@ function plannerStart(input: {
   const squareResolutions: Set<PlanResolution>[] = route.map((sq) => plannerSquareResolutions(game.value!, sq));
   plannerSet({
     seq: ++plannerSeq, playerId, actKind, moving, declare, declareOnly: input.declareOnly === true,
-    route, sentIdx: -1, squareResolutions, retryResolvedIdx: null, spentMove: null, opponentPromptOverSend: false, failedRoll: null,
+    route, sentIdx: -1, squareResolutions, retryResolvedIdx: null, spentMove: null, opponentPromptOverSend: false, failedRoll: null, failedRollAt: null, rollReportsSeenTo: null,
     sentFromIdx: -1, send: null, sendSeqNext: 0, prediction: null, queueHeld: false, unpredictedRoll: null,
     startedProne: (plannerBase(playerId) ?? 0) === 0x03,
     failedGate: lastFailedGate && lastFailedGate.playerId === playerId && lastFailedGate.turnKey === currentTurnKey(game.value) ? lastFailedGate.skill : null,
@@ -19057,7 +19068,7 @@ export function installMovePlannerTestHarness(
    *  (StepInitMoving.java:369); '3.4.0' (FUMBBL live) sends none. */
   serverLine(line: '3.4.0' | '3.5.0'): void;
   /** Owner 10-15: a full receive - the receive-time acting mirror (enqueueSync's trackActingPlayer), then the apply. */
-  receive(changes: Record<string, unknown>[], reports?: Record<string, unknown>[]): void;
+  receive(changes: Record<string, unknown>[], reports?: Record<string, unknown>[], commandNr?: number): void;
   /** Owner 10-15: the production send boundary (sendCommand) with a hand-made command (declaration watcher tests). */
   sendRaw(command: Record<string, unknown>): boolean;
   fail(playerId: string, reportId: 'dodgeRoll' | 'goForItRoll' | 'pickUpRoll'): void;
@@ -19201,11 +19212,11 @@ export function installMovePlannerTestHarness(
       });
     },
     sendRaw: (command) => sendCommand(command),
-    receive(changes, reports = []) {
+    receive(changes, reports = [], commandNr) {
       isolatedPresentationTestCommandNr += 1;
       const cmd = {
         netCommandId: NetCommandId.SERVER_MODEL_SYNC,
-        commandNr: isolatedPresentationTestCommandNr,
+        commandNr: commandNr ?? isolatedPresentationTestCommandNr, // Sol 12-07: a frame delivered again keeps its own number
         modelChangeList: { modelChangeArray: changes },
         reportList: { reports },
       };
@@ -23810,6 +23821,13 @@ function plannerOnModelApplied(cmd?: Record<string, unknown>) {
       const frameNr = (cmd as { commandNr?: unknown } | undefined)?.commandNr;
       for (const [reportIndex, r] of reps.entries()) {
         if (String(r.playerId ?? '') !== p.playerId) continue;
+        // Sol 12-07 r2: frames apply in order, so a movement roll or save report from a frame at or before the newest one
+        // this plan already took is the same frame delivered again: it must not rewind a failure or settle a newer one.
+        if (typeof frameNr === 'number' && (movementRollOutcome(r as Record<string, unknown>) || isFailedRollRescueReport(r as Record<string, unknown>))) {
+          const at = frameNr * 1000 + reportIndex;
+          if (p.rollReportsSeenTo !== null && at <= p.rollReportsSeenTo) continue;
+          p.rollReportsSeenTo = at;
+        }
         // Review r2 finding 4: a report this send already took (the same frame delivered again) is skipped; a frame
         // without a commandNr (test seams) is always new.
         if (typeof frameNr === 'number' && plannerSendIsArray(send) && movementRollOutcome(r as Record<string, unknown>)) {
@@ -23826,7 +23844,14 @@ function plannerOnModelApplied(cmd?: Record<string, unknown>) {
         }
         // Owner 10-26 (g1075): "guards should drop when rerollmodifierchoice fires" - the modifier's skillUse makes the
         // failed roll pass (no new roll report follows): settle it exactly as a successful (re)roll of that kind.
-        const rescued = modifierRescuedRoll(r as Record<string, unknown>, p.playerId, p.failedRoll);
+        // Owner 12-07 (JLeav, g1971429): a successful Steady Footing roll saves the failed Dodge / Rush the same way: the
+        // server goes on to END_MOVING with the rest of the move stack, so the plan goes on with the rest of the route.
+        const reportAt = typeof frameNr === 'number' ? frameNr * 1000 + reportIndex : null;
+        const savesCurrentFailure = reportAt === null || p.failedRollAt === null || reportAt > p.failedRollAt;
+        const rescued = savesCurrentFailure
+          ? modifierRescuedRoll(r as Record<string, unknown>, p.playerId, p.failedRoll)
+            ?? steadyFootingRescuedRoll(r as Record<string, unknown>, p.playerId, p.failedRoll)
+          : null;
         const outcome = movementRollOutcome(r as Record<string, unknown>); // spec 11.5: trapDoor reports carry `escaped`
         const kind = rescued ?? outcome?.kind ?? null;
         const successful = rescued ? true : outcome?.successful ?? null;
@@ -23843,8 +23868,9 @@ function plannerOnModelApplied(cmd?: Record<string, unknown>) {
         }
         // owner 09-15: a failure is remembered for the quiet retire. Spec 11.5: a failed trapdoor roll is a failed
         // ATTEMPT that stays live through its reroll decision; only the removal (or turnover) retires the plan.
-        if (successful === false) { ob.state = 'failed'; p.failedRoll = kind; continue; } // a new attempt may turn succeeded -> failed
+        if (successful === false) { ob.state = 'failed'; p.failedRoll = kind; p.failedRollAt = reportAt; continue; } // a new attempt may turn succeeded -> failed
         p.failedRoll = null; // a success (incl. a rescuing re-roll) supersedes the remembered failure
+        p.failedRollAt = null;
         if (ob.idx !== head || send.echoedSteps >= 1) ob.state = 'succeeded';
         else if ((outcome?.reRolled === true || rescued) && kind !== 'trapdoor') {
           // A successful reroll may settle the roll but leave the model at the origin. Mark the head for one

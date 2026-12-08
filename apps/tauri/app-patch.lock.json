@@ -409,6 +409,11 @@
     "size": 5041248,
     "sha256": "e5d13694009a4a6ae5b2cc9fac1d4e052a46b783dbd36dd8b25db06ad36c30ae"
   },
+  "app@37c42cd21907fc33": {
+    "url": "https://github.com/flutethecat/superfumbbl-client/releases/download/parts/app-37c42cd2.zip",
+    "size": 15276327,
+    "sha256": "a026d849b8536ff2cdbbac5525a424f6698b324edbd483b21c24f69116f0ee41"
+  },
   "app@38811c1ae9df166c": {
     "url": "https://github.com/flutethecat/superfumbbl-client/releases/download/parts/app-38811c1a.zip",
     "size": 4687178,
@@ -1764,6 +1769,11 @@
     "size": 13976701,
     "sha256": "2307b0df8b5ca806478ff355a700f5e17eef2b6e5555a42bde3cc81d9ff451a5"
   },
+  "images@2755971f7bc2ef0f": {
+    "url": "https://github.com/flutethecat/superfumbbl-client/releases/download/parts/images-2755971f.zip",
+    "size": 15140651,
+    "sha256": "78a21ba9f3e2e39ae913d3fab08f6a96a0a0661de38527ecffdee974cf0e9d3b"
+  },
   "images@2768b53a188687af": {
     "url": "https://github.com/flutethecat/superfumbbl-client/releases/download/parts/images-2768b53a.zip",
     "size": 15453724,
@@ -1898,6 +1908,11 @@
     "url": "https://github.com/flutethecat/superfumbbl-client/releases/download/parts/skill-badges-81936546.zip",
     "size": 809136,
     "sha256": "6a235d9390f6e86e5b19e4078248103663da608d8199792525d9c6de97f966f3"
+  },
+  "skill-badges@cb96ec3e616b706d": {
+    "url": "https://github.com/flutethecat/superfumbbl-client/releases/download/parts/skill-badges-cb96ec3e.zip",
+    "size": 824954,
+    "sha256": "2934ed7b98f89cef179990b0676e365fe151f8bb4d18ebf05b0623bdab2d6b52"
   },
   "sprites@4a6e1922734871c2": {
     "url": "https://github.com/flutethecat/superfumbbl-client/releases/download/parts/sprites-4a6e1922.zip",
