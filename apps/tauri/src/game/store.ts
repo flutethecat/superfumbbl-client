@@ -17100,7 +17100,15 @@ function blitzBlockCommitOffers(g: GameJson, blitzerId: string, targetId: string
  *  it is still available against this defender (chompAvailableAgainst, as the target's attack menu). Upstream asks
  *  the same question: BlockLogicExtension.playerInteraction opens blockActionContext (every providesBlockAlternative
  *  kind + Block; the bb2025 plugin adds CHOMP) whenever the attacker holds an unused block alternative. */
+/** Owner 12-07 (option A): this attacker is the acting Squig on a block forced by a failed Squig Rage roll. Upstream
+ *  bb2025 BlockLogicModule.block() then sends CLIENT_BLOCK with every special flag false and offers no alternative. */
+function squigForcedAttacker(g: GameJson | null | undefined, attackerId: string): boolean {
+  return !!g && squigBlockForced(g)
+    && String((g.actingPlayer as { playerId?: string | null } | undefined)?.playerId ?? '') === attackerId;
+}
 function blockChoiceAlternatives(g: GameJson, attackerId: string, targetId: string): { kind: string; label: string }[] {
+  // Owner 12-07 (Neon r1 #3): none on a forced Squig block, so a chooser armed before the echo retires when it lands.
+  if (squigForcedAttacker(g, attackerId)) return [];
   const offers = blockAlternativeOffers(g, attackerId).map((offer) => ({ kind: offer.kind as string, label: offer.label }));
   if (chompAvailableAgainst(g, attackerId, targetId) && !offers.some((offer) => offer.kind === 'chomp')) {
     offers.push({ kind: 'chomp', label: BLOCK_KIND_LABEL.chomp });
@@ -17362,6 +17370,9 @@ function consumeDeclarationIntent(): void {
   // Neon r1 (FFB 3.5.0 StepSquigRage): a failed roll with no reroll moves the Squig straight to a forced Block, so
   // 'squigRage' never shows as applied there; any server-set action for the Squig answers the roll request.
   else if (intent?.action === 'squigRage' && String(acting?.playerId ?? '') === intent.playerId && String(acting?.playerAction ?? '')) declarationIntent = null;
+  // Owner 12-07 (Neon r1 #2): a forced Squig block answers any declaration we sent for that Squig (Stab, Chainsaw...):
+  // the server overrode it, so it must never stand in for the attack.
+  else if (intent && squigForcedAttacker(game.value, intent.playerId)) declarationIntent = null;
 }
 /** Owner 11-03 (Sol r1 #4 / r5): the action a standalone Block hold rides. The attacker's applied action, unless our own
  *  declaration for this attacker (this turn) asked for a different one that the applied model does not show yet: then
@@ -17372,8 +17383,8 @@ function expectedAttackAction(g: GameJson, attackerId: string):
   const acting = g.actingPlayer as { playerId?: string | null; playerAction?: string | null } | undefined;
   const applied = String(acting?.playerId ?? '') === attackerId ? (String(acting?.playerAction ?? '') || null) : null;
   const intent = declarationIntent;
-  // A Squig Rage roll request is never the attack (Neon r1): the forced Block that may follow keeps its chooser - upstream
-  // BlockLogicExtension.playerInteraction offers the alternatives, and StepInitSelecting CLIENT_BLOCK takes usingChomp.
+  // A Squig Rage roll request is never the attack (Neon r1). Owner 12-07: the forced Block that may follow is a plain
+  // Block only (bb2025 BlockLogicModule.block()); sendStandaloneBlockOrChoose short-circuits it before this is read.
   if (intent && intent.action !== 'squigRage' && intent.playerId === attackerId && intent.turnKey === currentTurnKey(g) && intent.action && intent.action !== applied) {
     const ackDeadline = intent.at + BLOCK_CHOICE_ACK_MS;
     return { action: intent.action, applied, ackDeadline, expired: Date.now() >= ackDeadline };
@@ -35610,6 +35621,15 @@ export const gameStore = {
    * while zero offers preserve the plain direct send. */
   sendStandaloneBlockOrChoose(attackerId: string, defenderId: string, blockKind?: string | null) {
     if (!game.value) return;
+    // Owner 12-07 (option A): a block forced by a failed Squig Rage roll sends a plain CLIENT_BLOCK at once, every
+    // special flag false and no "Stab or Block?" chooser, as bb2025 BlockLogicModule.block() does. Checked first (Neon
+    // r1 #2): no remembered flavor, unanswered declaration or open chooser may override the server's forced Block.
+    if (squigForcedAttacker(game.value, attackerId)) {
+      state.blitzBlockChoice = null;
+      releaseChainsawDeclare(); // Neon r2: an overridden Chainsaw declare stops waiting, with no "not sent" notice
+      gameStore.sendBlock(attackerId, defenderId, blockFlagsFromKind(null));
+      return;
+    }
     if (chainsawDeclareLive()) {
       log('system', 'chainsaw attack already pending — waiting for the server (ignoring re-click)');
       return; // S41: the held target stays; never raise the chooser again over a pending declare
@@ -35879,6 +35899,12 @@ export const gameStore = {
   ): boolean {
     if (!play.active || !game.value) return false;
     if (!iControlPlayer(attackerId)) { log('system', 'ignored: not your player / not your turn'); return false; }
+    // Owner 12-07 (Neon r1 #1): the wire backstop. On a forced Squig block every special flag goes out false, whichever
+    // path (chooser commit, Chainsaw, planner, a remembered flavor) asked for one.
+    if (flags && squigForcedAttacker(game.value, attackerId) && Object.values(flags).some(Boolean)) {
+      log('system', 'Squig Rage forced block: sending a plain Block (no special attack on a forced block)');
+      flags = blockFlagsFromKind(null);
+    }
     // P0 g1963245: a Blitz block (any flavor) needs a square left to spend on it, or a pinned blitzer.
     if (blitzAttackGate(attackerId)) return false;
     const actingAction = String((game.value.actingPlayer as { playerAction?: string | null } | undefined)?.playerAction ?? '');
@@ -35941,9 +35967,8 @@ export const gameStore = {
     if (!play.active || !game.value) return false;
     const flags = blockFlagsFromKind('chainsaw');
     const acting = game.value.actingPlayer as { playerId?: string | null; playerAction?: string | null } | undefined;
-    // Squig Rage (Sol P1-3): during the server-forced Block the server refuses every re-declaration, so the chainsaw
-    // rides clientBlock{usingChainsaw:true} alone, as upstream's BlockLogicExtension sends it (PR #369
-    // BlockLogicExtension.java:126-127,169-171).
+    // Squig Rage (Sol P1-3): during the server-forced Block the server refuses every re-declaration, so nothing is
+    // declared here. Owner 12-07: sendBlock then strips the chainsaw flag too - a forced block is a plain Block.
     if (String(acting?.playerId ?? '') !== attackerId || String(acting?.playerAction ?? '') !== 'block'
         || squigBlockForced(game.value)) {
       // already chainsaw / Blitz / other action: flag only, still latched against a duplicate in the same frame
@@ -35977,7 +36002,9 @@ export const gameStore = {
       // Game, turn, connection or acting player changed under us, or the server cleared the acting player (the
       // activation simply ended): the choice is void, nothing is sent, and no "not confirmed" notice.
       if (!g || currentGameId() !== pending.gameId || currentTurnKey(g) !== pending.turnKey
-          || onTheBallConnectionEpoch !== pending.epoch || srvActingId == null || srvActingId !== attackerId) {
+          || onTheBallConnectionEpoch !== pending.epoch || srvActingId == null || srvActingId !== attackerId
+          // Neon r2: a failed Squig Rage roll forced a plain Block over this declare - void, no notice.
+          || squigForcedAttacker(g, attackerId)) {
         releaseChainsawDeclare(); return;
       }
       const ap = g.actingPlayer as { playerId?: string | null; playerAction?: string | null } | undefined;

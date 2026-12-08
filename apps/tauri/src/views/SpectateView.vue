@@ -423,6 +423,8 @@ function chompRefusedAgainst(attackerId: string, defenderId: string, kind: Block
   return true;
 }
 function o66SendStandaloneBlock(attackerId: string, defenderId: string, kind: BlockKind | null) {
+  // Owner 12-07 (option A): a Squig Rage forced block always goes out plain, whatever flavor was remembered.
+  if (squigBlockForced(gameStore.game.value)) kind = null;
   if (chompRefusedAgainst(attackerId, defenderId, kind)) { o66ExplicitBlockChoice.value = null; return; }
   o66ExplicitBlockChoice.value = null; // consumed at the send (a 0-offer direct send clears it too — harmless)
   // Owner 11-03 (option A): a picked alternative (kind) sends at once; a plain Block — clicked, or picked from the menu
@@ -483,6 +485,8 @@ watch(modernBlitzIntentPlayerId, (id) => renderer?.setBlitzIntentPlayer(id), { f
 const selectedAggroBlockKind = computed<BlockKind | null>(() => {
   const stage = o66AggroStage.value;
   if (!stage) return null;
+  // Owner 12-07 (Neon r1 #4): a flavor picked before a failed Squig Rage roll never labels or confirms the forced block.
+  if (stage.kind !== 'blitz' && squigBlockForced(gameStore.game.value)) return null;
   return stage.kind === 'blitz' ? o66PendingBlitzBlockKind.value : o66PendingBlockKind.value;
 });
 const blockAttackConfirm = computed(() => {
@@ -10976,11 +10980,15 @@ function openO66Menu(target: ContextTarget, x: number, y: number) {
         placeCtxMenu([{ label: $t('hud.text.blitzBlockNoMoveLeft'), disabled: true }], x, y, target.playerId);
         return;
       }
-      const kinds: BlockKind[] = blockAlternativeOffers(g, actingNow).map((offer) => offer.kind);
+      // Owner 12-07 (option A): a block forced by a failed Squig Rage roll is a plain Block only. Upstream changes the
+      // action to BLOCK (StepSquigRage.java:169-171) and BB2025 BlockLogicModule.block() sends it at once with every
+      // special flag false (no Stab, Chainsaw, Vomit, Breathe Fire or Chomp), so the menu lists Block alone.
+      const forcedPlain = squigBlockForced(g);
+      const kinds: BlockKind[] = forcedPlain ? [] : blockAlternativeOffers(g, actingNow).map((offer) => offer.kind);
       // Astra 10-12: this menu belongs to ONE target, so Chomp is offered only against a target this player has not
       // chomped yet (upstream checks the chosen defender). The acting player's own rows keep the any-adjacent rule.
-      if (chompAvailableAgainst(g, actingNow, target.playerId)) kinds.push('chomp');
-      const currentKind = attackState === 'BLITZ' ? o66PendingBlitzBlockKind.value : o66PendingBlockKind.value;
+      if (!forcedPlain && chompAvailableAgainst(g, actingNow, target.playerId)) kinds.push('chomp');
+      const currentKind = forcedPlain ? null : attackState === 'BLITZ' ? o66PendingBlitzBlockKind.value : o66PendingBlockKind.value;
       const pick = (kind: BlockKind | null) => {
         if (attackState === 'BLITZ') o66PendingBlitzBlockKind.value = kind;
         else o66PendingBlockKind.value = kind;
