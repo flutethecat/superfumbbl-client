@@ -1,6 +1,6 @@
 [package]
 name = "fumbbl40k"
-version = "1.0.351"
+version = "1.0.352"
 description = "Super FUMBBL — cross-platform Blood Bowl client"
 edition = "2021"
 
@@ -22,7 +22,6 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = ["devtools", "protocol-asset"] }
-tauri-plugin-single-instance = "2"
 # Used for authenticated Config-Web and FUMBBL API calls. Media references are
 # resolved only through an explicitly selected local asset pack.
 tauri-plugin-http = "2"
@@ -30,9 +29,6 @@ tauri-plugin-dialog = "2"
 # Open external URLs (Twitch/Discord promo links) in the system browser — the
 # webview can't embed/navigate them itself in the packaged build.
 tauri-plugin-opener = "2"
-# Owner 09-25: in-app auto-updater (signed GitHub release artifacts) + relaunch after install.
-tauri-plugin-updater = "2"
-tauri-plugin-process = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Owner 10-22: settings.json path before the app is built (same crate/version Tauri resolves app_data_dir with).
@@ -48,8 +44,21 @@ png = "0.17"
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png"] }
 symphonia = { version = "0.5", default-features = false, features = ["mp3", "ogg", "pcm", "vorbis", "wav"] }
 uuid = { version = "1", features = ["v4"] }
+
+# Desktop only (Windows / macOS / Linux). Android and iOS builds leave these out; lib.rs gates their use with
+# #[cfg(desktop)] and gives every command they back a mobile stub (docs/artifact-orchestration/android-packaging-notes-2026-11-12.md).
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-single-instance = "2"
+# Owner 09-25: in-app auto-updater (signed GitHub release artifacts) + relaunch after install.
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
 discord-presence = "3"
+
+# Android only: platform_info asks the Android PackageManager whether this is ChromeOS (ARC) over JNI. Same major
+# version as wry's own jni dependency, so the JNIEnv that wry's JniHandle hands over is this crate's type.
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
 
 [target.'cfg(windows)'.dependencies]
 # Per-user HKCU .jnlp file-association writer (Settings > General button).

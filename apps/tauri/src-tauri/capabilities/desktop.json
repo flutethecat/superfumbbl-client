@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "desktop",
+  "description": "Desktop-only plugins for the main window: the in-app updater and the process plugin it relaunches with. Android / iOS builds do not compile these plugins (Cargo.toml) and skip this capability.",
+  "platforms": ["windows", "macOS", "linux"],
+  "windows": ["main"],
+  "permissions": [
+    "updater:default",
+    "process:allow-restart",
+    "process:allow-exit"
+  ]
+}

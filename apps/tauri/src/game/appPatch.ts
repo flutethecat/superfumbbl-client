@@ -1,3 +1,4 @@
+import { isAndroid, versionName } from '../platform';
 import { updateAvailable } from './updateCheck';
 
 /**
@@ -9,7 +10,9 @@ import { updateAvailable } from './updateCheck';
  * by a later Restart or the next launch's check. A manifest that
  * needs a newer shell hands over to the installer updater. Host-agnostic like artPack.ts (tests use a fake host).
  */
-export interface AppPatchStatus { shellVersion: string; embeddedVersion: string; activeVersion: string | null; lastError: string | null }
+/** `navigationRule` (owner 11-13, newer shells only): which rule the shell used to recognise a page navigation,
+ *  "fetch-metadata" (the engine exposes Sec-Fetch-*) or "accept-html" (it does not; Accept fallback). Diagnostics. */
+export interface AppPatchStatus { shellVersion: string; embeddedVersion: string; activeVersion: string | null; lastError: string | null; navigationRule?: string | null }
 export interface AppPatchOfferPart { group: string; size: number }
 export interface AppPatchCheck {
   upToDate: boolean; needsShell: boolean; version?: string; shellMin?: string; manifestSha?: string; notes?: string;
@@ -41,8 +44,12 @@ export function shellUpdateAvailable(shellVersion: string, latestVersion: string
 }
 
 /** About panel / console: `app X (shell Y)`. */
-export function versionLine(appVersion: string, status: AppPatchStatus | null): string {
-  return status ? `app ${appVersion} (shell ${status.shellVersion})` : appVersion;
+export function versionLine(appVersion: string, status: AppPatchStatus | null, android: boolean = isAndroid): string {
+  if (!status) return versionName(appVersion, android);
+  // owner 11-13: the navigation rule rides the About / console line so the first device run shows which path it took.
+  // Android only (review): it is the handshake's diagnostic; a desktop shell reports it too but never uses it.
+  const nav = android && status.navigationRule ? ` [nav: ${status.navigationRule}]` : '';
+  return `app ${versionName(appVersion, android)} (shell ${versionName(status.shellVersion, android)})${nav}`;
 }
 
 export interface AppPatchHost {
@@ -80,6 +87,27 @@ export async function restartIntoPatch(host: Pick<AppPatchHost, 'activate' | 'pr
 export async function useBuiltInVersion(host: Pick<AppPatchHost, 'rollback' | 'reload'>): Promise<void> {
   await host.rollback();
   host.reload();
+}
+
+/** Owner 11-13: the boot handshake. Tells the shell this page booted far enough to be usable (App.vue picks the point);
+ *  an Android shell drops a patch that never gets here. `true` = the served patch is confirmed; `false` = nothing to
+ *  confirm, a desktop shell, or an older shell without the command (optional: never throws). */
+/** Review r2 finding 2: the single-document token an Android shell injected into THIS document's index.html when it
+ *  served the navigation (`<meta name="sf-boot-token">`); the shell confirms only with it. Null on desktop / built-in. */
+export function bootTokenOf(doc: Pick<Document, 'querySelector'> | null = typeof document !== 'undefined' ? document : null): string | null {
+  const token = doc?.querySelector('meta[name="sf-boot-token"]')?.getAttribute('content') ?? null;
+  // review r3 finding 3: an unfilled build placeholder (built-in bundle, desktop) is no token
+  return token && !token.startsWith('__SF_BOOT_TOKEN_PLACEHOLDER') ? token : null;
+}
+
+export async function confirmAppPatchBoot(invokeFn?: (command: string, args?: Record<string, unknown>) => Promise<unknown>): Promise<boolean> {
+  try {
+    const call = invokeFn ?? (await import('@tauri-apps/api/core')).invoke;
+    return (await call('app_patch_boot_ok', { token: bootTokenOf() })) === true;
+  } catch (error) {
+    console.warn('[app-patch] boot handshake unavailable', error);
+    return false;
+  }
 }
 
 export async function tauriAppPatchHost(): Promise<AppPatchHost> {

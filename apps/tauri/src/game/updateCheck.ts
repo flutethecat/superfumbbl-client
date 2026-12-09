@@ -54,8 +54,19 @@ export async function fetchLatestRelease(fetchFn: (url: string, init?: RequestIn
  *  edition on a bare version: dev cuts are ahead of the line, the fork edition is a tester build whose updates
  *  never come from the public repo, and the web preview has no installer to replace. Everything else keeps the
  *  "open the release page" prompt. */
-export function inAppUpdaterEnabled(input: { appVersion: string; inTauri: boolean; forkEdition: boolean }): boolean {
+/** The app-patch channel (sfapp://, patches in app data): a packaged public build with a bare version, desktop AND
+ *  Android. Owner 11-13: on again for `mobile` (Android) now that the signed manifest names its platforms and the
+ *  Android shell enforces that (app_patch.rs platform_shell_min: an Android shell never offers, installs, activates
+ *  or serves a patch that does not name Android) and drops a patch that never reaches the boot handshake. `mobile`
+ *  is kept in the input for the installer gate below. */
+export function appPatchEnabled(input: { appVersion: string; inTauri: boolean; forkEdition: boolean; mobile?: boolean }): boolean {
   return input.inTauri && !input.forkEdition && !isDevCut(input.appVersion) && parseVersion(input.appVersion) !== null;
+}
+
+/** The INSTALLER updater (tauri-plugin-updater): never on `mobile` - there is no updater plugin there; a newer APK is
+ *  installed from the release page, which the release-page fallback offers. */
+export function inAppUpdaterEnabled(input: { appVersion: string; inTauri: boolean; forkEdition: boolean; mobile?: boolean }): boolean {
+  return !input.mobile && appPatchEnabled(input);
 }
 
 /** Owner 10-03: "check for updates each time it returns to the menu" - true on the edge from a game / replay on

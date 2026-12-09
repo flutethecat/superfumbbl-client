@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { versionName } from '../platform';
 // Owner 10-26: the client version gate's modal (game/clientVersionGate.ts). `refuse` (public edition): the coach-seat
 // join did not leave; Update now / Close. `warn` (fork edition or a dev-lettered build): the join went; Update now /
 // Continue anyway. The backdrop does not dismiss it (no re-ask loop: it stays until the coach picks).
@@ -30,7 +31,7 @@ onMounted(() => { void nextTick(() => root.value?.querySelector<HTMLElement>('bu
   <div class="modal-backdrop save-prompt-backdrop client-version-backdrop" data-testid="client-version-block" :data-kind="block.kind">
     <div ref="root" class="save-prompt" role="dialog" aria-modal="true" aria-labelledby="client-version-block-title" @keydown="onKeydown" @keyup.stop>
       <h3 id="client-version-block-title">{{ $t('clientVersion.title') }}</h3>
-      <p class="hint">{{ $t('clientVersion.versions', { current: block.current, latest: block.latest }) }}</p>
+      <p class="hint">{{ $t('clientVersion.versions', { current: versionName(block.current), latest: versionName(block.latest) }) }}</p>
       <p class="hint">{{ block.kind === 'refuse' ? $t('clientVersion.refuseHint') : $t('clientVersion.warnHint') }}</p>
       <p class="hint">{{ $t('clientVersion.restartHint') }}</p>
       <p v-if="message" class="update-error" role="alert" data-testid="client-version-message">{{ message }}</p>

@@ -126,6 +126,10 @@
     'button.back{color:#f3eee2;background:none;border:1px solid #3a3f44}',
     'button.back:hover{border-color:#bf252d}',
     'button.skip{margin-right:auto;color:#aaa59b;background:none;border:none;padding:7px 4px;text-decoration:underline}',
+    // Owner 11-12: a second Skip, always in the window's bottom-right corner while a card with Skip shows.
+    'button.skip-corner{position:absolute;right:16px;bottom:16px;min-height:44px;padding:10px 20px;pointer-events:auto;',
+    'color:#f3eee2;background:#202323;border:1px solid #762025;box-shadow:0 8px 24px rgba(0,0,0,.6)}',
+    'button.skip-corner:hover{border-color:#f0383f}',
   ].join('');
 
   var active = null; // { payload, host, layer, svg, card, timer, started, decided, alternate, onView }
@@ -188,6 +192,23 @@
     return node;
   }
 
+  /** Owner 11-12: the corner Skip - the same press as the card's own Skip button (null when the step has none). */
+  function buildCornerSkip(payload) {
+    var buttons = payload.buttons || [];
+    for (var i = 0; i < buttons.length; i += 1) {
+      if (buttons[i].id !== 'skip') continue;
+      var node = el('button', 'skip-corner', buttons[i].label);
+      node.type = 'button';
+      node.addEventListener('click', function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        emit('skip', payload.step);
+      });
+      return node;
+    }
+    return null;
+  }
+
   function buildCard(payload, body) {
     var card = el('div', payload.compact ? 'card compact' : 'card');
     card.setAttribute('role', 'dialog');
@@ -246,6 +267,8 @@
     if (!a.card) {
       a.card = buildCard(payload, a.alternate ? payload.alternate.body : payload.body);
       a.layer.appendChild(a.card);
+      a.corner = buildCornerSkip(payload);
+      if (a.corner) a.layer.appendChild(a.corner);
     }
     var vw = window.innerWidth;
     var vh = window.innerHeight;
@@ -266,6 +289,29 @@
     a.card.style.left = pos.x + 'px';
     a.card.style.top = pos.y + 'px';
     var cardRect = { x: pos.x, y: pos.y, width: cb.width || 560, height: cb.height || 200 };
+    if (a.corner) {
+      // Same rule as the client walkthrough (game/clientTour.ts cornerSkipPlace): never over an arrow target, a
+      // kept-clear site element or the card; lifted above what it would overlap, 12 px gap; no room: the corner.
+      var kb = a.corner.getBoundingClientRect();
+      var kw = kb.width || 190;
+      var kh = kb.height || 44;
+      var clearOf = keepClear.concat([cardRect]);
+      var kx = vw - 16 - kw;
+      var bottom = 16;
+      for (var pass = 0; pass <= clearOf.length; pass += 1) {
+        var ky = vh - bottom - kh;
+        var top = Infinity;
+        for (var h = 0; h < clearOf.length; h += 1) {
+          var r = clearOf[h];
+          if (r.x - 12 < kx + kw && r.x + r.width + 12 > kx && r.y - 12 < ky + kh && r.y + r.height + 12 > ky) top = Math.min(top, r.y);
+        }
+        if (top === Infinity) break;
+        var lifted = vh - top + 12;
+        if (lifted + kh > vh - 8) { bottom = 16; break; }
+        bottom = lifted;
+      }
+      a.corner.style.bottom = bottom + 'px';
+    }
     while (a.svg.firstChild) a.svg.removeChild(a.svg.firstChild);
     for (var k = 0; k < found.length; k += 1) {
       var t = found[k];

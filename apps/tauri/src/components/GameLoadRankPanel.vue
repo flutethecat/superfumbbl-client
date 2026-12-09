@@ -33,7 +33,7 @@ import { t } from '../i18n';
 const props = defineProps<{ panel: RankPanelState | null; covering?: boolean }>();
 
 /** The in-game top HUD band the bar must clear (SpectateView: coach corner panels, scoreboard, turn timer). */
-const HUD_SELECTOR = '.coach-panel, .hud-center, .turn-timer';
+const HUD_SELECTOR = '.coach-panel, .hud-center';
 
 const layer = ref<HTMLElement | null>(null);
 const bannerHost = ref<HTMLElement | null>(null);

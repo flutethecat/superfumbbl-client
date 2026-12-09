@@ -164,7 +164,7 @@ export function measureHudTopDom(
       id,
     }));
   }
-  for (const [id, selector] of [['scoreboard', '.hud-center.scoreboard'], ['timer', '.turn-timer']] as const) {
+  for (const [id, selector] of [['scoreboard', '.hud-center.scoreboard']] as const) {
     const el = host.querySelector<HTMLElement>(selector);
     if (!el || !el.getClientRects().length) continue;
     elements.push(el);

@@ -14,6 +14,9 @@
 //!
 //! JNLP with the guard off: a double-clicked game link is not forwarded to a running window; it starts a new client
 //! that joins through the cold-start argv path. The Settings disclaimer says so; no behaviour change.
+//!
+//! Mobile (Android / iOS): no single-instance plugin and no second window; only the command's stub is live.
+#![cfg_attr(mobile, allow(dead_code, unused_imports))]
 
 use std::path::{Path, PathBuf};
 
@@ -81,6 +84,24 @@ pub const FORCED_HINT: &str = "Single-instance mode is forced by the environment
 /// FUMBBL_SINGLE_INSTANCE forces the guard, since the child would only forward to this window and exit).
 #[tauri::command]
 pub fn launch_second_instance(app: tauri::AppHandle, probe: Option<bool>) -> Result<bool, String> {
+    #[cfg(desktop)]
+    {
+        launch_desktop(app, probe)
+    }
+    // Mobile: one app instance per device; the probe answers "cannot start" so the page hides the row.
+    #[cfg(mobile)]
+    {
+        let _ = app;
+        if probe.unwrap_or(false) {
+            Ok(false)
+        } else {
+            Err("A second client window is not available on this platform.".into())
+        }
+    }
+}
+
+#[cfg(desktop)]
+fn launch_desktop(app: tauri::AppHandle, probe: Option<bool>) -> Result<bool, String> {
     if probe.unwrap_or(false) {
         return Ok(!force_env_set());
     }

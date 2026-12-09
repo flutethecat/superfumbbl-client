@@ -1,3 +1,4 @@
+import { versionName } from '../platform';
 import { ref } from 'vue';
 import { parseVersion } from './updateCheck';
 
@@ -29,7 +30,7 @@ export async function updateHintAfterReport(appVersion: string): Promise<string 
   try { await checker?.(); } catch { /* the check logs its own failures */ }
   const version = updateAvailableVersion.value;
   if (!version || !isNewerVersion(version, appVersion)) return null;
-  return `Thanks for the report. Super FUMBBL ${version} is available (you are on ${appVersion}) and may already fix this: update from the menu when your game is over.`;
+  return `Thanks for the report. Super FUMBBL ${versionName(version)} is available (you are on ${versionName(appVersion)}) and may already fix this: update from the menu when your game is over.`;
 }
 
 /**

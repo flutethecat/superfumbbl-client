@@ -78,7 +78,7 @@
 //! download is in flight or completing), on app exit, and per download when its watcher gives up (the WebView2 download
 //! is cancelled first). Off-site hand-offs to the system browser are rate-limited (EXTERNAL_OPEN_LIMIT).
 
-#![cfg_attr(not(feature = "fumbbl-home"), allow(dead_code))]
+#![cfg_attr(not(fumbbl_home), allow(dead_code))]
 
 use serde::Deserialize;
 use std::collections::VecDeque;
@@ -101,7 +101,7 @@ pub const BOUNCE_LIMIT: usize = 3;
 pub const BOUNCE_WINDOW: Duration = Duration::from_secs(10);
 
 /// True when the live Home pane is compiled into this shell.
-pub const AVAILABLE: bool = cfg!(feature = "fumbbl-home");
+pub const AVAILABLE: bool = cfg!(fumbbl_home);
 
 
 /// A URL the Home webview may load: https, a fumbbl.com host (the domain itself or a subdomain), no userinfo, default
@@ -968,12 +968,12 @@ pub async fn fumbbl_home_show(
     retry: Option<bool>,
 ) -> Result<(), String> {
     caller_is_main(&webview)?;
-    #[cfg(feature = "fumbbl-home")]
+    #[cfg(fumbbl_home)]
     {
         let bounds = sanitize_bounds(bounds).ok_or("invalid Home pane bounds")?;
         live::show(&app, bounds, retry.unwrap_or(false))
     }
-    #[cfg(not(feature = "fumbbl-home"))]
+    #[cfg(not(fumbbl_home))]
     {
         let _ = (app, bounds, retry);
         Err("the Home pane is not available in this build".into())
@@ -984,12 +984,12 @@ pub async fn fumbbl_home_show(
 #[tauri::command]
 pub async fn fumbbl_home_hide(app: tauri::AppHandle, webview: tauri::Webview) -> Result<(), String> {
     caller_is_main(&webview)?;
-    #[cfg(feature = "fumbbl-home")]
+    #[cfg(fumbbl_home)]
     {
         live::hide(&app);
         Ok(())
     }
-    #[cfg(not(feature = "fumbbl-home"))]
+    #[cfg(not(fumbbl_home))]
     {
         let _ = app;
         Ok(())
@@ -1004,11 +1004,11 @@ pub async fn fumbbl_home_navigate(app: tauri::AppHandle, webview: tauri::Webview
     if !is_fumbbl_url(&parsed) || tour_navigation(&parsed) != TourNav::NotTour {
         return Err("only fumbbl.com pages can be opened in the Home pane".into());
     }
-    #[cfg(feature = "fumbbl-home")]
+    #[cfg(fumbbl_home)]
     {
         live::navigate(&app, parsed)
     }
-    #[cfg(not(feature = "fumbbl-home"))]
+    #[cfg(not(fumbbl_home))]
     {
         let _ = (app, parsed);
         Err("the Home pane is not available in this build".into())
@@ -1020,11 +1020,11 @@ pub async fn fumbbl_home_navigate(app: tauri::AppHandle, webview: tauri::Webview
 pub async fn fumbbl_home_tour(app: tauri::AppHandle, webview: tauri::Webview, call: String) -> Result<(), String> {
     caller_is_main(&webview)?;
     let (script, arms) = tour_script(&call)?;
-    #[cfg(feature = "fumbbl-home")]
+    #[cfg(fumbbl_home)]
     {
         live::tour_eval(&app, script, arms)
     }
-    #[cfg(not(feature = "fumbbl-home"))]
+    #[cfg(not(fumbbl_home))]
     {
         let _ = (app, script, arms);
         Err("the Home pane is not available in this build".into())
@@ -1039,11 +1039,11 @@ pub async fn fumbbl_home_set_zoom(app: tauri::AppHandle, webview: tauri::Webview
     caller_is_main(&webview)?;
     let min = if float == Some(true) { FLOAT_ZOOM_MIN } else { ZOOM_MIN };
     let factor = sanitize_zoom_from(factor, min).ok_or("invalid zoom factor")?;
-    #[cfg(feature = "fumbbl-home")]
+    #[cfg(fumbbl_home)]
     {
         live::set_zoom(&app, factor)
     }
-    #[cfg(not(feature = "fumbbl-home"))]
+    #[cfg(not(fumbbl_home))]
     {
         let _ = (app, factor);
         Err("the Home pane is not available in this build".into())
@@ -1059,11 +1059,11 @@ pub async fn fumbbl_home_set_filter(app: tauri::AppHandle, webview: tauri::Webvi
         Some(f) => Some(sanitize_filter(f).ok_or("invalid colorblind filter")?),
         None => None,
     };
-    #[cfg(feature = "fumbbl-home")]
+    #[cfg(fumbbl_home)]
     {
         live::set_filter(&app, filter)
     }
-    #[cfg(not(feature = "fumbbl-home"))]
+    #[cfg(not(fumbbl_home))]
     {
         let _ = (app, filter);
         Err("the Home pane is not available in this build".into())
@@ -1082,11 +1082,11 @@ pub async fn fumbbl_home_set_filter(app: tauri::AppHandle, webview: tauri::Webvi
 #[tauri::command]
 pub async fn fumbbl_home_park(app: tauri::AppHandle, webview: tauri::Webview) -> Result<(), String> {
     caller_is_main(&webview)?;
-    #[cfg(feature = "fumbbl-home")]
+    #[cfg(fumbbl_home)]
     {
         live::park(&app)
     }
-    #[cfg(not(feature = "fumbbl-home"))]
+    #[cfg(not(fumbbl_home))]
     {
         let _ = app;
         Ok(())
@@ -1101,11 +1101,11 @@ pub async fn fumbbl_home_park(app: tauri::AppHandle, webview: tauri::Webview) ->
 pub async fn fumbbl_home_focus_region(app: tauri::AppHandle, webview: tauri::Webview, mode: String) -> Result<FocusReport, String> {
     caller_is_main(&webview)?;
     let script = focus_script(&mode).ok_or("unknown focus mode")?;
-    #[cfg(feature = "fumbbl-home")]
+    #[cfg(fumbbl_home)]
     {
         Ok(live::focus(&app, &mode, script))
     }
-    #[cfg(not(feature = "fumbbl-home"))]
+    #[cfg(not(fumbbl_home))]
     {
         let _ = (app, script);
         Ok(FocusReport::because("loading"))
@@ -1119,11 +1119,11 @@ pub async fn fumbbl_home_focus_region(app: tauri::AppHandle, webview: tauri::Web
 pub async fn fumbbl_home_history(app: tauri::AppHandle, webview: tauri::Webview, direction: String) -> Result<(), String> {
     caller_is_main(&webview)?;
     let script = history_script(&direction)?;
-    #[cfg(feature = "fumbbl-home")]
+    #[cfg(fumbbl_home)]
     {
         live::history(&app, script)
     }
-    #[cfg(not(feature = "fumbbl-home"))]
+    #[cfg(not(fumbbl_home))]
     {
         let _ = (app, script);
         Err("the Home pane is not available in this build".into())
@@ -1137,11 +1137,11 @@ pub async fn fumbbl_home_history(app: tauri::AppHandle, webview: tauri::Webview,
 #[tauri::command]
 pub async fn fumbbl_home_queue_watch(app: tauri::AppHandle, webview: tauri::Webview) -> Result<JoinReport, String> {
     caller_is_main(&webview)?;
-    #[cfg(feature = "fumbbl-home")]
+    #[cfg(fumbbl_home)]
     {
         live::join_report(&app).ok_or_else(|| JOIN_NO_ANSWER.to_string())
     }
-    #[cfg(not(feature = "fumbbl-home"))]
+    #[cfg(not(fumbbl_home))]
     {
         let _ = app;
         Err(JOIN_NO_ANSWER.to_string())
@@ -1159,10 +1159,10 @@ fn caller_is_main(webview: &tauri::Webview) -> Result<(), String> {
     }
 }
 
-#[cfg(feature = "fumbbl-home")]
+#[cfg(fumbbl_home)]
 pub use live::{on_exit, on_page_load};
 
-#[cfg(feature = "fumbbl-home")]
+#[cfg(fumbbl_home)]
 mod live {
     use super::*;
     use std::sync::Mutex;

@@ -94,6 +94,7 @@ import { usePaneSearch } from '../game/usePaneSearch';
 import { createPaneFollower, paneAtBottom } from '../game/paneFollow';
 import { bindBallOutCue, modernScatterCue, modernThrowOrigin } from '../game/ballOutView';
 import CoachCornerCounts from '../components/CoachCornerCounts.vue';
+import CoachClockTag from '../components/CoachClockTag.vue';
 import { teamBoxCounts } from '../game/dugoutCounts';
 import { mySideFrom, rightSideTeam, sideSlots } from '../game/viewSides';
 import QuickBarButton from '../components/QuickBarButton.vue';
@@ -118,8 +119,11 @@ import { deferredSwitchClick, deferredSwitchFollowUpFresh, deferredSwitchStillVa
 import ConfirmActionButton from '../components/ConfirmActionButton.vue';
 import ActionCenter from '../components/ActionCenter.vue';
 import TouchQuickMenu, { type TouchQuickItem } from '../components/TouchQuickMenu.vue';
+import { touchQuickPlacement } from '../game/touchQuickPlacement';
 import { actionCenterMode, touchEndControl } from '../game/actionCenterModel';
 import { touchModeActive } from '../game/touchModeRuntime';
+import { touchLogDock, touchLogDockLinesHeight, touchLogDockStyle, type DockRect } from '../game/touchLogDock';
+import { isMobile } from '../platform';
 import { createFireballHoverHandler, watchFireballPickSeed } from '../game/fireballPickSeed';
 import { opponentTapDeclares, secondTapCommits, touchCancelPreStep, touchCancelVisible, touchMoveRollFree, type TouchMoveRisk } from '../game/touchCancel';
 import { createTouchStageHolder, touchStageContext, touchStageKey, type TouchStage } from '../game/touchStage';
@@ -1201,6 +1205,7 @@ const chatUnread = computed(() => gameStore.spectatorReview.value.chatUnread);
 /** On replay load, keep the default Log clear of the transport. A coach's persisted Log position wins. */
 function dodgeDefaultLogFromReplayControls(): void {
   if ((props.mode !== 'replay' && !gameStore.spectatorReview.value.active) || settings.logPos || panelCollapsed.value) return;
+  if (touchModeActive.value) return; // docked: the dock itself keeps clear of the transport (touchLogDock obstacles)
   const panel = panelEl.value;
   const host = pitchHost.value;
   const controls = host?.querySelector('.replay-controls') as HTMLElement | null;
@@ -1258,8 +1263,137 @@ function logDisplaySize(size: { w: number; h: number }): { w: number; h: number 
   const maxH = vp ? Math.round(vp.height * 0.9) : size.h * 2;
   return { w: Math.min(size.w * 2, maxW), h: Math.min(size.h * 2, maxH) };
 }
+// Owner 11-13 (tablet run) + touch spec section 8: in touch mode the Log / Chat pane is DOCKED in the bottom corner
+// (game/touchLogDock.ts) - collapsed by default, expanding upward, sized from the pitch area, lifted above the action
+// center when it would reach under it. The stored floating position and size (settings.logPos / logSize) are neither
+// used nor written while it is docked, so the desktop layout is untouched by a session on a tablet.
+const touchDockHost = ref<{ width: number; height: number } | null>(null);
+/** What the docked pane must not cover (review 11-13): the action center and the replay transport. */
+const TOUCH_DOCK_OBSTACLES = ['.action-center', '.replay-controls'];
+const touchDockObstacles = ref<DockRect[]>([]);
+const touchDockStrip = ref({ width: 0, height: 0 });
+/** The open pane's height for four lines of log text (owner 11-13): the tab strip, the pane's borders, the log text's
+ *  padding and four of its lines. Null only until the first measurement (the dock uses its own default until then). */
+const touchDockLinesHeight = ref<number | null>(null);
+/** A hidden element with the log text's exact style (template: .touch-dock-probe), so its line height and padding can
+ *  be read whichever tab is showing. */
+const touchDockProbe = ref<HTMLElement | null>(null);
+let touchDockObserver: ResizeObserver | null = null;
+/** Review 11-13: an obstacle that MOVES without resizing (the replay transport dragged, or re-placed by its own
+ *  default-position code) changes its inline style, which a ResizeObserver never reports. */
+let touchDockMoveObserver: MutationObserver | null = null;
+let touchDockObserved: Element[] = [];
+function measureTouchDock(): void {
+  const host = pitchHost.value;
+  if (!host || !touchModeActive.value) return;
+  const hostRect = host.getBoundingClientRect();
+  const next = { width: Math.round(host.clientWidth), height: Math.round(host.clientHeight) };
+  if (!touchDockHost.value || touchDockHost.value.width !== next.width || touchDockHost.value.height !== next.height) touchDockHost.value = next;
+  const found = TOUCH_DOCK_OBSTACLES.map((selector) => host.querySelector(selector)).filter((el): el is Element => !!el);
+  if (found.length !== touchDockObserved.length || found.some((el, n) => el !== touchDockObserved[n])) {
+    for (const el of touchDockObserved) touchDockObserver?.unobserve(el);
+    touchDockMoveObserver?.disconnect();
+    for (const el of found) {
+      touchDockObserver?.observe(el);
+      touchDockMoveObserver?.observe(el, { attributes: true, attributeFilter: ['style', 'class'] });
+    }
+    touchDockObserved = found;
+  }
+  const rects: DockRect[] = [];
+  for (const el of found) {
+    const box = el.getBoundingClientRect();
+    if (box.width > 0 && box.height > 0) rects.push({ left: Math.round(box.left - hostRect.left), top: Math.round(box.top - hostRect.top), width: Math.round(box.width), height: Math.round(box.height) });
+  }
+  const was = touchDockObstacles.value;
+  if (was.length !== rects.length || rects.some((r, n) => r.left !== was[n]!.left || r.top !== was[n]!.top || r.width !== was[n]!.width || r.height !== was[n]!.height)) {
+    touchDockObstacles.value = rects;
+  }
+  const panel = panelEl.value;
+  if (panel && panelCollapsed.value) {
+    const strip = { width: Math.round(panel.offsetWidth), height: Math.round(panel.offsetHeight) };
+    if (strip.width !== touchDockStrip.value.width || strip.height !== touchDockStrip.value.height) touchDockStrip.value = strip;
+  }
+  // Four lines of log text (owner 11-13). Review 11-13, third pass: subtracting the showing content from the pane
+  // depended on the tab, the settings row, a popped-out chat and the pane's own squeezed height. The target is now
+  // built from two things that depend on none of those: the tab strip's own height plus the pane's borders, and the
+  // log text's line height and padding read from a hidden probe that carries the log's exact style on every tab,
+  // collapsed or open. The pane keeps that height whatever tab or row is showing.
+  const probe = touchDockProbe.value;
+  const tabs = panel?.querySelector<HTMLElement>(':scope > nav.tabs') ?? null;
+  if (panel && probe && tabs && tabs.offsetHeight > 0) {
+    const css = getComputedStyle(probe);
+    const line = parseFloat(css.lineHeight) || (parseFloat(css.fontSize) || 12) * 1.45;
+    const padding = (parseFloat(css.paddingTop) || 0) + (parseFloat(css.paddingBottom) || 0);
+    const borders = Math.max(0, panel.offsetHeight - panel.clientHeight);
+    const lines = touchLogDockLinesHeight(tabs.offsetHeight + borders, line, padding);
+    if (lines !== touchDockLinesHeight.value) touchDockLinesHeight.value = lines;
+  }
+}
+onMounted(() => {
+  if (typeof ResizeObserver === 'function') {
+    touchDockObserver = new ResizeObserver(() => measureTouchDock());
+    if (pitchHost.value) touchDockObserver.observe(pitchHost.value);
+  }
+  if (typeof MutationObserver === 'function') touchDockMoveObserver = new MutationObserver(() => measureTouchDock());
+  // The action center comes and goes with the turn, the selection and its own menus: measure again after each render
+  // that could have changed it. (Its own size changes reach the observer above.)
+  watch(
+    () => [touchModeActive.value, panelCollapsed.value, panelTab.value, actionCenterModeNow.value, actionCenterRows.value.length, !!touchOverrideRows.value, props.mode, gameStore.spectatorReview.value.active, settings.logFontSize, settings.logFont, panelSettingsOpen.value, settings.uiTextSize, settings.uiFont, settings.uiStyle, settings.chatStyle, settings.chatDockRosterTab],
+    () => { void nextTick(measureTouchDock); },
+    { flush: 'post', immediate: true },
+  );
+});
+onBeforeUnmount(() => {
+  touchDockObserver?.disconnect();
+  touchDockObserver = null;
+  touchDockMoveObserver?.disconnect();
+  touchDockMoveObserver = null;
+  touchDockObserved = [];
+});
+// Spec: collapsed by default in touch mode. Entering touch mode (at mount, or Auto following the device) collapses it
+// once; the coach's own expand / collapse stands after that. Review 11-13: the floating window's own state is put away
+// on entry and brought back on exit - a drag or resize in progress is ended first (it would write the docked geometry
+// into the stored position), the collapsed state is remembered, and on the way out the default anchor is captured
+// afresh from the floating layout rather than left as whatever the dock measured.
+let floatingPanelCollapsed: boolean | null = null;
+watch(touchModeActive, (on, was) => {
+  if (on) {
+    if (was !== undefined) { endPanelDrag(); cancelLogResize(); } // `was` is undefined on the mount pass: nothing can be in progress yet
+    floatingPanelCollapsed = panelCollapsed.value;
+    panelCollapsed.value = true;
+    return;
+  }
+  if (!was) return;
+  if (floatingPanelCollapsed !== null) panelCollapsed.value = floatingPanelCollapsed;
+  floatingPanelCollapsed = null;
+  if (!settings.logPos) {
+    panelAnchor.value = null; // back to the CSS default corner, then capture it as the floating anchor
+    void nextTick(() => {
+      if (touchModeActive.value || settings.logPos) return;
+      const el = panelEl.value;
+      if (el && !panelCollapsed.value) panelAnchor.value = { x: el.offsetLeft, y: el.offsetTop };
+      panelReanchorHandler?.();
+    });
+  }
+}, { immediate: true });
+
 const panelStyle = computed(() => {
   const style: Record<string, string> = { '--log-panel-opacity': String(settings.logOpacity) };
+  if (touchModeActive.value) {
+    return {
+      ...style,
+      ...touchLogDockStyle(touchLogDock({
+        host: touchDockHost.value ?? panelViewport.value,
+        obstacles: touchDockObstacles.value,
+        swapped: settings.bottomBarsSwapped,
+        enlarged: logExpanded.value,
+        collapsed: panelCollapsed.value,
+        collapsedWidth: touchDockStrip.value.width,
+        collapsedHeight: touchDockStrip.value.height,
+        linesHeight: touchDockLinesHeight.value ?? undefined,
+      })),
+    };
+  }
   // Owner: minimizing (▾) DOCKS the bar just to the RIGHT of the quick-action
   // buttons instead of leaving the floating strip wherever the window was.
   // Owner 2026-07-03: the config-bar moved under the top-left panel, so read its
@@ -1319,7 +1453,7 @@ const panelStyle = computed(() => {
 // the CSS default, let it lay out, then re-anchor. A user-dragged panel
 // (settings.logPos) keeps its position.
 watch(() => settings.bottomBarsSwapped, async () => {
-  if (settings.logPos) return;
+  if (settings.logPos || touchModeActive.value) return; // docked: the dock follows the swap itself; the floating anchor is captured on exit
   panelAnchor.value = null;
   await nextTick();
   if (panelEl.value && !panelCollapsed.value) {
@@ -1340,7 +1474,7 @@ const logTextStyle = computed(() => ({
 // the CSS fallback position applies.
 const topPanelBox = ref<{ left: number; bottom: number; width: number } | null>(null);
 // Owner 2026-07-05: the CENTER panel (scoreboard) left edge, host-relative — anchors
-// the floating turn-timer's default position (re-measured whenever the UI reflows).
+// what sits beside the scoreboard (re-measured whenever the UI reflows).
 const centerPanelBox = ref<{ left: number; top: number; center: number; bottom: number } | null>(null);
 // Keep the client-wide Sketch launcher immediately left of the quick bar on the same
 // bottom row. Both axes are measured so customized/resized layouts stay aligned.
@@ -1443,6 +1577,12 @@ let hudSyncRaf = 0;
 function scheduleHudTopClearance(): void {
   if (hudSyncRaf) return;
   hudSyncRaf = requestAnimationFrame(() => { hudSyncRaf = 0; syncHudTopClearance(); });
+}
+/** Owner 11-14 / review r29: the turn-clock tag moved the RES / OUT tab on its plate (CoachClockTag --edge-drop). No
+ *  HUD element changed size, so nothing else would refresh the pitch's top clearance or the panels' on-screen clamp. */
+function onEdgeTagLayout(): void {
+  scheduleHudTopClearance();
+  void nextTick(clampUiToViewport);
 }
 function observeHudElements(elements: HTMLElement[]): void {
   if (typeof ResizeObserver === 'undefined') return;
@@ -1719,7 +1859,7 @@ function clampUiToViewport() {
   // floating log-chat window (only when the user has DRAGGED it — settings.logPos;
   // the un-dragged panel is reanchored to the bottom-right by reanchorPanel).
   const panel = panelEl.value;
-  if (settings.logPos && panel) {
+  if (settings.logPos && panel && !touchModeActive.value) { // review 11-13: docked, the pane's box is the dock's, not the floating window's
     const parent = panel.offsetParent as HTMLElement | null;
     const viewport = { width: parent?.clientWidth ?? window.innerWidth, height: parent?.clientHeight ?? window.innerHeight };
     const size = { width: panel.getBoundingClientRect().width, height: panel.getBoundingClientRect().height };
@@ -2205,6 +2345,7 @@ function dockChat() {
 // (incl. right after a resize). Position persists in settings.logPos.
 let panelDrag: { startX: number; startY: number; origX: number; origY: number; grip: HTMLElement } | null = null;
 function startPanelDrag(event: PointerEvent) {
+  if (touchModeActive.value) return; // owner 11-13: docked in touch mode, not a floating window
   if ((event.target as HTMLElement).closest('button')) return; // tab buttons stay clickable
   const el = panelEl.value;
   if (!el) return;
@@ -2224,7 +2365,7 @@ function startPanelDrag(event: PointerEvent) {
   event.preventDefault();
 }
 function onPanelDrag(event: PointerEvent) {
-  if (!panelDrag) return;
+  if (!panelDrag || touchModeActive.value) return;
   const el = panelEl.value;
   const parent = el?.offsetParent as HTMLElement | null;
   const viewport = { width: parent?.clientWidth ?? window.innerWidth, height: parent?.clientHeight ?? window.innerHeight };
@@ -2252,7 +2393,7 @@ let logResize: {
 let cancelLogResizeCompletion: (() => void) | null = null;
 
 function startLogResize(event: PointerEvent) {
-  if (panelCollapsed.value) return;
+  if (panelCollapsed.value || touchModeActive.value) return;
   const el = panelEl.value;
   if (!el) return;
   cancelLogResize(false);
@@ -2280,7 +2421,7 @@ function startLogResize(event: PointerEvent) {
 function moveLogResize(event: PointerEvent) {
   const active = logResize;
   const el = panelEl.value;
-  if (!active || !el || event.pointerId !== active.pointerId) return;
+  if (!active || !el || event.pointerId !== active.pointerId || touchModeActive.value) return;
   const parent = el.offsetParent as HTMLElement | null;
   const maxWidth = Math.max(240, (parent?.clientWidth ?? window.innerWidth) * 0.8);
   const maxHeight = Math.max(88, (parent?.clientHeight ?? window.innerHeight) * 0.8);
@@ -2301,7 +2442,7 @@ function finishLogResize() {
   }
   const el = panelEl.value;
   const origin = logResizeOrigin.value;
-  if (!el || !origin) { logResizeOrigin.value = null; return; }
+  if (!el || !origin || touchModeActive.value) { logResizeOrigin.value = null; return; }
   const parent = el.offsetParent as HTMLElement | null;
   const rect = el.getBoundingClientRect();
   settings.logPos = anchorPanelPosition(
@@ -12896,9 +13037,40 @@ function touchPreviewSquare(square: [number, number]): void {
   // After the tap's own pointer release (hover runs only with no pointer down).
   setTimeout(() => { renderer?.virtualPointer('hover', { square }); renderer?.onSquareHover?.(square); }, 0);
 }
+/** Android (review r1 finding 3): leaving touch mode there can happen with no action of the coach's (Auto follows the
+ *  posture), so nothing staged under touch may stay sendable by a single mouse / keyboard Confirm: on top of
+ *  touchLeave(), every unsent route, armed target and armed confirmation card is retired locally - the same local
+ *  clear a cancelled plan uses (clearO66Arms), nothing sent. Desktop keeps touchLeave() alone: there the switch is the
+ *  coach's own Settings change and a surviving route is redrawn as the visible mouse plan (touchPlanMountedView test). */
+function touchLeaveRetireUnsent(): void {
+  // Review r3: ONLY the coach's own unsent previews. clearO66Arms() is deliberately not used: its targeting reset
+  // (clearTtmTargetingSurface) turns the renderer's tile pick off, which also owns a SERVER square choice (Trickster,
+  // I'll Carry You, Raiding Party, Dump-Off, Safe Pair of Hands, Wizard) and the move-reach click surface. Nothing
+  // here touches a renderer surface the server drives: tile pick, player pick, push squares, dice, kick-off / touchback,
+  // setup, the selection and the action mode all stay as they are.
+  touchRetireArmedCard(); // the coach's armed confirmation card (Pass / Hand-off "throw it?"): never sent yet
+  if (o66PendingMove.value) { o66PendingMove.value = null; renderer?.setO66Path([]); }
+  o66PendingPass.value = null; o66PendingThrowKind.value = null; o66PendingPunt.value = null;
+  o66PendingHandOff.value = null; o66PendingFoul.value = null;
+  o66PendingGaze.value = null; gameStore.clearGazeVictim(); // the locally armed gaze victim, never the activation
+  o66PendingBlitzTarget.value = null; retireStoredBlitzRoute(); o66PendingBlock.value = null; // the stored quick-click route has ONE retirement
+  if (o66AggroStage.value && rootedBlitzReadyArmed.value) rootedBlitzReadyArmed.value = null; // as touch Cancel disarms it
+  o66AggroStage.value = null; o66PendingBlitzBlockKind.value = null; o66ExplicitBlockChoice.value = null;
+}
+// The ONE mode-switch path, whatever flipped it: the Settings control, or (Auto on Android, owner 11-12) the device
+// posture changing mid-game. Nothing here sends anything to the server or answers a dialog.
 watch(touchModeActive, (on) => {
   renderer?.setTouchMode(on);
-  if (!on) { touchLeave(); return; }
+  if (!on) {
+    touchLeave();
+    if (isMobile) touchLeaveRetireUnsent();
+    return;
+  }
+  // Android (posture-driven switch): an open right-click menu is dismissed the way Escape dismisses it (touch mode never
+  // shows it, and it must not come back stale at its old spot after a switch back). Desktop keeps it as before (review
+  // r3). Armed mouse targets (Block / Blitz, pass, punt, foul, gaze) stay set and become the plan through
+  // touchPreviews.dispatchKind()'s first-set fallback, so Confirm still finds them.
+  if (isMobile) ctxMenu.visible = false;
   // Round 5: switching touch on hands the path to the plan - a route plotted with the mouse becomes the preview.
   if (o66PendingMove.value) touchNotes.note('move');
   touchPublishPlan();
@@ -13034,28 +13206,52 @@ function touchCancel(): void {
   if (gameStore.foulChoiceHeld()) { gameStore.dismissFoulChoice(); return; }
   controllerCancel();
 }
-/** Touch mode quick menu (spec section 7): the quick bar's and the keyboard shortcuts' own handlers. */
+/** Touch mode quick menu (spec section 7; owner 11-14): the quick bar keeps its own buttons in touch mode, so the menu
+ *  holds only what has a keyboard shortcut and no quick-bar button. Each item runs that shortcut's own handler. */
 const touchQuickItems = computed<TouchQuickItem[]>(() => [
-  { id: 'tackleZones', label: $t('hud.touch.tackleZones'), active: tackleZonesActive.value },
-  { id: 'roster', label: $t('hud.touch.roster'), active: rosterPopoutOpen.value },
-  { id: 'gameMenu', label: $t('hud.touch.gameMenu'), active: ui.gameMenuOpen },
   { id: 'flipPitch', label: $t('hud.touch.flipPitch'), active: settings.pitchFlipped },
   { id: 'enlargeLog', label: $t('hud.touch.enlargeLog'), active: logExpanded.value },
-  { id: 'autoDirector', label: settings.autoDirector ? $t('hud.configBar.autoDirectorOnAuto') : $t('hud.configBar.autoDirectorOffCalm'), active: settings.autoDirector },
-  { id: 'report', label: $t('hud.configBar.report') },
 ]);
 function runTouchQuickItem(id: string): void {
   switch (id) {
-    case 'tackleZones': cycleTackleZones(); return;
-    case 'roster': quickToggleRoster(); return;
-    case 'gameMenu': quickToggleGameMenu(); return;
     case 'flipPitch': settings.pitchFlipped = !settings.pitchFlipped; return; // = the F shortcut (togglePitchFlip)
     case 'enlargeLog': logExpanded.value = !logExpanded.value; if (logExpanded.value) panelCollapsed.value = false; return; // = L
-    case 'autoDirector': toggleAutoDirector(); return;
-    case 'report': quickOpenReport(); return;
     default: return;
   }
 }
+/** The menu button lives on the quick bar; its list opens above it, on the side of the screen the button is on. */
+const touchQuickOpen = ref(false);
+const touchQuickToggle = ref<InstanceType<typeof QuickBarButton> | null>(null);
+const touchQuickStyle = ref<Record<string, string>>({});
+function placeTouchQuick(): void {
+  const host = pitchHost.value;
+  const button = (touchQuickToggle.value?.$el ?? null) as HTMLElement | null;
+  const list = host?.querySelector<HTMLElement>('[data-testid="touch-quick-panel"]') ?? null;
+  if (!host || !button || !list) { touchQuickOpen.value = false; return; }
+  const h = host.getBoundingClientRect();
+  const b = button.getBoundingClientRect();
+  // The match-controls row (Pause / Live / spectators / logo) hangs above the bar: the list opens above it, not over it.
+  const row = host.querySelector<HTMLElement>('.config-bar .quick-match-controls')?.getBoundingClientRect();
+  const rowAbove = row && row.width > 0 && row.bottom <= b.top + 1 ? row.top : b.top;
+  touchQuickStyle.value = touchQuickPlacement(
+    { width: h.width, height: h.height },
+    { left: b.left - h.left, top: b.top - h.top, width: b.width, height: b.height },
+    { width: list.offsetWidth, height: list.offsetHeight },
+    rowAbove - h.top,
+  );
+}
+function toggleTouchQuick(): void {
+  touchQuickOpen.value = !touchQuickOpen.value;
+  // Placed once the list is in the tree (its size decides up or down); hidden off-screen for that one frame.
+  if (touchQuickOpen.value) { touchQuickStyle.value = { left: '-9999px', top: '0px' }; void nextTick(placeTouchQuick); }
+}
+// The list is placed for the layout it opened in: anything that moves the bar or resizes the view closes it.
+function closeTouchQuick(): void { touchQuickOpen.value = false; }
+watch(() => [settings.uiCustomize, settings.uiLayout['config-bar'], settings.bottomBarsSwapped, panelScaleResizeActive['config-bar'],
+  settings.touchButtonSize, settings.uiTextSize, settings.uiFont, settings.language, ui.settingsOpen], closeTouchQuick, { deep: true });
+onMounted(() => window.addEventListener('resize', closeTouchQuick));
+onBeforeUnmount(() => window.removeEventListener('resize', closeTouchQuick));
+watch(touchModeActive, (on) => { if (!on) touchQuickOpen.value = false; });
 /** Player card call (owner round 2): pad Y = the crosshair player; key P = the hovered player, else the selected one.
  *  Calling it again for the same player closes it. */
 function onPlayerCardCall(source: InputSource): void {
@@ -13769,13 +13965,13 @@ onMounted(async () => {
   if (panelEl.value) {
     // B9-17: capture the initial (CSS bottom-anchored) position as a top anchor
     // BEFORE any resize can happen, so the SE resize handle behaves normally.
-    if (!settings.logPos) {
+    if (!settings.logPos && !touchModeActive.value) { // docked at mount: the anchor is captured when touch mode is left
       panelAnchor.value = { x: panelEl.value.offsetLeft, y: panelEl.value.offsetTop };
     }
     let sawInitial = false;
     panelResizeObserver = new ResizeObserver(() => {
       const el = panelEl.value;
-      if (!el || panelCollapsed.value || panelDrag || logExpanded.value) return; // owner 10-02: the L-doubled size is never persisted
+      if (!el || panelCollapsed.value || panelDrag || logExpanded.value || touchModeActive.value) return; // owner 10-02: the L-doubled size is never persisted; 11-13: nor the touch dock's
       if (!sawInitial) {
         sawInitial = true;
         return;
@@ -13801,6 +13997,7 @@ onMounted(async () => {
       const pw = parent ? parent.clientWidth : window.innerWidth;
       const ph = parent ? parent.clientHeight : window.innerHeight;
       panelViewport.value = { width: pw, height: ph };
+      if (touchModeActive.value) return; // review 11-13: docked - the floating anchor and stored position are left alone
       if (panelCollapsed.value) return; // collapsed → docked to the config-bar, nothing to track
       if (settings.logPos) {
         if (!hasEdgeAnchor(settings.logPos)) settings.logPos = anchorPanelPosition(
@@ -15545,7 +15742,6 @@ onMounted(async () => {
       !!gameStore.state.kickPlacement, // the kick-off aim card moves below the badge
       settings.uiTextSize, // Astra P2-4: text size / font reflow the plates (the ResizeObserver also catches it)
       settings.uiFont,
-      timerPos.value,
       homePrayers.value.length,
       awayPrayers.value.length,
     ] as const,
@@ -16521,6 +16717,14 @@ function panelFor(side: 'home' | 'away') {
 
 const homePanel = computed(() => panelFor('home'));
 const awayPanel = computed(() => panelFor('away'));
+/** Owner 11-14: the compact scoreboard's one turn pill: the active team's turn in its colour; between turns the
+ *  later turn number, shaded (neither team's turn). */
+const singleTurn = computed(() => {
+  const home = homePanel.value; const away = awayPanel.value;
+  const side: 'home' | 'away' = away?.playing && !home?.playing ? 'away' : home?.playing ? 'home' : (away?.turnNr ?? 0) > (home?.turnNr ?? 0) ? 'away' : 'home';
+  const panel = side === 'home' ? home : away;
+  return { side, active: !!panel?.playing, nr: panel?.turnNr ?? 0, coach: panel?.coach ?? $t(side === 'home' ? 'hud.uiPanel.home' : 'hud.uiPanel.away') };
+});
 // Owner 10-06: the coach-corner "N RES / N OUT" tabs — the dugout box membership rules (game/dugoutCounts.ts).
 // Owner 10-10: a player held on the pitch for his injury presentation is counted with the same rule the renderer draws by.
 const homeBoxCounts = computed(() => teamBoxCounts(gameStore.game.value, 'home', gameStore.state.injuryTokenHolds));
@@ -17676,43 +17880,6 @@ function cancelEndActivation() {
   rearmO66MovementSurface(); // Astra 10-10: Go back re-arms from state; it never relies on nothing having been cleared
 }
 
-// owner 2026-07-03 r6: the turn timer is a FLOATING, movable element. Default
-// position is offset to the LEFT of the (centred) scoreboard; a drag persists
-// in a local ref for the session.
-const timerPos = ref<{ x: number; y: number } | null>(null);
-const timerStyle = computed<Record<string, string>>(() => {
-  if (timerPos.value) return { left: `${timerPos.value.x}px`, top: `${timerPos.value.y}px`, transform: 'none' };
-  // Owner 2026-07-05: DEFAULT — sit just LEFT of the center (scoreboard) panel's left
-  // edge, re-anchored whenever the UI reflows (measureTopPanel). translateX(-100%)
-  // right-aligns the timer to that point so its width is irrelevant.
-  // Owner 2026-07-07: FLAT mode pins the whole HUD to the very top as a thin line,
-  // so the timer hugs the top edge (top:2) too, just left of the scoreboard.
-  const cb = centerPanelBox.value;
-  const topPx = settings.flatRender ? 2 : Math.max(8, cb ? Math.round(cb.top) : 8);
-  if (cb) return { left: `${Math.round(cb.left - 10)}px`, top: `${topPx}px`, transform: 'translateX(-100%)' };
-  return { left: 'calc(50% - 237px)', top: `${topPx}px`, transform: 'none' }; // pre-measure fallback
-});
-function startTimerDrag(event: PointerEvent) {
-  if ((event.target as HTMLElement).closest('button')) return; // Call time-out stays clickable
-  const el = event.currentTarget as HTMLElement;
-  const host = pitchHost.value;
-  if (!host) return;
-  event.preventDefault();
-  const rect = el.getBoundingClientRect();
-  const hostRect = host.getBoundingClientRect();
-  const dx = event.clientX - rect.left;
-  const dy = event.clientY - rect.top;
-  const releaseHudClearance = holdHudClearance(); // Astra P2-2: the camera does not chase the dragged timer
-  const move = (ev: PointerEvent) => {
-    timerPos.value = {
-      x: Math.max(0, Math.min(ev.clientX - hostRect.left - dx, hostRect.width - rect.width)),
-      y: Math.max(0, Math.min(ev.clientY - hostRect.top - dy, hostRect.height - rect.height)),
-    };
-  };
-  window.addEventListener('pointermove', move);
-  hudDragEnds.bind(el, event.pointerId, () => { window.removeEventListener('pointermove', move); releaseHudClearance(); });
-}
-
 function sendChat() {
   if (reviewChatHidden.value) return;
   const text = chatInput.value.trim();
@@ -18147,6 +18314,9 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
             :title="cs.panel.playing ? $t('hud.coachPanel.thisCoachIsActivating') : $t('hud.coachPanel.thisCoachIsWaiting')">
             <span class="active-label"><span><DisplayCaps :text="$t('hud.coachPanel.current')" /></span><span><DisplayCaps :text="$t('hud.coachPanel.player')" /></span></span>
           </div>
+          <!-- Owner 11-14: the turn clock, a tag under Current Player on the active coach's panel. -->
+          <CoachClockTag v-if="hud && !gameOver && cs.panel.playing" :side="cs.slot === 'left' ? 'home' : 'away'" :clock="turnClock" :timeout-enforced="hud.timeoutEnforced"
+            :call-offered="hud.timeoutPossible" :call-enabled="gameStore.isPlaying.value && !gameStore.myTurn.value" :call-pending="timeoutCalled" @call="onCallTimeout" @layout="onEdgeTagLayout" />
           <div v-if="cs.prayers.length" class="prayer-tag" role="list" :aria-label="$t('hud.coachPanel.prayersToNuffleIn')">
             <div v-for="pr in cs.prayers" :key="pr.name" class="prayer-tag-row" role="listitem" :title="pr.effect">
               <span class="prayer-tag-icon">{{ pr.icon }}</span><span class="prayer-tag-name">{{ sentenceCaseLine(pr.label) }}</span>
@@ -18186,6 +18356,9 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
             @click="endTurn()">{{ endTurnButtonText }}<PadGlyph name="View" class="end-turn-glyph" /></button>
           <span class="sb-cell sb-turn slot-right" :class="sbSlots.right" :data-active="sbRightPanel?.playing ?? false"
             :title="$t('hud.uiPanel.p0TurnP1', { p0: sbRightPanel?.coach ?? (sbSlots.right === 'home' ? $t('hud.uiPanel.home') : $t('hud.uiPanel.away')), p1: sbRightPanel?.turnNr ?? 0 })">{{ $t('hud.uiPanel.turnP0', { p0: sbRightPanel?.turnNr ?? 0 }) }}</span>
+          <!-- Owner 11-14: the compact (narrow portrait) scoreboard shows ONE turn pill, in the active team's colour. -->
+          <span class="sb-cell sb-turn single" :class="singleTurn.side" :data-active="singleTurn.active"
+            :title="$t('hud.uiPanel.p0TurnP1', { p0: singleTurn.coach, p1: singleTurn.nr })">{{ $t('hud.uiPanel.turnP0', { p0: singleTurn.nr }) }}</span>
           <!-- Owner 10-13: pitch flip badge, hangs under the scoreboard (moves/scales with it); counted by the HUD clearance. -->
           <span v-if="settings.pitchFlipped" class="pitch-flip-badge" data-panel-overhang
             :title="$t('hud.uiPanel.thePitchViewIs')"
@@ -18204,30 +18377,9 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
         <div v-if="gameStore.state.opponentReviewingDice" class="opp-reviewing-dice">
           <span class="ord-dot"></span>{{ $t('hud.opponentReviewingDice') }}
         </div>
-        <div v-if="hud" class="turn-timer" :class="{ 'flat-hud': settings.flatRender }" :data-timeout="hud.timeoutEnforced" :style="timerStyle"
-          :title="$t('hud.dragToMove')" @pointerdown="startTimerDrag">
-          <template v-if="gameOver">🏁 {{ endGamePhaseLabel }}</template>
-          <template v-else-if="hud.timeoutEnforced">{{ $t('hud.timeOut') }}</template>
-          <template v-else>⏳ {{ turnClock }}</template>
-          <button v-if="hud.timeoutPossible && !gameOver && !hud.timeoutEnforced && !timeoutCalled" class="call-timeout"
-            :disabled="!gameStore.isPlaying.value || gameStore.myTurn.value"
-            :title="gameStore.isPlaying.value && !gameStore.myTurn.value
-              ? $t('hud.forceATimeoutOn')
-              : $t('hud.onlyTheWaitingCoach')"
-            @click="onCallTimeout">
-            {{ $t('hud.callTimeOut') }}
-          </button>
-          <!-- #14b T-3 (Fives): caller-side honesty copy. Display-only — replaces the
-               button after the click until the server confirms via timeoutEnforced (then
-               the box shows TIME OUT). Only the waiting coach reaches this (button is
-               disabled for the active side + spectators, A-4). -->
-          <span v-else-if="timeoutCalled && !gameOver && !hud.timeoutEnforced" class="call-timeout-note">
-            {{ $t('hud.timeOutCalledOpponent') }}
-          </span>
-        </div>
         <!-- BB3-style config buttons (owner 2026-07-02); positioned under the
              top-left coach panel + matched to its width (owner 2026-07-03) -->
-        <nav class="config-bar ui-panel" :data-touch-hidden-quick="touchModeActive ? '' : undefined"
+        <nav class="config-bar ui-panel"
           :class="{ 'ui-customizing': settings.uiCustomize, 'ui-resizing': panelScaleResizeActive['config-bar'], 'bar-right': settings.bottomBarsSwapped, 'bar-left': !settings.bottomBarsSwapped, 'endgame-front': endGameFront }"
           :style="configBarStyle">
           <template v-if="settings.uiCustomize">
@@ -18256,6 +18408,10 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
             @click="quickToggleRoster()"><img class="quick-helmet" :src="helmetIconUrl" alt="" /></QuickBarButton>
           <QuickBarButton class="report-btn" data-tour="hud-report" data-quick-tip="report" :title="$t('hud.configBar.reportAnIssueSends')"
             @click="quickOpenReport()"><span class="report-bug">🐞</span><span class="report-label">{{ $t('hud.configBar.report') }}</span></QuickBarButton>
+          <!-- Owner 11-14: in touch mode the quick bar keeps its buttons and carries the menu button too (it used to
+               float in the top corner); the list it opens holds what has a shortcut but no button here. -->
+          <QuickBarButton v-if="touchModeActive" ref="touchQuickToggle" disclosure :active="touchQuickOpen" class="icon-button touch-quick-btn" data-testid="touch-quick-toggle"
+            :title="$t('hud.touch.quickMenu')" :aria-label="$t('hud.touch.quickMenu')" @click="toggleTouchQuick()">☰</QuickBarButton>
           <div class="quick-brand-menu">
             <div class="quick-match-controls">
             <!-- Owner 10-21 / 10-22: connection signal-bars icon at the row's left end, beside the spectator controls, always
@@ -18360,10 +18516,11 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
              Prayers to Nuffle pitch pick (induceCatcherActive), so the pitch takes those presses. -->
         <div v-if="induceCatcherActive" class="induce-catcher" data-testid="induce-catcher" aria-hidden="true" />
         <div ref="panelEl" class="log-panel" :data-collapsed="panelCollapsed"
-          :class="{ 'endgame-front': endGameFront, 'over-inducements': chatRaisedOverInducements }"
+          :class="{ 'endgame-front': endGameFront, 'over-inducements': chatRaisedOverInducements, 'touch-docked': touchModeActive }"
           :data-swapped="settings.bottomBarsSwapped" :data-induce-open="inducePhaseOpen" :style="panelStyle"
           @mouseenter="onLogHover(true)" @mouseleave="onLogHover(false)"
           @pointerdown.capture="chatOverInduce.onPanelPointerDown" @focusin="chatOverInduce.onPanelFocusIn" @focusout="chatOverInduce.onPanelFocusOut">
+          <pre v-if="touchModeActive" ref="touchDockProbe" class="log touch-dock-probe" :style="logTextStyle" aria-hidden="true">X</pre>
           <span v-if="!panelCollapsed" class="log-resizer" data-tour="hud-log-resize" role="button" :aria-label="$t('hud.logPanel.resizeLogWindow')"
             :title="$t('hud.logPanel.resizeLogWindow')" @pointerdown="startLogResize">⤡</span>
           <!-- Owner 2026-07-03 r6f: stencil tabs — each tab is the stencil word in
@@ -18508,8 +18665,9 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
         <ConfirmActionButton v-if="o66PendingConfirmLabel && !settings.spectatorClean && !settings.hideConfirmBar && gameStore.isPlaying.value && !touchModeActive"
           class="confirm-move confirm-aggro" tone="aggressive" :label="o66PendingConfirmLabel"
           :shortcut-code="settings.confirmKey" @activate="confirmPlannerFromButton()" />
-        <!-- Touch mode (spec section 7): the corner quick menu replaces the quick bar's buttons and the keyboard shortcuts. -->
-        <TouchQuickMenu v-if="touchModeActive" :items="touchQuickItems" :button-px="settings.touchButtonSize" @pick="runTouchQuickItem" />
+        <!-- Touch mode (spec section 7; owner 11-14): the list the quick bar's menu button opens, placed above that button. -->
+        <TouchQuickMenu v-if="touchModeActive" :items="touchQuickItems" :open="touchQuickOpen" :button-px="settings.touchButtonSize" :style="touchQuickStyle"
+          @pick="runTouchQuickItem" @close="touchQuickOpen = false" />
         <!-- Touch mode (spec-touch-mode-2026-11-12 section 4): the action center replaces the floating menu and the Confirm bars. -->
         <ActionCenter v-if="actionCenterModeNow !== 'hidden' || (touchModeActive && !!touchOverrideRows)" :mode="actionCenterModeNow === 'hidden' ? 'inspect' : actionCenterModeNow" :rows="actionCenterRows" :show-back="!!touchMenuRows"
           :override="touchOverrideRows" :confirm-label="touchConfirmLabel" :can-cancel="touchCanCancel || (actionCenterModeNow === 'respond' && !!touchStage)"
@@ -21042,6 +21200,13 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
 .coach-panel { --coach-panel-drawn-scale: var(--coach-panel-base-scale, 1); }
 .coach-panel[data-playing='true'] { --coach-panel-drawn-scale: var(--coach-panel-active-scale, 1); }
 .coach-panel { --plate-text-scale: var(--panel-scale, var(--coach-panel-drawn-scale)); }
+/* The edge tags stack on one side of the active plate: Current Player (from 6px), the turn clock under it, RES / OUT
+   at the bottom (8px up). On a short plate the clock would reach the RES / OUT tab; the clock tag measures that and
+   sets --edge-drop on the plate (CoachClockTag.vue), which moves the tab down by exactly the shortfall. The plate's
+   own size never changes. */
+.coach-panel > .coach-corner-counts { bottom: calc(8px - var(--edge-drop, 0px)); }
+/* The Current Player tag's text size; the turn-clock tag under it (CoachClockTag.vue) places itself from it. */
+.coach-panel { --active-label-size: max(calc((var(--ui-min-text-size, 12px) + 2px) / var(--plate-text-scale, 1)), clamp(0.56rem, 0.95vw, 0.68rem)); }
 .hud-center.scoreboard {
   transform: translateX(-50%) scale(0.96);
   transform-origin: top center;
@@ -21169,6 +21334,7 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
   font-family: var(--font-display);
   /* Owner 10-08: larger label; the tag hugs its text (the old scaleX(0.8) squeeze left the box 25% wider than the
      words, which read as a dead margin on the outer side). */
+  /* The same size as --active-label-size (.coach-panel), which the turn-clock tag under this one places itself from. */
   font-size: max(calc((var(--ui-min-text-size, 12px) + 2px) / var(--plate-text-scale, 1)), clamp(0.56rem, 0.95vw, 0.68rem));
   font-weight: 900;
   letter-spacing: 0.01875em;
@@ -21381,6 +21547,7 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
   border-radius: 10px;
   border: 1px solid transparent;
 }
+.sb-turn.single { display: none; } /* owner 11-14: the compact portrait scoreboard only (styles/hud-portrait.css) */
 .sb-turn.home { background: var(--seat-home-deep); color: var(--seat-home-text); border-color: var(--seat-home-mid); }
 .sb-turn.away { background: var(--seat-away-deep); color: var(--seat-away-text); border-color: var(--seat-away-mid); }
 /* Owner 08-18: LIVE on-air badge — anchored to the HOME coach panel's right edge (child at
@@ -21467,60 +21634,6 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
 .scoreboard.flat-hud .sb-weather { font-size: max(var(--ui-min-primary-text-size, 16px), 1rem); }
 .scoreboard.flat-hud .sb-turn { font-size: max(var(--ui-min-text-size, 12px), 0.66rem); padding: 1px 6px; }
 .scoreboard.flat-hud .end-turn { margin-left: 4px; }
-.turn-timer.flat-hud { top: 2px; }
-/* owner 2026-07-03 r6: floating, movable timer (default left of the scoreboard).
-   Owner r6b: FIXED size — the box never resizes with the clock text / timeout
-   state (tabular-nums + a fixed width/height, centred). */
-.turn-timer {
-  position: absolute;
-  z-index: 13;
-  top: 10px;
-  cursor: move;
-  user-select: none;
-  box-sizing: border-box;
-  /* Owner 2026-08-25: enlarge the complete timer allocation by exactly 1.3x. */
-  width: 93.6px;
-  height: 27.3px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 3.9px;
-  font-size: max(var(--ui-min-primary-text-size, 16px), 1.066rem);
-  color: var(--ui-text);
-  background: #000b;
-  border: 1px solid var(--ui-border);
-  padding: 0 5.2px;
-  border-radius: 3.9px;
-  font-variant-numeric: tabular-nums;
-  overflow: hidden;
-  white-space: nowrap;
-}
-/* timeout only recolours — no size change */
-.turn-timer[data-timeout='true'] {
-  color: #ff3030;
-  font-weight: bold;
-}
-/* the Call time-out button (rare play state) can widen the box past the fixed
-   width, so it drops to auto width only then */
-.turn-timer:has(.call-timeout),
-.turn-timer:has(.call-timeout-note) { width: auto; }
-.call-timeout {
-  background: #3a1d1d;
-  color: #f0b0b0;
-  border: 1px solid #8a3a3a;
-  border-radius: 3px;
-  padding: 0.15rem 0.6rem;
-  font-size: max(var(--ui-min-text-size, 12px), 0.72rem);
-  cursor: pointer;
-}
-.call-timeout:disabled { opacity: 0.7; cursor: default; }
-/* #14b T-3: caller-side honesty copy — display-only, same rare-state widening as the
-   button (via the :has() rule above). */
-.call-timeout-note {
-  color: #f0b0b0;
-  font-size: max(var(--ui-min-text-size, 12px), 0.72rem);
-  white-space: nowrap;
-}
 .main {
   display: flex;
   flex: 1;
@@ -24483,6 +24596,20 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
   text-shadow: 0 3px 10px #000d, 0 0 22px #ffffff55;
   line-height: 1;
 }
+/* Owner 11-13 (tablet, portrait): the banner's lettering overflowed a narrow pitch. The banner row is a size
+   container, and below 900 px of width the crest, the gaps and the lettering scale with that width (cqw), capped at
+   their normal sizes; a name too long even then is cut with an ellipsis (one line each on the turnover banner, two on
+   the turn-start banner) so it can leave the fixed-height band neither sideways nor downwards. Wider than 900 px
+   (every desktop layout) nothing here applies. It follows the width live, so rotating the device re-fits it. */
+.turn-boundary-banner-slot { container-type: inline-size; }
+@container (max-width: 900px) {
+  .turnover-splash, .turnstart-splash { gap: min(26px, 3cqw); padding-left: 3cqw; padding-right: 3cqw; }
+  .turnover-logo { flex: none; width: min(84px, 14cqw); height: min(84px, 14cqw); }
+  .turnover-text { min-width: 0; max-width: calc(91cqw - min(84px, 14cqw)); }
+  .turnover-coach { max-width: 100%; font-size: max(var(--ui-min-text-size, 12px), min(1.5rem, 3.4cqw)); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; padding-bottom: 0.12em; }
+  .turnover-head { font-size: max(var(--ui-min-primary-text-size, 16px), min(3.2rem, 5.6cqw)); letter-spacing: 0.06em; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; padding-bottom: 0.12em; }
+  .turnstart-head { font-size: max(var(--ui-min-primary-text-size, 16px), min(3rem, 5cqw)); overflow-wrap: anywhere; text-wrap: balance; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; padding-bottom: 0.12em; }
+}
 
 /* B3-9: FUMBBL game browser dropdown */
 /* owner 2026-07-03 r6f Option A: the game browser is the PRIMARY game-entry,
@@ -25072,6 +25199,15 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
   bottom: 27px; /* owner 09-10: the default Log sits 27px off the bottom edge (the Quick bar is on the right in this layout) */
 }
 .log-panel .tabs { cursor: move; } /* B2-9: drag handle */
+/* Owner 11-13: docked in touch mode (game/touchLogDock.ts sets the corner and the size): no move or resize handles,
+   no floating-window size caps, and tap targets at the touch minimum. */
+.log-panel.touch-docked { max-width: none; max-height: none; min-width: 0; min-height: 0; }
+.log-panel.touch-docked .tabs { cursor: default; }
+.log-panel.touch-docked .drag-grip,
+.log-panel.touch-docked .log-resizer { display: none; }
+.log-panel.touch-docked .tabs button { min-height: 44px; }
+/* Never seen and never in the layout: only its computed line height and padding are read (measureTouchDock). */
+.log.touch-dock-probe { position: absolute; left: 0; top: 0; flex: none; height: auto; overflow: hidden; visibility: hidden; pointer-events: none; user-select: none; }
 /* B9-12: explicit floating-window drag grip so it's always grabbable, even after
    a resize when the tab buttons fill the bar. */
 .log-panel .drag-grip {
@@ -26634,6 +26770,7 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
 .pitch-host.hud-chrome .coach-panel > * { position: relative; z-index: 1; }
 .pitch-host.hud-chrome .coach-panel > .active-indicator { position: absolute; z-index: 1; } /* owner 09-14: the hud-chrome reset had undone the one-level lift over the prayer tag */
 .pitch-host.hud-chrome .coach-panel > .prayer-tag { position: absolute; z-index: 0; } /* owner 09-06: docks like the Current Player drawer, takes no panel space */
+.pitch-host.hud-chrome .coach-panel > .coach-clock { position: absolute; z-index: 0; } /* owner 11-14: the turn-clock tag hangs off the panel edge too */
 .pitch-host.hud-chrome .coach-panel > .coach-corner-counts { position: absolute; z-index: 0; } /* owner 10-06: the RES/OUT tab hangs off the panel edge */
 .pitch-host.hud-chrome .coach-panel::before {
   content: '';

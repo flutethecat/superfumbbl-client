@@ -1,6 +1,7 @@
 import { reactive, watch } from 'vue';
 import { SPECTATOR_TACKLE_ZONE_MODES, type SpectatorTackleZoneMode } from './tackleZoneQuickBar';
 import { FORK_EDITION } from './edition';
+import { isMobile } from '../platform';
 import { FORK_SERVER_HOST, LOCAL_CONFIG_WEB_PORT, effectiveForkHost, forkConfigWebBase, forkHostFrozen, registerConfigWebResolver, forkFeaturesEnabled, forkHostFromLaunch, isLocalForkHost, launchFlagsSettled, registerSettingsForkHostReader } from './forkAccess';
 import { setWireLogSecondClientProbe } from './bugReportHost';
 import { requireForkBaseUrl } from './forkBase';
@@ -591,6 +592,9 @@ export interface AppSettings extends ConfirmationSettings, SettingsReflowFeature
    *  `.sf-lm.lm-game` root). Separate from `uiStyle` until the owner folds the two together (game/lmTheme.ts
    *  inGameModern is the one-line switch). */
   uiGameStyle: 'modern' | 'retro';
+  /** Owner 11-14: on Android the game opens in the Modern look. Applied ONCE per install (this flag), so a coach who
+   *  then picks Retro in Settings keeps it. Desktop never sets it. */
+  uiGameStyleMobileApplied: boolean;
   /** Show the on-pitch row-number markers (2/4/6/8/10/12). */
   showRowMarkers: boolean;
   /** Show the midfield sweet-spot crosshair markers. */
@@ -1049,6 +1053,7 @@ const DEFAULTS: AppSettings = {
   uiStyle: 'modern', // owner 11-03: the League Manager look by default; Retro keeps today's look
   uiColorScheme: 'dark', // owner 11-03: dark by default, light is opt-in
   uiGameStyle: 'retro', // owner 11-03 / coordinator ruling B: the in-game Modern look is opt-in
+  uiGameStyleMobileApplied: false,
   modernHudStyle: 'minimalist', // owner 10-05: minimalist panels are the default (was chrome)
   savedSetupPreviews: {},
   recentPlayedTeams: [],
@@ -1097,6 +1102,13 @@ export function normalizeUiStyle(value: unknown): AppSettings['uiStyle'] {
 /** Owner 11-03: in-game style; anything but an explicit 'modern' is the Retro default (today's in-game look). */
 export function normalizeUiGameStyle(value: unknown): AppSettings['uiGameStyle'] {
   return value === 'modern' ? 'modern' : 'retro';
+}
+/** Owner 11-14: the in-game style on Android is Modern until the coach picks otherwise. The first load on Android
+ *  (flag not yet set) answers Modern whatever was stored (an earlier build stored the Retro default without a pick);
+ *  every later load, and every desktop load, keeps the stored style. */
+export function mobileGameStyle(stored: AppSettings['uiGameStyle'], applied: boolean, mobile: boolean): { style: AppSettings['uiGameStyle']; applied: boolean } {
+  if (!mobile) return { style: stored, applied };
+  return applied ? { style: stored, applied: true } : { style: 'modern', applied: true };
 }
 export function normalizeUiColorScheme(value: unknown): AppSettings['uiColorScheme'] {
   return value === 'light' ? 'light' : 'dark';
@@ -1247,6 +1259,8 @@ function stampStoredSecret(field: 'password40k' | 'password', value: string): vo
     // variant of the one-bad-read wipe). Fall back to the backup as the base instead.
     const rawText = localStorage.getItem(SETTINGS_KEY) ?? localStorage.getItem(BACKUP_KEY);
     const raw = JSON.parse(rawText ?? '{}') as Record<string, unknown>;
+    // Android (owner 11-12): passwords are session memory only - a stamp can only ever remove a clear-text copy.
+    if (value && isMobile) value = '';
     if (value) raw[field] = value;
     else if (field in raw) delete raw[field];
     else return;
@@ -1356,6 +1370,11 @@ function hydrate(rawText: string | null, stampToLocalStorage = true): AppSetting
     merged.uiStyle = normalizeUiStyle(raw.uiStyle); // owner 11-03: missing / unknown -> 'modern'
     merged.uiColorScheme = normalizeUiColorScheme(raw.uiColorScheme); // owner 11-03: missing / unknown -> 'dark'
     merged.uiGameStyle = normalizeUiGameStyle(raw.uiGameStyle); // owner 11-03: missing / unknown -> 'retro'
+    { // owner 11-14: Android opens the game in Modern, once per install
+      const mobileStyle = mobileGameStyle(merged.uiGameStyle, raw.uiGameStyleMobileApplied === true, isMobile);
+      merged.uiGameStyle = mobileStyle.style;
+      merged.uiGameStyleMobileApplied = mobileStyle.applied;
+    }
     merged.spectatorView = normalizeSpectatorView(raw.spectatorView); // owner 10-11: missing / unknown -> 'drive' (today's view)
     merged.modernHudStyle = raw.modernHudStyle === 'chrome' ? 'chrome' : 'minimalist'; // owner 10-05: a stored chrome pick is kept; everything else is minimalist
     // Current-version blobs bypass migrations, so malformed video values must be
@@ -1998,6 +2017,8 @@ function persistSettings(value: AppSettings): void {
       const onDisk = disk[field];
       if (typeof onDisk === 'string' && onDisk) payload[field] = onDisk;
     }
+    // Android (owner 11-12): no password ever reaches this blob, whatever the session holds or the disk carried.
+    if (isMobile) { delete payload.password; delete payload.password40k; }
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(payload));
   } catch { /* ignore */ }
 }

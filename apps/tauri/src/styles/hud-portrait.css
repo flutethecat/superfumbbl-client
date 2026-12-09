@@ -1,0 +1,38 @@
+/* Owner 11-14 (tablet, portrait): the match HUD's top row in a narrow portrait window. The two coach panels and the
+   scoreboard share one short row there, so:
+   - the scoreboard is compact: the half label a third smaller on the top line with ONE turn pill beside it (the active
+     team's turn, in its colour), the score and the weather icon under it, End Turn under the score;
+   - the coach panels drop their team logos.
+   Wider or landscape windows are unchanged, and so is the flat HUD's thin line. Global (not scoped) so it also outranks
+   the League Manager skin's half-label size (styles/lm-game/hud.css).
+   Touch mode only (Android landing review): every rule is keyed off the root's [data-touch='on'] (game/touchModeRuntime.ts,
+   the one touch-mode hook), so a desktop mouse coach with a narrow portrait window keeps the full scoreboard, the team
+   logos and the weather label exactly as before. */
+@media (orientation: portrait) and (max-width: 1000px) {
+  :root[data-touch='on'] .pitch-host .hud-center.scoreboard:not(.flat-hud) {
+    grid-template-columns: auto auto;
+    grid-template-rows: auto auto auto;
+    gap: 2px 8px;
+    padding: 4px 10px 5px;
+  }
+  :root[data-touch='on'] .pitch-host .hud-center.scoreboard:not(.flat-hud) .sb-half,
+  :root[data-touch='on'] .sf-lm.lm-game .pitch-host .hud-center.scoreboard:not(.flat-hud) .sb-half {
+    grid-column: 1; grid-row: 1;
+    font-size: max(var(--ui-min-text-size, 12px), 0.68rem);
+  }
+  /* Modern draws the half label at 1.4rem (lm-game/hud.css); a third smaller there too. */
+  :root[data-touch='on'] .sf-lm.lm-game .pitch-host .hud-center.scoreboard:not(.flat-hud) .sb-half { font-size: max(var(--ui-min-text-size, 12px), 0.93rem); }
+  :root[data-touch='on'] .pitch-host .hud-center.scoreboard:not(.flat-hud) .sb-turn.home:not(.single),
+  :root[data-touch='on'] .pitch-host .hud-center.scoreboard:not(.flat-hud) .sb-turn.away:not(.single) { display: none; }
+  :root[data-touch='on'] .pitch-host .hud-center.scoreboard:not(.flat-hud) .sb-turn.single {
+    display: flex;
+    grid-column: 2; grid-row: 1;
+    font-size: max(var(--ui-min-text-size, 12px), 0.68rem);
+    padding: 1px 8px;
+  }
+  :root[data-touch='on'] .pitch-host .hud-center.scoreboard:not(.flat-hud) .sb-score { grid-column: 1; grid-row: 2; }
+  :root[data-touch='on'] .pitch-host .hud-center.scoreboard:not(.flat-hud) .sb-weather { grid-column: 2; grid-row: 2; }
+  :root[data-touch='on'] .pitch-host .hud-center.scoreboard:not(.flat-hud) .sb-weather small { display: none; }
+  :root[data-touch='on'] .pitch-host .hud-center.scoreboard:not(.flat-hud) .end-turn { grid-column: 1 / -1; grid-row: 3; }
+  :root[data-touch='on'] .pitch-host .coach-panel > .logo-col { display: none; }
+}

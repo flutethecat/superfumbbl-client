@@ -42,7 +42,7 @@ fn lock_receipts(dir: &Path) -> Result<(std::sync::MutexGuard<'static, ()>, Rece
         .truncate(false)
         .open(dir.join(RECEIPTS_LOCK))
         .map_err(|e| receipts_err(format!("lock open failed: {e}")))?;
-    file.lock().map_err(|e| receipts_err(format!("lock failed: {e}")))?;
+    crate::lock_or_unsupported(file.lock()).map_err(|e| receipts_err(format!("lock failed: {e}")))?;
     Ok((guard, ReceiptsLock(file)))
 }
 

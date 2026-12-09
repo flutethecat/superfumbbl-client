@@ -2498,9 +2498,15 @@ pub fn list_asset_packs(app: tauri::AppHandle) -> Result<Vec<InstalledAssetPack>
     rebuild_registry(&app)
 }
 
+/// `path` is what the file picker returned: a path, or on Android a content:// URI (platform::resolve_picked).
 #[tauri::command]
-pub fn inspect_asset_pack(path: String) -> Result<InspectedAssetPack, String> {
-    let pack = validate_pack(read_pack(Path::new(&path))?)?;
+pub async fn inspect_asset_pack(webview: tauri::Webview, path: String) -> Result<InspectedAssetPack, String> {
+    let picked = crate::platform::resolve_picked(&webview, &path, MAX_PACK_BYTES as u64, "f40kmod").await?;
+    inspect_asset_pack_at(picked.path())
+}
+
+pub(crate) fn inspect_asset_pack_at(path: &Path) -> Result<InspectedAssetPack, String> {
+    let pack = validate_pack(read_pack(path)?)?;
     Ok(inspected_descriptor(&pack))
 }
 
@@ -2532,30 +2538,38 @@ fn inspected_descriptor(pack: &ValidatedPack) -> InspectedAssetPack {
     }
 }
 
+/// `path` as for inspect_asset_pack. A content URI is copied again here; the digest check below refuses a file that
+/// changed since it was inspected.
 #[tauri::command]
-pub fn install_asset_pack(
+pub async fn install_asset_pack(
     app: tauri::AppHandle,
+    webview: tauri::Webview,
     path: String,
     expected_whole_pack_sha256: String,
 ) -> Result<InstalledAssetPack, String> {
+    let picked = crate::platform::resolve_picked(&webview, &path, MAX_PACK_BYTES as u64, "f40kmod").await?;
+    install_asset_pack_at(&app, picked.path(), &expected_whole_pack_sha256)
+}
+
+fn install_asset_pack_at(app: &tauri::AppHandle, path: &Path, expected_whole_pack_sha256: &str) -> Result<InstalledAssetPack, String> {
     let state = app.state::<AssetPackState>();
     let _lifecycle = state
         .lifecycle
         .lock()
         .map_err(|_| "Asset pack registry is unavailable")?;
-    let dir = asset_pack_dir(&app)?;
-    if !is_lower_hex(&expected_whole_pack_sha256, 64) {
+    let dir = asset_pack_dir(app)?;
+    if !is_lower_hex(expected_whole_pack_sha256, 64) {
         return Err(generic_error());
     }
     let _lock = lock_storage(&dir)?;
-    let pack = validate_pack(read_pack(Path::new(&path))?)?;
+    let pack = validate_pack(read_pack(path)?)?;
     if pack.manifest.pack_id == USER_FILES_PACK_ID {
         return Err("The managed Your files pack cannot be imported".into());
     }
     if pack.digest != expected_whole_pack_sha256 {
         return Err("The selected asset pack changed after inspection; inspect it again".into());
     }
-    install_with_policy(&app, &dir, &pack)
+    install_with_policy(app, &dir, &pack)
 }
 
 pub(crate) fn install_pack_bytes(

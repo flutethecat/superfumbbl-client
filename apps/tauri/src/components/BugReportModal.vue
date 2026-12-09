@@ -36,6 +36,7 @@ const liveSetHere = useLiveSet();
 import { t } from '../i18n';
 
 declare const __APP_VERSION__: string;
+import { versionName } from '../platform';
 const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev';
 
 const props = defineProps<{
@@ -71,7 +72,7 @@ const reportAttachments = computed(() => {
     reportGameId.value != null
       ? t('bugReport.reportAttachments.gameService', { service: gameServiceLabel(reportGameService.value), gameId: reportGameId.value })
       : t('bugReport.reportAttachments.gameNone'),
-    t('bugReport.reportAttachments.buildAppVersion', { APP_VERSION }),
+    t('bugReport.reportAttachments.buildAppVersion', { APP_VERSION: versionName(APP_VERSION) }), // the NAME (Android: 1.a.N); the payload keeps the numeric clientVersion
     // Owner 11-13: the operating system rides with every report (context.os); the coach sees the reading.
     t('bugReport.reportAttachments.operatingSystem', { os: bugReportOsDisplayLabel(reportOs.value ?? bugReportOsNow(), OS_PHRASES) }),
     t('bugReport.reportAttachments.coachP0', { p0: settings.coach40k || settings.coach || '(not set)' }),

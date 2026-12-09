@@ -478,6 +478,9 @@ function finish(): void {
         <button v-else type="button" class="setup-next setup-finish" :disabled="picksLocked" @click="finish">{{ $t('setupWizard.setupFooter.finish') }}</button>
       </footer>
     </div>
+    <!-- Owner 11-12: always in the window's bottom-right corner; ends setup at once, keeping the choices made so far
+         (and the defaults for the rest), exactly as Finish does. -->
+    <button type="button" class="setup-skip-corner" data-testid="setup-skip-corner" :disabled="picksLocked" @click="finish">{{ $t('setupWizard.setupFooter.skipSetup') }}</button>
   </div>
 </template>
 
@@ -489,15 +492,31 @@ function finish(): void {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 16px;
+  /* The bottom strip is kept free for the corner Skip button, so it never covers the card's own buttons. */
+  padding: 16px 16px 76px;
   background: var(--ui-secondary, #000);
 }
+.setup-skip-corner {
+  position: absolute;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  min-height: 44px;
+  padding: 10px 20px;
+  color: var(--ui-text);
+  font: inherit;
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.setup-skip-corner:hover:not(:disabled), .setup-skip-corner:focus-visible { border-color: var(--ui-heading); }
+.setup-skip-corner:disabled { cursor: default; opacity: 0.45; }
 .setup-shell--overlay { z-index: 9000; background: color-mix(in srgb, var(--ui-secondary, #000) 55%, transparent); }
 .setup-card {
   display: flex;
   flex-direction: column;
   width: min(1180px, 100%);
-  max-height: calc(100vh - 32px);
+  max-height: calc(100vh - 92px);
   padding: 20px 24px;
   color: var(--ui-text);
   background: var(--ui-surface);

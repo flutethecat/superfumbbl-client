@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capability for the main window",
+  "description": "Default capability for the main window (every platform). Desktop-only plugins are in desktop.json.",
   "windows": ["main"],
   "permissions": [
     "core:default",
@@ -21,9 +21,6 @@
         { "url": "https://api.github.com/*" }
       ]
     },
-    "updater:default",
-    "process:allow-restart",
-    "process:allow-exit",
     "core:window:allow-close",
     "opener:default",
     {

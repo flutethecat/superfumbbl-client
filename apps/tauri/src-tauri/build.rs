@@ -18,5 +18,14 @@ fn main() {
     if edition_grammar::parse_edition(&text).unwrap_or_else(|why| panic!("{}: {why}", edition_file.display())) == "public" {
         println!("cargo:rustc-cfg=public_edition");
     }
+    // The FUMBBL.COM pane (fumbbl_home.rs) is live only with the `fumbbl-home` feature AND a desktop target: it docks a
+    // second webview in the main window, which Android / iOS do not offer. A mobile build keeps the default feature list
+    // and gets the pane's "not available in this build" command stubs.
+    println!("cargo::rustc-check-cfg=cfg(fumbbl_home)");
+    let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let mobile = target_os == "android" || target_os == "ios";
+    if std::env::var_os("CARGO_FEATURE_FUMBBL_HOME").is_some() && !mobile {
+        println!("cargo:rustc-cfg=fumbbl_home");
+    }
     tauri_build::build()
 }

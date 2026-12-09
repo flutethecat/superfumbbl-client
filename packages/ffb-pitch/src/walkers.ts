@@ -346,6 +346,8 @@ interface WalkerTokenRecord {
   settledTween?: TweenView | null;
   /** Owner 09-06: motion state at the previous tick — the settle edge (true -> false) lands the idle facing. */
   wasInMotion?: boolean;
+  /** Owner 11-14: this record's motion hold came from a slow-frame adoption, with no movement or live tween seen since. */
+  holdGranted?: boolean;
   /** Owner 11-06 (walk-cycle continuity): a PITCH token (registered with carriesWalkCycle) - its motion clock is kept in
    *  `walkCycles` so the token rebuilt by the next model sync resumes the stride instead of restarting it. */
   carriesWalkCycle?: boolean;
@@ -1129,6 +1131,14 @@ interface WalkCycleState {
   origin: number;
   /** The tick that stored it: the predecessor was in motion at this instant. */
   at: number;
+  /** That tick's number on its renderer (walkerTicks). */
+  tick: number;
+  /** The motion hold in `movingUntil` was GRANTED by a slow-frame adoption and no real movement has been seen since:
+   *  the next rebuild must not be granted another (review r31: a still player rebuilt again and again never settled). */
+  granted: boolean;
+  /** Where the predecessor's token stood at that tick: a rebuilt token standing elsewhere HAS moved (review r32). */
+  x: number;
+  y: number;
 }
 const walkCycles = new Map<symbol, Map<string, WalkCycleState>>();
 
@@ -1136,20 +1146,28 @@ const walkCycles = new Map<symbol, Map<string, WalkCycleState>>();
  *  still counts as the SAME continuous motion (a rebuild lands between two frames; a slow frame stays well inside). A
  *  longer gap means nothing ticked meanwhile (ticker idle / paused): the kept clock is stale and is discarded. */
 const WALK_CYCLE_HANDOFF_MS = 250;
+/** Owner 11-14 (Android tablet: the stride restarted on every step again): on a slow device the frame that carries a
+ *  model sync (every token rebuilt, textures uploaded) can take longer than WALK_CYCLE_HANDOFF_MS and than the 120 ms
+ *  motion hold, so the rebuilt walker's first tick found the kept clock "stale" and started over. A token whose first
+ *  tick is the very NEXT tick of its renderer after the one that stored the clock is the same continuous motion however
+ *  long that frame took, up to this bound (beyond it the ticker was paused or hidden, not slow). */
+const WALK_CYCLE_HANDOFF_SLOW_MS = 1000;
+/** Per renderer: how many tickWalkers calls it has had. */
+const walkerTicks = new Map<symbol, number>();
 
 function dropWalkCycle(ownerId: symbol, playerId: string): void {
   const byPlayer = walkCycles.get(ownerId);
   if (byPlayer?.delete(playerId) && byPlayer.size === 0) walkCycles.delete(ownerId);
 }
 
-function storeWalkCycle(record: WalkerTokenRecord, inMotion: boolean, origin: number, now: number): void {
+function storeWalkCycle(record: WalkerTokenRecord, inMotion: boolean, origin: number, now: number, at: { x: number; y: number }): void {
   if (!inMotion || !walkAnimation || record.prone) {
     dropWalkCycle(record.ownerId, record.playerId);
     return;
   }
   let byPlayer = walkCycles.get(record.ownerId);
   if (!byPlayer) walkCycles.set(record.ownerId, byPlayer = new Map());
-  byPlayer.set(record.playerId, { motionStart: record.motionStart ?? null, movingUntil: record.movingUntil ?? null, origin, at: now });
+  byPlayer.set(record.playerId, { motionStart: record.motionStart ?? null, movingUntil: record.movingUntil ?? null, origin, at: now, tick: walkerTicks.get(record.ownerId) ?? 0, granted: record.holdGranted === true, x: at.x, y: at.y });
 }
 
 /** Owner 11-06: drop every kept walk cycle of this renderer (game change / clearEffects). */
@@ -1585,6 +1603,8 @@ export function tickWalkers(
   physicalSnap = 0,
 ): void {
   let anyAnimating = false;
+  const tickNo = (walkerTicks.get(ownerId) ?? 0) + 1;
+  walkerTicks.set(ownerId, tickNo);
   halfSheetBuildsLeft = HALF_SHEET_BUILDS_PER_TICK;
   halfSheetWaiting = false;
   for (const [token, record] of [...liveWalkers]) {
@@ -1602,10 +1622,22 @@ export function tickWalkers(
       record.walkCycleSeeded = true;
       const kept = record.carriesWalkCycle ? walkCycles.get(ownerId)?.get(record.playerId) : undefined;
       if (kept) {
-        const fresh = now >= kept.at && now - kept.at <= WALK_CYCLE_HANDOFF_MS;
+        const gap = now - kept.at;
+        // Owner 11-14: the next tick after the stored one is the same motion even when that frame was slow.
+        const nextTick = tickNo - kept.tick <= 1;
+        const fresh = gap >= 0 && (gap <= WALK_CYCLE_HANDOFF_MS || (nextTick && gap <= WALK_CYCLE_HANDOFF_SLOW_MS));
         if (fresh && !record.prone && walkAnimation && record.lastPos == null) {
           record.motionStart = kept.motionStart;
-          record.movingUntil = kept.movingUntil;
+          // A slow frame outlasted the predecessor's motion hold (120 ms): the hold is granted once more from this
+          // tick, so the walker bridges to its next movement exactly as it does on a fast frame. Granted only for a
+          // hold that real movement earned: a still player rebuilt again does not get a second one and settles.
+          const holdExpired = kept.movingUntil == null || now >= kept.movingUntil;
+          // Review r32: a token rebuilt on a DIFFERENT pixel than its predecessor's last one moved across the rebuild
+          // (this record has no lastPos to see it with). That is real movement: it earns the hold like any other.
+          const movedAcross = Math.abs(token.position.x - kept.x) > 0.01 || Math.abs(token.position.y - kept.y) > 0.01;
+          const grant = nextTick && holdExpired && !kept.granted && !movedAcross;
+          record.movingUntil = movedAcross ? now + MOTION_HOLD_MS : grant ? now + MOTION_HOLD_MS : kept.movingUntil;
+          record.holdGranted = !movedAcross && (grant || (kept.granted && !holdExpired));
           record.cycleOrigin = kept.origin;
           record.wasInMotion = true;
         } else {
@@ -1629,6 +1661,7 @@ export function tickWalkers(
         travelFacing.set(record.playerId, record.facing);
       }
       record.movingUntil = now + MOTION_HOLD_MS;
+      record.holdGranted = false; // real movement: this hold is earned
       if (record.motionStart == null) record.motionStart = now;
       moved = true;
     }
@@ -1640,6 +1673,7 @@ export function tickWalkers(
     // the drain waits on a dialog); it must not keep the walker cycling in place. Only a tween whose travel
     // time has not elapsed counts as motion.
     const tweenValid = validGroundTween(record, record.playerId, tween) && tween !== record.settledTween && !tweenArrived(tween, now, x, y);
+    if (tweenValid) record.holdGranted = false; // a live movement tween is real motion too
     const inMotion = tweenValid || moved || (record.movingUntil != null && now < record.movingUntil);
     // Owner 09-06: motion SETTLED on a walker that is not the active player (its activation already ended, it was
     // pushed, or it was carried) — the idle facing lands now. The activation-end reset alone left the token facing
@@ -1663,7 +1697,7 @@ export function tickWalkers(
     // token inherited a stride in progress (owner 11-06), which keeps counting from the ORIGINAL origin while the motion
     // stays continuous (a carried tween re-eased from the pixel has a new start; it must not restart the cycle).
     const origin = record.cycleOrigin ?? (tweenValid ? tween.start : record.motionStart ?? now);
-    if (record.carriesWalkCycle) storeWalkCycle(record, inMotion, origin, now);
+    if (record.carriesWalkCycle) storeWalkCycle(record, inMotion, origin, now, { x, y });
     if (!inMotion || !walkAnimation) {
       setWalkerFrame(record, record.asset.spec.idleColumn);
       continue;
@@ -1731,6 +1765,7 @@ export function releaseWalkersOwnedBy(ownerId: symbol): void {
   travelFacing.clear();
   activeWalkerByOwner.delete(ownerId);
   walkCycles.delete(ownerId);
+  walkerTicks.delete(ownerId);
   for (const [token, record] of [...liveWalkers]) {
     if (record.ownerId !== ownerId) continue;
     if (!token.destroyed) token.destroy({ children: true });

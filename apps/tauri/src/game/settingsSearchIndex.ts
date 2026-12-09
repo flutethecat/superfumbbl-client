@@ -9,7 +9,8 @@
  * appear in Settings. A helper block that belongs to a row (the wire-log path) carries `data-setting-part`.
  *
  * Fields are i18n KEYS (never text): `label` = the row's name, `info` = its help text (the "i" popover), `group` = the
- * section legend. `when` = the template's own `v-if` expressions on the row and its ancestors, verbatim; App.vue maps
+ * section legend. `infoIf` = a help text the template picks by a condition (Touch mode: the device text on Android).
+ * `when` = the template's own `v-if` expressions on the row and its ancestors, verbatim; App.vue maps
  * each expression to a live boolean (`settingsSearchGates`), and an entry whose gate is false or missing is not
  * offered (so edition-gated, capability-gated, touch-hidden and dependent rows appear only while their tab shows them).
  *
@@ -28,6 +29,9 @@ export interface SettingsSearchEntry {
   readonly label: string;
   /** i18n key of its help text. */
   readonly info?: string;
+  /** A help text that depends on the platform: when the gate `infoIf.when` holds, the row shows `infoIf.info` instead
+   *  of `info` (the template's `$t(<when> ? '<infoIf.info>' : '<info>')`). The gate is one of `settingsSearchGates`. */
+  readonly infoIf?: { readonly when: string; readonly info: string };
   /** i18n key of the section legend it sits under. */
   readonly group?: string;
   /** The template `v-if` expressions that must all hold for the row to show (see App.vue `settingsSearchGates`). */
@@ -41,15 +45,15 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   { id: 'general.runTheClientWalkthrough', tab: 'general', label: 'settings.general.launchScreens.runTheClientWalkthrough', info: 'settings.info.walkClientTour', group: 'settings.general.walkthroughs.walkthroughs' },
   { id: 'general.replayTheIntroScreens', tab: 'general', label: 'settings.general.launchScreens.replayTheIntroScreens', info: 'settings.info.walkIntro', group: 'settings.general.walkthroughs.walkthroughs' },
   { id: 'general.runTheFumbblCom', tab: 'general', label: 'settings.general.launchScreens.runTheFumbblCom', info: 'settings.info.walkHomeTour', group: 'settings.general.walkthroughs.walkthroughs', when: ['homeBladeEnabled'] },
-  { id: 'general.discordRichPresenceShow', tab: 'general', label: 'settings.general.discord.discordRichPresenceShow', info: 'settings.info.discordPresence', group: 'settings.general.discord.discord' },
-  { id: 'general.letFriendsJoinAs', tab: 'general', label: 'settings.general.discord.letFriendsJoinAs', info: 'settings.info.discordSpectate', group: 'settings.general.discord.discord' },
+  { id: 'general.discordRichPresenceShow', tab: 'general', label: 'settings.general.discord.discordRichPresenceShow', info: 'settings.info.discordPresence', group: 'settings.general.discord.discord', when: ['!isMobile'] },
+  { id: 'general.letFriendsJoinAs', tab: 'general', label: 'settings.general.discord.letFriendsJoinAs', info: 'settings.info.discordSpectate', group: 'settings.general.discord.discord', when: ['!isMobile'] },
   { id: 'general.serverStatus', tab: 'general', label: 'settings.general.connection.serverStatus', info: 'settings.info.serverStatus', group: 'settings.general.connection.connection' },
   { id: 'general.serverTarget', tab: 'general', label: 'settings.general.connection.serverTarget', info: 'settings.info.serverTarget', group: 'settings.general.connection.connection', when: ['launchedWithForkServer()'] },
   { id: 'general.server', tab: 'general', label: 'settings.general.connection.server', info: 'settings.info.serverUrl', group: 'settings.general.connection.connection', when: ['launchedWithForkServer()'] },
   { id: 'general.tournamentBotUrl', tab: 'general', label: 'settings.general.connection.tournamentBotUrl', info: 'settings.info.botUrl', group: 'settings.general.connection.connection', when: ['launchedWithForkServer()'] },
-  { id: 'general.allowASecondClient', tab: 'general', label: 'settings.general.clientWindows.allowASecondClient', info: 'settings.general.clientWindows.letsYouLaunchSuper', group: 'settings.general.clientWindows.clientWindows' },
+  { id: 'general.allowASecondClient', tab: 'general', label: 'settings.general.clientWindows.allowASecondClient', info: 'settings.general.clientWindows.letsYouLaunchSuper', group: 'settings.general.clientWindows.clientWindows', when: ['!isMobile'] },
   { id: 'general.jnlpLabel', tab: 'general', label: 'settings.info.jnlpLabel', info: 'settings.info.jnlp', group: 'settings.general.fumbblJoinFiles.fumbblJoinFilesJnlp', when: ['jnlpAssocSupported'] },
-  { id: 'controls.touchMode', tab: 'controls', label: 'settings.touch.mode', info: 'settings.touch.modeInfo', group: 'settings.touch.legend' },
+  { id: 'controls.touchMode', tab: 'controls', label: 'settings.touch.mode', info: 'settings.touch.modeInfo', infoIf: { when: 'isMobile', info: 'settings.touch.modeInfoDevice' }, group: 'settings.touch.legend' },
   { id: 'controls.holdDuration', tab: 'controls', label: 'settings.touch.holdDuration', info: 'settings.touch.holdDurationInfo', group: 'settings.touch.legend' },
   { id: 'controls.buttonSize', tab: 'controls', label: 'settings.touch.buttonSize', info: 'settings.touch.buttonSizeInfo', group: 'settings.touch.legend' },
   { id: 'controls.controlLayer', tab: 'controls', label: 'settings.controlLayer.label', info: 'settings.controlLayer.info', group: 'settings.controlLayer.legend' },

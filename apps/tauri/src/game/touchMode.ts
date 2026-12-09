@@ -39,11 +39,22 @@ export interface TouchModeResolution {
   ask: boolean;
 }
 
+/** Where the client runs, as far as the touch rule cares (platform.ts). */
+export interface TouchModePlatform {
+  /** Android (tablet or ChromeOS alike; platform.ts isMobile): Auto follows the device posture live. */
+  followsDevice: boolean;
+}
+
 /** The detection rule. While the question is still open the client stays in mouse mode (nothing changes under the
- *  coach before they answer). */
-export function resolveTouchMode(setting: TouchModeSetting, choice: TouchModeChoice, profile: PointerProfile): TouchModeResolution {
+ *  coach before they answer).
+ *  Android (owner 11-12, tablets and ChromeOS alike): Auto FOLLOWS THE DEVICE live and never asks - keyboard / mouse /
+ *  trackpad attached (fine primary pointer) is mouse and keyboard, a coarse primary pointer is touch; a stored one-time
+ *  answer is ignored there. On / Off pin it as everywhere else. Desktop (Windows / macOS / Linux) is unchanged. Any
+ *  future tablet-layout switch must follow this same rule (ChromeOS counts as this rule, not as desktop). */
+export function resolveTouchMode(setting: TouchModeSetting, choice: TouchModeChoice, profile: PointerProfile, platform: TouchModePlatform = { followsDevice: false }): TouchModeResolution {
   if (setting === 'on') return { active: true, ask: false };
   if (setting === 'off') return { active: false, ask: false };
+  if (platform.followsDevice) return { active: profile.primaryCoarse, ask: false };
   if (!profile.primaryCoarse) return { active: false, ask: false };
   if (!profile.anyFine) return { active: true, ask: false };
   if (choice === 'touch') return { active: true, ask: false };

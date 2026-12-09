@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { partHash, partUrl, readArtPackLock, zipPart } from './part-zip.mjs';
-import { assertValidManifest, MAX_PATCH_FILES, validPatchName, validPatchPath } from './app-patch-rules.mjs';
+import { androidIndexProblems, assertValidManifest, MAX_PATCH_FILES, validPatchName, validPatchPath } from './app-patch-rules.mjs';
 
 export { MAX_PATCH_FILES, validPatchName, validPatchPath };
 const MEDIA_EXT = /\.(glb|ogg|wav|mp3|mp4)$/i;
@@ -55,8 +55,26 @@ export function assertPatchable({ edition, consoleHits, assetPack }) {
   if (!assetPack || assetPack.split !== true) throw new Error('app patch: dist/asset-pack.json is not a split build (FUMBBL_ASSET_PACK=split)');
 }
 
-/** Pack dist into parts. Throws on anything the shell would refuse (bad path/name, flat-name collision, walk art). */
-export function buildAppPatch({ distDir, outDir, lockFile, version, publicRepo, shellMin, originGroups }) {
+/** Owner 11-13: the platforms a patch is built for, from the builder's explicit input (`desktop`, `android`, comma
+ *  separated, e.g. FUMBBL_APP_PATCH_PLATFORMS=desktop,android). Desktop is REQUIRED: there is one manifest URL, and a
+ *  desktop shell from before 11-13 ignores the field, so a manifest that left desktop out would still be taken by it.
+ *  `androidShellMin` (optional X.Y.Z) raises shell.min for Android only. Returns the signed `platforms` map, or null
+ *  for a desktop-only patch built the pre-11-13 way (no field: what every shell already treats as desktop only). */
+export function patchPlatforms(spec, androidShellMin) {
+  if (typeof spec !== 'string' || !spec.trim()) throw new Error('app patch: no target platforms: FUMBBL_APP_PATCH_PLATFORMS is not set. Set FUMBBL_APP_PATCH_PLATFORMS=desktop (desktop shells only) or FUMBBL_APP_PATCH_PLATFORMS=desktop,android (desktop and Android shells), then build again.');
+  const names = spec.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  for (const n of names) if (n !== 'desktop' && n !== 'android') throw new Error(`app patch: unknown platform "${n}" (desktop, android)`);
+  if (new Set(names).size !== names.length) throw new Error(`app patch: duplicate platform in "${spec}"`);
+  if (!names.includes('desktop')) throw new Error('app patch: the platforms must include desktop (older desktop shells ignore the field and would take the patch anyway)');
+  if (androidShellMin && !names.includes('android')) throw new Error('app patch: an Android shellMin was given for a patch that does not target android');
+  if (androidShellMin && !/^\d+\.\d+\.\d+$/.test(androidShellMin)) throw new Error(`app patch: Android shellMin ${androidShellMin} is not X.Y.Z`);
+  if (!names.includes('android')) return null;
+  return { android: androidShellMin ? { shellMin: androidShellMin } : {}, desktop: {} };
+}
+
+/** Pack dist into parts. Throws on anything the shell would refuse (bad path/name, flat-name collision, walk art).
+ *  `platforms` = patchPlatforms(...) (null/absent = desktop only, no field). */
+export function buildAppPatch({ distDir, outDir, lockFile, version, publicRepo, shellMin, originGroups, platforms = null }) {
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`app patch: version ${version} is not bare X.Y.Z (dev cuts never produce a patch)`);
   if (!/^\d+\.\d+\.\d+$/.test(shellMin)) throw new Error(`app patch: shell.min ${shellMin} is not X.Y.Z`);
   const groups = new Map();
@@ -97,11 +115,15 @@ export function buildAppPatch({ distDir, outDir, lockFile, version, publicRepo, 
     }
     parts.push({
       group, hash, size: entry.size, sha256: entry.sha256, url: entry.url,
-      files: list.map((f) => ({ path: f.path, name: f.name, size: f.bytes.byteLength })).sort((a, b) => a.path.localeCompare(b.path)),
+      // review r2 finding 1: a signed sha256 per file (required by Android shells, which check every served byte)
+      files: list.map((f) => ({ path: f.path, name: f.name, size: f.bytes.byteLength, sha256: createHash('sha256').update(f.bytes).digest('hex') })).sort((a, b) => a.path.localeCompare(b.path)),
     });
   }
-  const manifest = { version, edition: 'public', shell: { min: shellMin }, parts };
+  const manifest = { version, edition: 'public', shell: { min: shellMin }, ...(platforms ? { platforms } : {}), parts };
   assertValidManifest(manifest);
+  // review r3 finding 3: an Android-inclusive patch's page must carry the boot-token placeholder exactly once
+  const indexProblems = androidIndexProblems(manifest, readFileSync(join(distDir, 'index.html')));
+  if (indexProblems.length) throw new Error(`app patch: ${indexProblems.join('; ')}`);
   writeFileSync(resolve(outDir, 'app-patch.json'), JSON.stringify(manifest, null, 2) + '\n');
   writeFileSync(lockFile, JSON.stringify(Object.fromEntries(Object.entries(lock).sort(([a], [b]) => a.localeCompare(b))), null, 2) + '\n');
   return manifest;

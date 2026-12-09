@@ -14,6 +14,7 @@
 //  - A game this client already took a seat in is never refused on reconnect (a patch published mid-match must not
 //    lock the coach out of their own game on a network drop). A seat is recorded only from the server's acceptance
 //    (SERVER_JOIN for this coach as a player, gameSessionFactory), keyed by server + coach + game - never from a verdict.
+import { versionName } from '../platform';
 import { ref } from 'vue';
 import type { ClientMode } from '@fumbbl40k/ffb-protocol';
 import { t } from '../i18n';
@@ -111,7 +112,7 @@ export function clientVersionJoinGate(
     case 'refuse':
       clientVersionBlock.value = { kind: 'refuse', current: verdict.current, latest: verdict.latest, gameId: join.gameId };
       console.warn(`[client-version] join refused: Super FUMBBL ${verdict.current} < published ${verdict.latest}`);
-      return t('clientVersion.refusal', { current: verdict.current, latest: verdict.latest });
+      return t('clientVersion.refusal', { current: versionName(verdict.current), latest: versionName(verdict.latest) }); // names for the reader; the verdict stays numeric
     case 'warn':
       console.warn(`[client-version] fork / dev build ${verdict.current} < published ${verdict.latest}: warned, join continues`);
       if (warnedFor !== verdict.latest) { // Sol r2: asked once per published version, never again on every join funnel
@@ -121,7 +122,7 @@ export function clientVersionJoinGate(
       return null;
     case 'readOnlyNotice':
       clientVersionBlock.value = null; // a later allowed launch supersedes an old block (as the server-version gate does)
-      showCornerNotice('report', t('clientVersion.updateAvailable', { current: verdict.current, latest: verdict.latest }), 8000);
+      showCornerNotice('report', t('clientVersion.updateAvailable', { current: versionName(verdict.current), latest: versionName(verdict.latest) }), 8000);
       return null;
     case 'unknown':
       clientVersionBlock.value = null;

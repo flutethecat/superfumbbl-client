@@ -5,6 +5,7 @@ import { computed, reactive, watch } from 'vue';
 import { settings } from './settings';
 import { setWindowXTouchMode, resyncWindowX } from './cardFocus';
 import { setInputControlLayerTouchOverride } from './controlLayerSwitch';
+import { isMobile } from '../platform';
 import { readPointerProfile, resolveTouchMode, type MatchMediaLike, type PointerProfile, type TouchModeChoice } from './touchMode';
 
 function liveMatchMedia(): MatchMediaLike | null {
@@ -20,7 +21,9 @@ export function refreshTouchPointerProfile(matchMedia: MatchMediaLike | null = l
   touchPointerProfile.anyFine = next.anyFine;
 }
 
-export const touchModeResolution = computed(() => resolveTouchMode(settings.touchMode, settings.touchModeChoice, touchPointerProfile));
+/** Android (isMobile): Auto follows the device posture live, no one-time question (touchMode.ts). */
+export const touchModeResolution = computed(() =>
+  resolveTouchMode(settings.touchMode, settings.touchModeChoice, touchPointerProfile, { followsDevice: isMobile }));
 export const touchModeActive = computed(() => touchModeResolution.value.active);
 /** The one-time Touch / Mouse question is owed. */
 export const touchModeChoiceOwed = computed(() => touchModeResolution.value.ask);

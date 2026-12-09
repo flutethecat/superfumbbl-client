@@ -50,13 +50,8 @@
   display: flex;
   align-items: center;
 }
-/* The quick bar's buttons give way to the corner quick menu (its match controls stay). */
-[data-touch='on'] .config-bar[data-touch-hidden-quick] > button:has(> .quick-button-content),
-[data-touch='on'] .config-bar[data-touch-hidden-quick] > .ui-grip,
-[data-touch='on'] .config-bar[data-touch-hidden-quick] > .ui-resizer,
-[data-touch='on'] .config-bar[data-touch-hidden-quick] > .ui-reset {
-  display: none;
-}
+/* Owner 11-14: the quick bar keeps its buttons in touch mode (tap-sized by the rule above) and carries the menu
+   button; nothing is hidden. */
 
 /* The rest of the client (lobby, team pages, settings, replay launcher): no redesign, only tap-sized controls. */
 [data-touch='on'] .settings-pane button,
@@ -88,4 +83,15 @@
   color: #fff;
   font: 14px/1.35 system-ui, sans-serif;
   pointer-events: none;
+}
+
+/* Owner 11-14 (tablet, landscape): the active coach's corner panel is a third smaller in touch mode (1.03488 -> 0.69),
+   and the waiting coach's follows so the active one still reads as the larger (0.80784 -> 0.6). The custom properties
+   are what the HUD clearance and the plate text floors read; keep each equal to its transform. A panel the coach
+   moved or resized keeps its own scale (inline style). Portrait keeps the narrow-window sizes. */
+@media (orientation: landscape) {
+  [data-touch='on'] .pitch-host .coach-panel.home,
+  [data-touch='on'] .pitch-host .coach-panel.away { --coach-panel-base-scale: 0.6; --coach-panel-active-scale: 0.69; transform: scale(0.6); }
+  [data-touch='on'] .pitch-host .coach-panel.home[data-playing='true'],
+  [data-touch='on'] .pitch-host .coach-panel.away[data-playing='true'] { transform: scale(0.69); }
 }

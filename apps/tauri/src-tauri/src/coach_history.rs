@@ -37,7 +37,7 @@ fn lock_coach_history(dir: &Path) -> Result<(std::sync::MutexGuard<'static, ()>,
         .truncate(false)
         .open(dir.join(COACH_HISTORY_LOCK))
         .map_err(|e| coach_err(format!("lock open failed: {e}")))?;
-    file.lock().map_err(|e| coach_err(format!("lock failed: {e}")))?;
+    crate::lock_or_unsupported(file.lock()).map_err(|e| coach_err(format!("lock failed: {e}")))?;
     Ok((guard, CoachHistoryLock(file)))
 }
 

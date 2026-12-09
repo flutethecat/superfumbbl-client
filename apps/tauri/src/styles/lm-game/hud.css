@@ -322,20 +322,25 @@
 .sf-lm.lm-game .pitch-host .hud-center.scoreboard.flat-hud .sb-score .score-away { color: var(--lmg-flat-away); }
 
 /* ======================================================================== turn timer, Call time out */
-.sf-lm.lm-game .pitch-host .turn-timer {
+/* Owner 11-14: the clock is a tag on the active coach's plate, in the RES / OUT tab's plate (CoachClockTag.vue). */
+.sf-lm.lm-game .pitch-host .coach-panel .coach-clock {
+  font-family: var(--sf-band-font);
   color: var(--ui-text);
-  background: linear-gradient(var(--lmg-board-top), var(--lmg-board-bottom));
+  background: linear-gradient(var(--lmg-coach-top), var(--lmg-coach-bottom));
   border-color: var(--sf-panel-line);
-  border-radius: 2px;
-  box-shadow: inset 0 1px 0 var(--sf-panel-hi), 0 2px 0 var(--sf-panel-drop);
+  box-shadow: inset 0 1px 0 var(--sf-panel-hi), 0 3px 0 var(--sf-panel-drop);
 }
-.sf-lm.lm-game .pitch-host .turn-timer[data-timeout='true'] {
+.sf-lm.lm-game .pitch-host .coach-panel .coach-clock[data-side='home'] { border-radius: 0 2px 2px 0; }
+.sf-lm.lm-game .pitch-host .coach-panel .coach-clock[data-side='away'] { border-radius: 2px 0 0 2px; }
+.sf-lm.lm-game .pitch-host .coach-panel .coach-clock .cc-time { color: var(--ui-text); text-shadow: none; }
+.sf-lm.lm-game .pitch-host .coach-panel .coach-clock[data-timeout='true'] .cc-time { color: var(--ui-danger); }
+.sf-lm.lm-game .pitch-host .coach-panel .coach-clock[data-timeout='true'] {
   color: var(--ui-danger);
   border-color: var(--ui-scarlet);
   box-shadow: inset 0 1px 0 var(--sf-panel-hi), 0 2px 0 var(--sf-panel-drop), inset 0 0 0 1px var(--ui-scarlet);
 }
 /* Call time out forces the clock on the opponent: the League Manager danger button */
-.sf-lm.lm-game .pitch-host .turn-timer .call-timeout {
+.sf-lm.lm-game .pitch-host .coach-panel .coach-clock .call-timeout {
   font-family: var(--sf-band-font);
   text-transform: uppercase;
   letter-spacing: .06em;
@@ -345,9 +350,9 @@
   border-radius: 2px;
   box-shadow: var(--sf-bevel), 0 2px 0 color-mix(in srgb, var(--ui-scarlet) 40%, black);
 }
-.sf-lm.lm-game .pitch-host .turn-timer .call-timeout:hover:not(:disabled) { filter: brightness(1.08); }
-.sf-lm.lm-game .pitch-host .turn-timer .call-timeout:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: 2px; }
-.sf-lm.lm-game .pitch-host .turn-timer .call-timeout:disabled {
+.sf-lm.lm-game .pitch-host .coach-panel .coach-clock .call-timeout:hover:not(:disabled) { filter: brightness(1.08); }
+.sf-lm.lm-game .pitch-host .coach-panel .coach-clock .call-timeout:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: 2px; }
+.sf-lm.lm-game .pitch-host .coach-panel .coach-clock .call-timeout:disabled {
   opacity: 1;
   color: var(--ui-muted);
   background: var(--ui-surface-2);
@@ -356,7 +361,7 @@
   outline: 1px dashed var(--sf-panel-line);
   outline-offset: -1px;
 }
-.sf-lm.lm-game .pitch-host .turn-timer .call-timeout-note { color: var(--ui-text); }
+.sf-lm.lm-game .pitch-host .coach-panel .coach-clock .call-timeout-note { color: var(--ui-text); }
 
 /* ======================================================================== opponent reviewing dice (#18a) */
 .sf-lm.lm-game .pitch-host .opp-reviewing-dice {

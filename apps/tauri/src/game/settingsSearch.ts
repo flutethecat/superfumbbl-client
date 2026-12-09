@@ -105,9 +105,17 @@ const EXCERPT_LEAD = 36;
 
 interface FieldText { field: SettingsSearchField; text: string; folded: string; map: number[]; local: boolean }
 
-function fieldTexts(entry: SettingsSearchEntry, withEnglish: boolean): FieldText[] {
+/** The help text key the row shows right now: `infoIf.info` while its gate holds, else `info`. */
+export function settingsEntryInfo(entry: SettingsSearchEntry, gates: SettingsSearchGates): string | undefined {
+  if (!entry.infoIf) return entry.info;
+  let alternate = false;
+  try { alternate = gates[entry.infoIf.when]?.() === true; } catch { alternate = false; }
+  return alternate ? entry.infoIf.info : entry.info;
+}
+
+function fieldTexts(entry: SettingsSearchEntry, withEnglish: boolean, gates: SettingsSearchGates): FieldText[] {
   const keys: [SettingsSearchField, string | undefined][] = [
-    ['label', entry.label], ['group', entry.group], ['tab', settingsTabLabelKey(entry.tab)], ['info', entry.info],
+    ['label', entry.label], ['group', entry.group], ['tab', settingsTabLabelKey(entry.tab)], ['info', settingsEntryInfo(entry, gates)],
   ];
   const out: FieldText[] = [];
   for (const [field, key] of keys) {
@@ -150,7 +158,7 @@ export function searchSettings(query: string, gates: SettingsSearchGates, index:
   const scored: { result: SettingsSearchResult; score: number; order: number }[] = [];
   index.forEach((entry, order) => {
     if (!settingsEntryShown(entry, gates)) return;
-    const fields = fieldTexts(entry, withEnglish);
+    const fields = fieldTexts(entry, withEnglish, gates);
     let score = 0;
     let infoWord: string | null = null;
     let labelHasAll = true;

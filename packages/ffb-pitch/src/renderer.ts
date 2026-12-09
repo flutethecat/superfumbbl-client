@@ -7266,6 +7266,7 @@ export class PitchRenderer {
     this.boardReconciliationTimer = null;
     this.cancelAllBoardProtectedRechecks();
     this.moveTweens.clear();
+    clearWalkCycles(this.walkerOwnerId); // review r31: a replay snap jumps the players; no stride carries across it
     this.movementPresentationCursor = null;
     this.flushMovementOverlay();
     this.activationFades.clear(); this.activationFadePaint.clear(); // item3: a replay snap lands instantly, no fade carry
@@ -19470,7 +19471,8 @@ export class PitchRenderer {
       this.pressedPointers.clear(); this.contextMenuDueUntil = 0;
       this.cancelShiftSetupPress(); // Astra pass 2: a blurred window never resumes an undecided Shift press
     };
-    const hidden = (): void => { if (typeof document !== 'undefined' && document.visibilityState === 'hidden') lost(); };
+    // Review r31: a hidden page stops ticking, so a stride kept across the hide would be picked up again on return.
+    const hidden = (): void => { if (typeof document !== 'undefined' && document.visibilityState === 'hidden') { lost(); clearWalkCycles(this.walkerOwnerId); } };
     const pointerTypes = ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'pointerover', 'pointerout',
       'pointerenter', 'pointerleave', 'gotpointercapture', 'lostpointercapture'] as const;
     const mouseTypes = ['mousedown', 'mousemove', 'mouseup', 'mouseover', 'mouseout', 'mouseenter', 'mouseleave'] as const;

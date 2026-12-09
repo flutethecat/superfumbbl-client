@@ -254,6 +254,8 @@ export function buildBugReportPayload(input: BugReportInput): Record<string, unk
       shellVersion: lastAppPatchStatus.value?.shellVersion ?? null,
       embeddedVersion: lastAppPatchStatus.value?.embeddedVersion ?? null,
       activePatchVersion: lastAppPatchStatus.value?.activeVersion ?? null,
+      // owner 11-13: which navigation rule the shell's app-patch handshake uses on this engine (no secrets)
+      patchNavigationRule: lastAppPatchStatus.value?.navigationRule ?? null,
       serverVersion: lastServerVersion.value ?? null, // owner 10-17: the FFB server version last announced to this client
       wireLogBytes: input.wireLog?.totalBytes ?? 0,
       wireLogTruncated: Boolean(input.wireLog?.truncated) || wireLogText !== (input.wireLog?.text ?? null),

@@ -37,6 +37,7 @@ export const RACE_LOGOS: Readonly<Record<string, string>> = {
   khorne: 'i/681361',
   lizardmen: 'i/486307',
   necromantichorror: 'i/486313',
+  nightgoblin: 'i/486374', // FUMBBL BB2025 roster 10440 'Night Goblin' (192 px logo; the fork carries no roster_nightgoblin.xml)
   nippon: 'i/677143',
   norse: 'i/486319',
   nurgle: 'i/486325',

@@ -1214,7 +1214,7 @@ pub fn asset_draft_export(
     let destination = Path::new(&destination_path);
     asset_mods::export_pack_atomic(destination, &bytes)?;
     drop(bytes);
-    asset_mods::inspect_asset_pack(destination_path)
+    asset_mods::inspect_asset_pack_at(destination)
 }
 
 #[tauri::command]

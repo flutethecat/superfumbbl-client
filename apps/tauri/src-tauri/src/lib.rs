@@ -20,48 +20,80 @@ mod asset_media;
 mod asset_mods;
 // The FUMBBL.COM blade's docked website (owner 10-05; ships in every build since 10-06) - see the module.
 mod fumbbl_home;
+// platform_info: the OS and, on Android, whether it is ChromeOS (owner 11-12; see the module).
+mod platform;
+#[cfg(desktop)]
 mod window_state;
 mod second_client;
 
 const MAX_JNLP_BYTES: usize = 128 * 1024;
 const MAX_PENDING_JNLPS: usize = 4;
+#[cfg(desktop)]
 const ACCOUNT_SESSION_SERVICE: &str = "com.fumbbl40k.app";
+#[cfg(desktop)]
 const ACCOUNT_SESSION_USER: &str = "config-web-session";
 
 fn valid_account_session_token(token: &str) -> bool {
     token.len() == 64 && token.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+#[cfg(desktop)]
 fn account_session_entry() -> Result<keyring::Entry, String> {
     keyring::Entry::new(ACCOUNT_SESSION_SERVICE, ACCOUNT_SESSION_USER)
         .map_err(|_| "Secure session storage is unavailable".into())
 }
+
+/// Mobile (Android / iOS): the OS keychain crate is desktop-only and no replacement store exists yet, so nothing is
+/// ever stored - the coach signs in on each launch. Never a weaker fallback (owner rule; open item in the Android notes).
+#[cfg(mobile)]
+const MOBILE_SECURE_STORAGE_UNAVAILABLE: &str = "Secure storage is not available on this platform yet";
 
 #[tauri::command]
 fn save_account_session(token: String) -> Result<(), String> {
     if !valid_account_session_token(&token) {
         return Err("Invalid account session token".into());
     }
-    account_session_entry()?
-        .set_password(&token)
-        .map_err(|_| "Account session could not be saved securely".into())
+    #[cfg(desktop)]
+    {
+        account_session_entry()?
+            .set_password(&token)
+            .map_err(|_| "Account session could not be saved securely".into())
+    }
+    #[cfg(mobile)]
+    {
+        Err(MOBILE_SECURE_STORAGE_UNAVAILABLE.into())
+    }
 }
 
 #[tauri::command]
 fn load_account_session() -> Result<Option<String>, String> {
-    match account_session_entry()?.get_password() {
-        Ok(token) if valid_account_session_token(&token) => Ok(Some(token)),
-        Ok(_) => Err("Stored account session is invalid".into()),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(_) => Err("Account session could not be read securely".into()),
+    #[cfg(desktop)]
+    {
+        match account_session_entry()?.get_password() {
+            Ok(token) if valid_account_session_token(&token) => Ok(Some(token)),
+            Ok(_) => Err("Stored account session is invalid".into()),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(_) => Err("Account session could not be read securely".into()),
+        }
+    }
+    #[cfg(mobile)]
+    {
+        Ok(None)
     }
 }
 
 #[tauri::command]
 fn clear_account_session() -> Result<(), String> {
-    match account_session_entry()?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(_) => Err("Account session could not be removed from secure storage".into()),
+    #[cfg(desktop)]
+    {
+        match account_session_entry()?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(_) => Err("Account session could not be removed from secure storage".into()),
+        }
+    }
+    #[cfg(mobile)]
+    {
+        Ok(())
     }
 }
 /// Owner 2026-08-18 (bug-report feature): ceiling on how much of a verbose wire log rides along with
@@ -179,6 +211,7 @@ fn read_jnlp(reader: &dyn JnlpFileReader, path: &Path) -> Result<String, String>
 /// The one native JNLP intake seam: queue the item for the page's drain_launch_jnlps consumer and nudge it. Used by the
 /// single-instance forward and by the Home pane's JNLP download (fumbbl_home.rs). No XML, path, or error payload crosses
 /// the event boundary.
+#[cfg_attr(mobile, allow(dead_code))]
 fn offer_launch_jnlp(app: &tauri::AppHandle, item: Result<String, String>) {
     if let Some(state) = app.try_state::<PendingJnlp>() {
         let event = if state.push(item).is_ok() {
@@ -193,10 +226,11 @@ fn offer_launch_jnlp(app: &tauri::AppHandle, item: Result<String, String>) {
 
 /// Bring the main window forward. With tauri's `unstable` feature (the fumbbl-home build) the main window holds two
 /// webviews and is no longer a "webview window", so it is looked up as a plain window there.
+#[cfg_attr(mobile, allow(dead_code))]
 fn focus_main_window(app: &tauri::AppHandle) {
-    #[cfg(feature = "fumbbl-home")]
+    #[cfg(fumbbl_home)]
     let window = app.get_window("main");
-    #[cfg(not(feature = "fumbbl-home"))]
+    #[cfg(not(fumbbl_home))]
     let window = app.get_webview_window("main");
     if let Some(window) = window {
         let _ = window.show();
@@ -206,7 +240,7 @@ fn focus_main_window(app: &tauri::AppHandle) {
 
 /// Read a JNLP the Home pane downloaded into its private temp file, with the same bound and UTF-8 checks as a launch
 /// argument (`read_jnlp`). The caller deletes the file.
-#[cfg_attr(not(feature = "fumbbl-home"), allow(dead_code))]
+#[cfg_attr(not(fumbbl_home), allow(dead_code))]
 fn read_downloaded_jnlp(path: &Path) -> Result<String, String> {
     #[cfg(windows)]
     {
@@ -683,11 +717,26 @@ fn atomic_write(dir: &Path, name: &str, contents: &str) -> Result<(), String> {
     result
 }
 
-/// Held for the life of the value; dropping the handle releases the OS lock.
-struct SettingsLock(#[allow(dead_code)] std::fs::File);
+/// Maps the result of an OS file lock to "is the lock held". Android has no OS file lock (std reports
+/// `Unsupported`): the caller carries on without one, because the lock only keeps two client windows from
+/// overwriting each other's file and such a platform runs a single instance. Every other lock error stays fatal.
+pub(crate) fn lock_or_unsupported(result: std::io::Result<()>) -> std::io::Result<bool> {
+    match result {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::Unsupported => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// Serialises this process's own settings writes, so they stay ordered where the OS lock is unsupported.
+static SETTINGS_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Held for the life of the value; dropping it releases the OS lock (when the platform has one) and the mutex.
+struct SettingsLock(#[allow(dead_code)] std::fs::File, #[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
 
 /// Blocks until this process holds the exclusive settings lock (std File::lock: LockFileEx / flock).
 fn lock_settings(dir: &Path) -> Result<SettingsLock, String> {
+    let guard = SETTINGS_MUTEX.lock().unwrap_or_else(|p| p.into_inner());
     std::fs::create_dir_all(dir).map_err(|e| format!("mkdir failed: {e}"))?;
     let file = std::fs::OpenOptions::new()
         .create(true)
@@ -696,8 +745,8 @@ fn lock_settings(dir: &Path) -> Result<SettingsLock, String> {
         .truncate(false)
         .open(dir.join(SETTINGS_LOCK))
         .map_err(|e| format!("lock open failed: {e}"))?;
-    file.lock().map_err(|e| format!("lock failed: {e}"))?;
-    Ok(SettingsLock(file))
+    lock_or_unsupported(file.lock()).map_err(|e| format!("lock failed: {e}"))?;
+    Ok(SettingsLock(file, guard))
 }
 
 /// Same denylist as the page's stripSecretFields (settings.ts SECRET_KEY_RE = /password|token|secret/i), at every
@@ -896,8 +945,12 @@ fn settings_purge_recovery(app: tauri::AppHandle) -> Result<(), String> {
 // crate (no plugin needed). The fork coach password lives HERE, never in
 // localStorage. Errors surface as opaque strings; the caller degrades to
 // session-memory rather than writing clear text back to disk.
+// Mobile: the same commands exist but store nothing (see MOBILE_SECURE_STORAGE_UNAVAILABLE): get = None, set = an
+// error the caller already degrades on (session memory), delete = success.
+#[cfg(desktop)]
 const KEYCHAIN_SERVICE: &str = "FUMBBL40k";
 
+#[cfg(desktop)]
 fn keychain_entry(account: &str) -> Result<keyring::Entry, String> {
     if account.is_empty() {
         return Err("credential account must not be empty".into());
@@ -908,26 +961,50 @@ fn keychain_entry(account: &str) -> Result<keyring::Entry, String> {
 /// `None` = no stored credential (a first run), distinct from an error.
 #[tauri::command]
 fn keychain_get(account: String) -> Result<Option<String>, String> {
-    match keychain_entry(&account)?.get_password() {
-        Ok(secret) => Ok(Some(secret)),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(e) => Err(e.to_string()),
+    #[cfg(desktop)]
+    {
+        match keychain_entry(&account)?.get_password() {
+            Ok(secret) => Ok(Some(secret)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+    #[cfg(mobile)]
+    {
+        let _ = account;
+        Ok(None)
     }
 }
 
 #[tauri::command]
 fn keychain_set(account: String, secret: String) -> Result<(), String> {
-    keychain_entry(&account)?
-        .set_password(&secret)
-        .map_err(|e| e.to_string())
+    #[cfg(desktop)]
+    {
+        keychain_entry(&account)?
+            .set_password(&secret)
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(mobile)]
+    {
+        let _ = (account, secret);
+        Err(MOBILE_SECURE_STORAGE_UNAVAILABLE.into())
+    }
 }
 
 /// Idempotent: deleting an absent credential is success.
 #[tauri::command]
 fn keychain_delete(account: String) -> Result<(), String> {
-    match keychain_entry(&account)?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(e) => Err(e.to_string()),
+    #[cfg(desktop)]
+    {
+        match keychain_entry(&account)?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+    #[cfg(mobile)]
+    {
+        let _ = account;
+        Ok(())
     }
 }
 
@@ -960,13 +1037,20 @@ pub fn run() {
     // by the OTHER edition (shared identifier), keeps it ON. With it lifted, a .jnlp opens a NEW window (cold-start
     // argv path) instead of being forwarded - the Settings disclaimer says so.
     let context = tauri::generate_context!();
-    let public_edition = cfg!(public_edition);
-    let allow_second = public_edition && second_client::allow_at_boot(&context.config().identifier);
-    let single_instance = second_client::single_instance_enforced(
-        public_edition,
-        std::env::var_os(second_client::FORCE_ENV).is_some(),
-        allow_second,
-    );
+    // Desktop only: Android / iOS run one activity per app by design and have no single-instance plugin.
+    #[cfg(desktop)]
+    let single_instance = {
+        let public_edition = cfg!(public_edition);
+        let allow_second = public_edition && second_client::allow_at_boot(&context.config().identifier);
+        second_client::single_instance_enforced(
+            public_edition,
+            std::env::var_os(second_client::FORCE_ENV).is_some(),
+            allow_second,
+        )
+    };
+    #[cfg(mobile)]
+    let _ = &callback_reader;
+    #[cfg(desktop)]
     if single_instance {
         // When enabled it must be registered before every other plugin.
         builder = builder.plugin(tauri_plugin_single_instance::init(move |app, args, cwd| {
@@ -979,11 +1063,11 @@ pub fn run() {
         }));
     }
     // FUMBBL.COM pane: hide the docked FUMBBL webview whenever the main page (re)loads.
-    #[cfg(feature = "fumbbl-home")]
+    #[cfg(fumbbl_home)]
     {
         builder = builder.on_page_load(fumbbl_home::on_page_load);
     }
-    builder
+    builder = builder
         .manage(pending)
         .manage(asset_mods::AssetPackState::default())
         .manage(discord_presence::PresenceState::default())
@@ -994,7 +1078,7 @@ pub fn run() {
         .setup(|app| {
             // FUMBBL.COM pane: before the main webview starts, drop a fumbbl.com HSTS entry an earlier dev build left
             // in the main profile (it turns the game socket into wss:// and every spectate/join fails).
-            #[cfg(all(feature = "fumbbl-home", windows))]
+            #[cfg(all(fumbbl_home, windows))]
             if let Ok(local_data) = app.path().app_local_data_dir() {
                 fumbbl_home::purge_default_profile_fumbbl_hsts(&local_data);
             }
@@ -1007,10 +1091,15 @@ pub fn run() {
                         config.url = tauri::WebviewUrl::App("index.html".into());
                     }
                     // Owner 10-06: the last window size/position (clamped to its monitor), else the FUMBBL.COM site-fit
-                    // size in a build with the pane (window_state.rs).
+                    // size in a build with the pane (window_state.rs). Desktop only: a mobile activity fills its
+                    // window, there is nothing to remember or clamp.
+                    #[cfg(desktop)]
                     let plan = window_state::prepare(app.handle(), &mut config, fumbbl_home::AVAILABLE);
                     let window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?.build()?;
+                    #[cfg(desktop)]
                     window_state::finish(&window, plan);
+                    #[cfg(mobile)]
+                    let _ = window;
                 }
             }
             if std::env::var_os("FUMBBL_DEVTOOLS").is_some() {
@@ -1027,18 +1116,26 @@ pub fn run() {
         // path reaches the bounded native validator; the WebView never reads it.
         .plugin(tauri_plugin_dialog::init())
         // Opener: open external promo links (Twitch/Discord) in the system browser.
-        .plugin(tauri_plugin_opener::init())
-        // Owner 09-25: auto-updater — checks the public release's latest.json, verifies the minisign signature against
-        // the pubkey in tauri.conf.json, installs, and the JS side relaunches (process plugin).
-        .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_opener::init());
+    // Owner 09-25: auto-updater — checks the public release's latest.json, verifies the minisign signature against
+    // the pubkey in tauri.conf.json, installs, and the JS side relaunches (process plugin). Desktop only: an Android
+    // build is updated by installing a newer APK (the page hides the in-app update UI there, platform.ts).
+    #[cfg(desktop)]
+    {
+        builder = builder
+            .plugin(tauri_plugin_updater::Builder::new().build())
+            .plugin(tauri_plugin_process::init());
+    }
+    builder
         .invoke_handler(tauri::generate_handler![
+            platform::platform_info,
             launch_flags,
             app_patch::app_patch_status,
             app_patch::app_patch_check,
             app_patch::app_patch_install_part,
             app_patch::app_patch_activate,
             app_patch::app_patch_rollback,
+            app_patch::app_patch_boot_ok,
             app_patch::app_patch_prune,
             art_pack::art_pack_dir,
             art_pack::art_pack_installed,
@@ -1104,7 +1201,7 @@ pub fn run() {
         .expect("error while running tauri application")
         .run(|_app, _event| {
             // FUMBBL.COM pane: its private JNLP directory never outlives the app.
-            #[cfg(feature = "fumbbl-home")]
+            #[cfg(fumbbl_home)]
             if let tauri::RunEvent::Exit = _event {
                 fumbbl_home::on_exit();
             }
@@ -1231,6 +1328,17 @@ mod tests {
         assert_ne!(a, b);
         assert!(a.contains(&std::process::id().to_string()));
         assert_ne!(a, format!("{SETTINGS_FILE}.tmp"));
+    }
+
+    #[test]
+    fn unsupported_file_lock_proceeds_and_other_lock_errors_stay_fatal() {
+        use std::io::{Error, ErrorKind};
+        assert_eq!(lock_or_unsupported(Ok(())).unwrap(), true);
+        assert_eq!(lock_or_unsupported(Err(Error::new(ErrorKind::Unsupported, "lock() not supported"))).unwrap(), false);
+        for kind in [ErrorKind::PermissionDenied, ErrorKind::WouldBlock, ErrorKind::Other] {
+            let err = lock_or_unsupported(Err(Error::new(kind, "x"))).unwrap_err();
+            assert_eq!(err.kind(), kind);
+        }
     }
 
     #[test]

@@ -1166,13 +1166,14 @@ dependencies = [
 
 [[package]]
 name = "fumbbl40k"
-version = "1.0.351"
+version = "1.0.352"
 dependencies = [
  "base64 0.22.1",
  "dirs",
  "discord-presence",
  "hex",
  "image",
+ "jni 0.21.1",
  "keyring",
  "libc",
  "minisign-verify",

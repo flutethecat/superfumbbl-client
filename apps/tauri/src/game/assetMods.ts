@@ -781,10 +781,16 @@ export async function importAssetPack(): Promise<InstalledAssetPack | null> {
   assetMods.notice = '';
   try {
     const { open } = await import('@tauri-apps/plugin-dialog');
+    // Android (owner 11-13): the system picker returns a content:// URI, which the shell copies and reads
+    // (platform.rs resolve_picked); it knows no ".f40kmod" type, so it lists every file and the shell's check of the
+    // file itself decides. Backing out of that picker REJECTS instead of returning null: that is not an error.
     const selected = await open({
       multiple: false,
       directory: false,
       filters: [{ name: 'Super FUMBBL asset mod', extensions: ['f40kmod'] }],
+    }).catch((error: unknown) => {
+      if (/cancel/i.test(error instanceof Error ? error.message : String(error))) return null;
+      throw error;
     });
     if (!selected) return null;
     const preview = await invoke<InspectedAssetPack>('inspect_asset_pack', { path: selected });

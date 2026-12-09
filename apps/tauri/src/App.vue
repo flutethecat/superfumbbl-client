@@ -54,6 +54,7 @@ import { matchDisplayLabel, measuredRefreshHz, refreshDisplayRate, setDisplayRat
 import DisplayCaps from './components/DisplayCaps.vue';
 import GameMenuStats from './components/GameMenuStats.vue';
 import BetaLaunchSplash from './components/BetaLaunchSplash.vue';
+import AppReadyBeacon from './components/AppReadyBeacon.vue';
 import SettingsCategoryNav from './components/SettingsCategoryNav.vue';
 import SettingsSearch from './components/settings/SettingsSearch.vue';
 import { isSettingsSearchShortcut, revealSettingRow, type SettingsSearchGates } from './game/settingsSearch';
@@ -69,10 +70,11 @@ import { onReportOwnedKey } from './game/reportModalKeys';
 import { detectDevMode } from './game/devMode';
 import { fetch as tauriFetch } from '@tauri-apps/plugin-http';
 import { isNewerVersion, newerVersion, publishedVersion, recordPublishedVersion, setUpdateChecker, updateAvailableVersion, updateHintAfterReport } from './game/updateSignal';
-import { fetchLatestRelease, inAppUpdaterEnabled, isRequiredUpdate, MENU_RETURN_UPDATE_CHECK_DELAY_MS, parseVersion, PUBLIC_RELEASES_REPO, shouldCheckForUpdateOnMenuReturn, stripUpdateMarkers, updateAvailable } from './game/updateCheck';
+import { appPatchEnabled, fetchLatestRelease, inAppUpdaterEnabled, isRequiredUpdate, MENU_RETURN_UPDATE_CHECK_DELAY_MS, parseVersion, PUBLIC_RELEASES_REPO, shouldCheckForUpdateOnMenuReturn, stripUpdateMarkers, updateAvailable } from './game/updateCheck';
 import { updateNotesText } from './game/updateNotes';
 import { artPack, formatMb, syncArtPack, tauriArtPackHost, webArtPackHost } from './game/artPack';
-import { decideAppPatch, installAppPatch, lastAppPatchStatus, restartIntoPatch, shellUpdateAvailable, tauriAppPatchHost, useBuiltInVersion, versionLine, type AppPatchHost, type AppPatchOffer, type AppPatchStatus } from './game/appPatch';
+import { bootSurfaceReady, startBootConfirmation } from './game/appPatchBoot';
+import { confirmAppPatchBoot, decideAppPatch, installAppPatch, lastAppPatchStatus, restartIntoPatch, shellUpdateAvailable, tauriAppPatchHost, useBuiltInVersion, versionLine, type AppPatchHost, type AppPatchOffer, type AppPatchStatus } from './game/appPatch';
 import { presenceFor } from './game/discordPresence';
 import { handleDiscordSpectate } from './game/discordSpectateIntake';
 import { CONFIRMATION_SETTING_ROWS } from './game/confirmationSettings';
@@ -175,8 +177,9 @@ const updateProgress = ref<{ downloaded: number; total: number | null; phase: 'd
 const updateError = ref('');
 // Owner 09-30 (S51): the APP PATCH channel rides the same prompt — the shell pulls the signed web app parts, "Restart"
 // reloads the page. `appPatchStatus` = shell/embedded/active versions (About panel, D2); null outside the packaged
-// public edition (fork, dev cuts, web: no patch check, like the installer updater).
-const patchEnabled = inAppUpdaterEnabled({ appVersion, inTauri, forkEdition: FORK_EDITION });
+// public edition (fork, dev cuts, web: no patch check; updateCheck.ts). Owner 11-13: ON for Android too (the shell
+// takes only patches whose signed manifest names Android), so the About rollback shows there as well.
+const patchEnabled = appPatchEnabled({ appVersion, inTauri, forkEdition: FORK_EDITION, mobile: isMobile });
 const appPatchStatus = ref<AppPatchStatus | null>(null);
 let appPatchHost: AppPatchHost | null = null;
 // The offered patch while the prompt is up (reactive: while it is held the prompt never shows the installer's
@@ -242,7 +245,10 @@ async function runUpdateCheck(opts: { surfaceMidJoin?: boolean; explicit?: boole
 }
 async function runUpdateCheckBody(seen: SeenPublished, opts: { surfaceMidJoin?: boolean; explicit?: boolean }): Promise<void> {
   const heldBack = (): boolean => joinOrGameInProgress() && !opts.surfaceMidJoin;
-  if (inAppUpdaterEnabled({ appVersion, inTauri, forkEdition: FORK_EDITION })) {
+  // Owner 11-13: Android (mobile) runs the patch check (the shell offers only patches that name Android) but never the
+  // installer updater: a patch that needs a newer shell, or no patch, falls through to the release-page check below
+  // (where the APK lives). Desktop: both gates are the same, so its flow is unchanged.
+  if (patchEnabled) {
     // D2: installer updates compare with the SHELL version (a patched page is ahead of its shell).
     const shellVersion = (await loadAppPatchStatus())?.shellVersion ?? appVersion;
     if (appPatchHost) {
@@ -263,19 +269,21 @@ async function runUpdateCheckBody(seen: SeenPublished, opts: { surfaceMidJoin?: 
         console.warn('[app-patch] check failed', error);
       }
     }
-    try {
-      const { check } = await import('@tauri-apps/plugin-updater');
-      const update = await check({ timeout: 15_000 });
-      if (update) seePublished(seen, update.version);
-      if (update && shellUpdateAvailable(shellVersion, update.version)) {
-        updateAvailableVersion.value = newerVersion(updateAvailableVersion.value, update.version);
-        if (heldBack()) return;
-        pendingUpdate = update as unknown as UpdaterUpdate;
-        updatePrompt.value = { version: update.version, url: `https://github.com/${PUBLIC_RELEASES_REPO}/releases/tag/v${update.version}`, inApp: true, notes: stripUpdateMarkers(update.body), required: isRequiredUpdate(update.body) };
+    if (inAppUpdaterEnabled({ appVersion, inTauri, forkEdition: FORK_EDITION, mobile: isMobile })) {
+      try {
+        const { check } = await import('@tauri-apps/plugin-updater');
+        const update = await check({ timeout: 15_000 });
+        if (update) seePublished(seen, update.version);
+        if (update && shellUpdateAvailable(shellVersion, update.version)) {
+          updateAvailableVersion.value = newerVersion(updateAvailableVersion.value, update.version);
+          if (heldBack()) return;
+          pendingUpdate = update as unknown as UpdaterUpdate;
+          updatePrompt.value = { version: update.version, url: `https://github.com/${PUBLIC_RELEASES_REPO}/releases/tag/v${update.version}`, inApp: true, notes: stripUpdateMarkers(update.body), required: isRequiredUpdate(update.body) };
+        }
+        return;
+      } catch (error) {
+        console.warn('[update] in-app check failed, falling back to the release page', error);
       }
-      return;
-    } catch (error) {
-      console.warn('[update] in-app check failed, falling back to the release page', error);
     }
   }
   const latest = await fetchLatestRelease((url, init) => (inTauri ? tauriFetch(url, init) : fetch(url, init)));
@@ -339,7 +347,7 @@ function updatePercent(): number | null { const p = updateProgress.value; return
 // Owner 09-25: an invisible marker for the first in-app update test (1.0.23 → 1.0.24) — the console shows the build.
 // Owner 09-30 (S51): the packaged public edition logs `app X (shell Y)` once the shell answers.
 if (patchEnabled) void loadAppPatchStatus().then((s) => console.info(`[super-fumbbl] build ${versionLine(appVersion, s)} (${gitSha})`));
-else console.info(`[super-fumbbl] build ${appVersion} (${gitSha})`);
+else console.info(`[super-fumbbl] build ${versionName(appVersion)} (${gitSha})`);
 // Owner 09-25: besides the launch check, poll every 60 minutes — held back while a game is on screen so the
 // prompt never lands mid-turn; it fires on the next tick after the board is left, and re-offers after "Later".
 const UPDATE_POLL_MS = 60 * 60 * 1000;
@@ -683,6 +691,7 @@ import { uiZoomState } from './game/uiZoom';
 import { EDGE_PAN_SPEED, UI_ZOOM } from './game/settings';
 import { TOUCH_BUTTON_PX, TOUCH_HOLD_MS, settingGroupShown } from './game/touchMode';
 import { answerTouchModeChoice, startTouchModeRuntime, touchModeActive, touchModeChoiceOwed } from './game/touchModeRuntime';
+import { initPlatform, isMobile, versionName } from './platform';
 import { installTouchTooltips } from './game/touchTooltips';
 import { fumbblKeyConflict } from './game/settings';
 import { RIGHT_CLICK_BEHAVIOURS, type ControlLayer, type RightClickBehaviour } from './game/controlLayer';
@@ -895,8 +904,9 @@ const twitchChannelUrl = 'https://twitch.tv/flutethecat';
 // Owner ruling (console shell restructure): Hub is deprecated — Play is the console shell's landing/home blade.
 type AppView = 'home' | 'spectate' | 'play' | 'replay' | 'console' | 'team' | 'tournaments' | 'statistics' | 'league' | 'players' | 'store';
 const view = ref<AppView>('play');
-/** The FUMBBL.COM blade exists wherever its pane module is in the bundle (every edition since 10-06). */
-const homeBladeEnabled = !!FumbblHomePane;
+/** The FUMBBL.COM blade exists wherever its pane module is in the bundle (every edition since 10-06), except on Android:
+ *  the docked site is a second native webview the Android shell does not have (fumbbl_home.rs, platform.ts). */
+const homeBladeEnabled = !!FumbblHomePane && !isMobile;
 if (!homeBladeEnabled) watch(view, (v) => { if (v === 'home') view.value = 'play'; }, { flush: 'sync' });
 // ---- Owner 10-08: the floating FUMBBL window (components/FumbblFloat.vue) ----
 /** The FUMBBL.COM pane itself is what the shell shows right now (mirrors the template's branch order below). */
@@ -1767,6 +1777,10 @@ const settingsSearchGates: SettingsSearchGates = {
   'settings.devMode': () => settings.devMode,
   "settings.devMode && settings.coachBrain === 'fly-chaos'": () => settings.devMode && settings.coachBrain === 'fly-chaos',
   'appPatchStatus': () => !!appPatchStatus.value,
+  // Android: the Discord and Client windows fieldsets are not drawn (v-if="!isMobile"); Touch mode's help is the
+  // device text there (the index entry's infoIf). The same platform flag the template reads.
+  '!isMobile': () => !isMobile,
+  'isMobile': () => isMobile,
 };
 /**
  * Owner 11-12 (review r2): every overlay App.vue's template can draw ABOVE the Settings dialog (.modal-backdrop,
@@ -1820,6 +1834,10 @@ const SETTINGS_OVERLAYS: readonly { key: string; shown: () => boolean }[] = [
  *  being captured, and focus has not moved to a surface outside Settings (a child view's own card or dialog that took
  *  it, e.g. a bug-report list or an in-game notice). The Settings search's Ctrl+F and its Escape step answer only
  *  then. */
+/** Owner 10-06: during the client walkthrough's Settings walk its docked card and its docked corner Skip button sit
+ *  outside the dialog but belong to it. ONE list for both the focus trap (trapSettingsFocus) and the keyboard owner
+ *  (settingsOwnsKeyboard), so Ctrl+F / Escape keep working wherever the trap lets focus go. */
+const SETTINGS_DOCKED_TOUR_SELECTORS = ['.client-tour-card[data-docked="true"]', '.client-tour-skip-corner-wrap[data-docked="true"]'] as const;
 function settingsOwnsKeyboard(): boolean {
   if (!ui.settingsOpen) return false;
   if (SETTINGS_OVERLAYS.some((overlay) => overlay.shown())) return false;
@@ -1827,7 +1845,7 @@ function settingsOwnsKeyboard(): boolean {
   const active = document.activeElement;
   const backdrop = settingsDialog.value?.parentElement ?? null;
   return !active || active === document.body || !!backdrop?.contains(active)
-    || !!active.closest('.client-tour-card[data-docked="true"]');
+    || SETTINGS_DOCKED_TOUR_SELECTORS.some((selector) => !!active.closest(selector));
 }
 /** A search result was picked: show its tab, then scroll to, flash and focus its row. */
 function goToSetting(entry: SettingsSearchEntry): void {
@@ -2093,7 +2111,7 @@ function selectSettingsTab(tab: unknown, focusContent = false) {
 function trapSettingsFocus(event: KeyboardEvent) {
   if (credsMenuOpen.value || registerModalOpen.value) return;
   // Owner 10-06: during the client walkthrough's Settings walk its docked card joins the cycle (Back / Skip / Next).
-  trapDialogFocus(event, settingsDialog.value, [document.querySelector<HTMLElement>('.client-tour-card[data-docked="true"]')]);
+  trapDialogFocus(event, settingsDialog.value, SETTINGS_DOCKED_TOUR_SELECTORS.map((selector) => document.querySelector<HTMLElement>(selector)));
 }
 function trapCredsFocus(event: KeyboardEvent) { if (!registerModalOpen.value) trapDialogFocus(event, credsMenuDialog.value); }
 function trapRegisterFocus(event: KeyboardEvent) { trapDialogFocus(event, registerDialog.value); }
@@ -2691,6 +2709,7 @@ let stopTouchModeRuntime: (() => void) | null = null;
 let stopTouchTooltips: (() => void) | null = null;
 onMounted(() => {
   offShellActions = registerActionHandler(runShellAction);
+  void initPlatform(); // Android: asks the shell once whether this is ChromeOS (platform.ts); a no-op elsewhere
   stopTouchModeRuntime = startTouchModeRuntime();
   stopTouchTooltips = installTouchTooltips({ active: () => touchModeActive.value }); // touch mode: press-and-hold shows a control's tooltip
   window.addEventListener('keydown', onShellActionKey);
@@ -2698,6 +2717,21 @@ onMounted(() => {
     if (on) controllerRuntime.start(); else controllerRuntime.stop();
   }, { immediate: true, flush: 'sync' });
 });
+// Owner 11-13: the APP-PATCH BOOT HANDSHAKE and per-launch alive ping (app_patch.rs DocumentGate). main.ts has loaded
+// the settings file and the credential module (initCredentials: Android keeps passwords and tokens in memory only) and
+// installed the boot error latch before mount. Review r1 finding 3: onMounted alone is not proof (production Vue mounts
+// a comment node after a root render error), so the call waits for platform_info, a rendered frame and a usable surface
+// (review r3: the operational shell's AppReadyBeacon reported ready and the app root is rendered; no specific control
+// or viewport position), and never happens if a boot error was latched (appPatchBoot.ts). An Android shell drops a patch that does not get here.
+// Review: only the shells that run the handshake (Android, app_patch.rs HANDSHAKE_REQUIRED) are ever called. Installed
+// desktop shells 1.0.163..1.0.351 lack app_patch_boot_ok (or answer false), so desktop never calls it: no unknown-command
+// call and no console warning on every launch.
+let stopBootConfirmation: (() => void) | null = null;
+onMounted(() => {
+  if (!patchEnabled || !isMobile) return;
+  stopBootConfirmation = startBootConfirmation({ ready: initPlatform(), surface: () => bootSurfaceReady(document), confirm: () => confirmAppPatchBoot() });
+});
+onBeforeUnmount(() => { stopBootConfirmation?.(); stopBootConfirmation = null; });
 onBeforeUnmount(() => {
   offShellActions?.();
   stopTouchModeRuntime?.();
@@ -2717,6 +2751,9 @@ onBeforeUnmount(() => {
 
 <template>
   <main v-if="!firstOpenGateOpen" class="shell" :class="{ 'cb-accent': colorblindAccent, 'shell--in-game': !!gameStore.game.value }" :style="colorblindFilterStyle">
+    <!-- Owner 11-13 (review r3 finding 2): the app-patch readiness beacon, inside the operational shell in every layout
+         and during games (appPatchBoot.ts). Not rendered behind the launch splash / licence / setup gates. -->
+    <AppReadyBeacon v-if="patchEnabled" />
     <!-- Owner 09-10: colourblind correction filters (daltonization: the channel difference a dichromat cannot see is
          shifted into channels they can). Applied as a CSS filter on the shell, so the WebGL pitch and the DOM get the
          same treatment with no asset conversion. Matrices = I + M·(I − S), S = Machado 2009 full-severity simulation. -->
@@ -2982,7 +3019,7 @@ onBeforeUnmount(() => {
     <!-- Owner 09-23: a newer public release exists — one button opens its GitHub page. -->
     <div v-if="updatePrompt" class="modal-backdrop save-prompt-backdrop" :class="{ 'client-version-backdrop': updateFromVersionGate }" data-testid="update-prompt" @click.self="!updateProgress && dismissUpdate()">
       <div ref="updatePromptRoot" class="save-prompt" role="dialog" aria-modal="true" aria-labelledby="update-prompt-title">
-        <h3 id="update-prompt-title">{{ updatePrompt.required ? $t('app.savePrompt.superFumbblVersionIs', { version: updatePrompt.version }) : $t('app.savePrompt.superFumbblVersionIs2', { version: updatePrompt.version }) }}</h3>
+        <h3 id="update-prompt-title">{{ updatePrompt.required ? $t('app.savePrompt.superFumbblVersionIs', { version: versionName(updatePrompt.version) }) : $t('app.savePrompt.superFumbblVersionIs2', { version: versionName(updatePrompt.version) }) }}</h3>
         <p v-if="updatePrompt.required" class="hint">{{ $t('app.savePrompt.thisUpdateIsRequired') }}</p>
         <!-- Owner 09-25: the in-app path downloads + installs here and relaunches; the fallback opens the release page. -->
         <div v-if="updateProgress" class="update-progress" role="status" aria-live="polite">
@@ -3010,7 +3047,7 @@ onBeforeUnmount(() => {
     <div v-if="serverVersionBlockShown && serverVersionBlock" class="modal-backdrop save-prompt-backdrop" data-testid="server-version-block" @click.self="dismissServerVersionBlock()">
       <div ref="serverVersionBlockRoot" class="save-prompt" role="dialog" aria-modal="true" aria-labelledby="server-version-block-title" @keydown="onServerVersionBlockKeydown">
         <h3 id="server-version-block-title">{{ $t('app.savePrompt.fumbblUpdatedItsGame') }}</h3>
-        <p class="hint">{{ $t('app.savePrompt.fumbblSGameServer', { serverVersion: serverVersionBlock.serverVersion, appVersion, p2: serverVersionBlock.approved.join(', ') }) }}</p>
+        <p class="hint">{{ $t('app.savePrompt.fumbblSGameServer', { serverVersion: serverVersionBlock.serverVersion, appVersion: versionName(appVersion), p2: serverVersionBlock.approved.join(', ') }) }}</p>
         <p class="hint">{{ $t('app.savePrompt.playingIsDisabledUntil') }}</p>
         <div class="save-prompt-actions">
           <button class="primary" @click="openFumbblToPlay()">{{ $t('app.savePrompt.playWithTheFumbbl') }}</button>
@@ -3149,7 +3186,8 @@ onBeforeUnmount(() => {
             </div>
           </fieldset>
 
-          <fieldset class="settings-group">
+          <!-- Android: no local Discord desktop app to show presence through (platform.ts). -->
+          <fieldset v-if="!isMobile" class="settings-group">
             <legend>{{ $t('settings.general.discord.discord') }}</legend>
             <div class="row" data-setting-id="general.discordRichPresenceShow">
               <label class="row-main">
@@ -3206,8 +3244,9 @@ onBeforeUnmount(() => {
 
           <!-- Owner 10-22 ("Option A"): the shell reads this key (and allowSecondClientEdition) from settings.json at
                startup (second_client.rs). With the guard lifted a .jnlp is not forwarded to a running window: it starts
-               a new client that joins on its own (cold-start argv path) - the last sentence of the hint. -->
-          <fieldset class="settings-group">
+               a new client that joins on its own (cold-start argv path) - the last sentence of the hint.
+               Android: one app instance per device, so the group is hidden. -->
+          <fieldset v-if="!isMobile" class="settings-group">
             <legend>{{ $t('settings.general.clientWindows.clientWindows') }}</legend>
             <div class="row" data-setting-id="general.allowASecondClient">
               <label class="row-main">
@@ -3260,7 +3299,7 @@ onBeforeUnmount(() => {
                   </select>
                 </span>
               </label>
-              <SettingInfo :text="$t('settings.touch.modeInfo')" :def="$t('settings.touch.modeAuto')" />
+              <SettingInfo :text="$t(isMobile ? 'settings.touch.modeInfoDevice' : 'settings.touch.modeInfo')" :def="$t('settings.touch.modeAuto')" />
             </div>
             <div class="row" data-setting-id="controls.holdDuration">
               <label class="row-main">
@@ -5384,7 +5423,7 @@ onBeforeUnmount(() => {
             <h3 class="credits-head" data-setting-id="credits.version">{{ $t('settings.credits.version') }}</h3>
             <p class="hint" data-testid="app-version-line">{{ versionLine(appVersion, appPatchStatus) }}</p>
             <p v-if="appPatchStatus.lastError" class="hint update-error">{{ $t('settings.credits.lastAppUpdateError', { lastError: appPatchStatus.lastError }) }}</p>
-            <button v-if="appPatchStatus.activeVersion" type="button" data-setting-part="credits.version" @click="useBuiltInAppVersion()">{{ $t('settings.credits.useTheBuiltIn', { embeddedVersion: appPatchStatus.embeddedVersion }) }}</button>
+            <button v-if="appPatchStatus.activeVersion" type="button" data-setting-part="credits.version" @click="useBuiltInAppVersion()">{{ $t('settings.credits.useTheBuiltIn', { embeddedVersion: versionName(appPatchStatus.embeddedVersion) }) }}</button>
           </template>
           <h3 class="credits-head">{{ $t('settings.credits.attributions') }}</h3>
           <p class="hint">{{ $t('settings.credits.thirdPartyAssetsAnd') }}</p>
@@ -5771,7 +5810,7 @@ onBeforeUnmount(() => {
       <!-- Owner commission 08-12: persistent version stamp, bottom-right of every view. Reads the SAME build-injected
            __APP_VERSION__ (package.json + dev letter) the release stamps use — never hand-maintained, and it shows the
            BARE version so a stray dev letter would be visible here (leak canary). -->
-      <div class="version-stamp" :title="$t('app.buildGitsha', { gitSha })">v{{ appVersion }}</div>
+      <div class="version-stamp" :title="$t('app.buildGitsha', { gitSha })">v{{ versionName(appVersion) }}</div>
     </div>
     <!-- Owner 10-06: the client walkthrough - after the first-launch wizard (the shell is only mounted once the
          first-open gate, wizard included, has cleared) and after the FUMBBL.COM site walkthrough when the pane exists;

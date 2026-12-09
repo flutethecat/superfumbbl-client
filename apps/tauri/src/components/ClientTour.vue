@@ -19,6 +19,7 @@ import {
   TOUR_BLADES,
   HUD_UNAVAILABLE_NOTE,
   clientStep,
+  cornerSkipPlace,
   dockBeside,
   isHudStep,
   isSettingsStep,
@@ -74,8 +75,11 @@ watch(() => props.settingsOpen, (open) => { if (!open && active.value) void tour
 
 // ---- layout ----
 const card = ref<HTMLElement | null>(null);
+const cornerSkip = ref<HTMLElement | null>(null);
 const layout = reactive({
   card: { x: 0, y: 0 },
+  /** The corner Skip button's place (game/clientTour.ts cornerSkipPlace); null = no free spot, not shown. */
+  corner: { right: 16, bottom: 16 } as { right: number; bottom: number } | null,
   mini: null as null | { x: number; y: number },
   targets: [] as Rect[],
   /** The label of each target (same order), null = none. */
@@ -167,6 +171,16 @@ function relayout(): void {
     pos = placeNear(viewport, found[0] ?? null, size);
   }
   layout.card = pos;
+  const cb = cornerSkip.value?.getBoundingClientRect();
+  // Besides the arrow targets and the card: the whole in-match bar (.config-bar) and the touch quick menu (review
+  // 11-12: in touch mode the menu's items replace the bar's and carry no tour anchor of their own).
+  const hud: Rect[] = [];
+  for (const node of Array.from(document.querySelectorAll('.config-bar, [data-testid="touch-quick-menu"]'))) {
+    const r = rectOf(node);
+    if (r) hud.push(r);
+  }
+  layout.corner = cornerSkipPlace(viewport, { width: cb?.width || 190, height: cb?.height || 44 },
+    [...found, ...hud, { x: pos.x, y: pos.y, width: size.width, height: size.height }]);
   const fa = focusAnchor.value;
   layout.mini = fa ? { x: Math.max(16, Math.min(viewport.width - 336, fa.x + fa.width / 2 - 160)), y: fa.y + fa.height + 14 } : null;
 }
@@ -206,15 +220,30 @@ function onBladeClick(event: MouseEvent): void {
   const id = el?.getAttribute('data-tour')?.slice('blade-'.length) as BladeId | undefined;
   if (id && (TOUR_BLADES as readonly string[]).includes(id)) void tour.dispatch({ type: 'blade', blade: id, via: 'blade' });
 }
+/** Review 11-12: the touch quick menu can open under the corner Skip. Its DOM change places the button again at
+ *  once (a MutationObserver runs after the change and before the next paint), instead of at the next 250 ms tick. A
+ *  click listener cannot do this: its microtasks run before the menu's own click handler has opened the menu. */
+let menuObserver: MutationObserver | null = null;
+function onDomChange(records: MutationRecord[]): void {
+  if (!cardVisible.value) return;
+  const inMenu = (node: Node | null) => node instanceof Element && !!node.closest('[data-testid="touch-quick-menu"]');
+  if (records.some((r) => inMenu(r.target) || Array.from(r.addedNodes).some(inMenu))) relayout();
+}
 onMounted(() => {
   interval = window.setInterval(relayout, 250);
   window.addEventListener('resize', relayout);
   document.addEventListener('click', onBladeClick, true);
+  if (typeof MutationObserver === 'function') {
+    menuObserver = new MutationObserver(onDomChange);
+    menuObserver.observe(document.body, { childList: true, subtree: true });
+  }
 });
 onBeforeUnmount(() => {
   window.clearInterval(interval);
   window.removeEventListener('resize', relayout);
   document.removeEventListener('click', onBladeClick, true);
+  menuObserver?.disconnect();
+  menuObserver = null;
   tour.stop();
   ui.clientTourActive = false;
 });
@@ -230,7 +259,7 @@ const docked = computed(() => !!step.value && isSettingsStep(step.value.id));
  *  trap, so Tab / Shift+Tab cycle dialog <-> Back / Skip / Next from either side. */
 function onCardKeydown(event: KeyboardEvent): void {
   if (!docked.value || event.key !== 'Tab') return;
-  trapDialogFocus(event, document.querySelector<HTMLElement>('.settings-pane'), [card.value]);
+  trapDialogFocus(event, document.querySelector<HTMLElement>('.settings-pane'), [card.value, cornerSkip.value]);
 }
 
 defineExpose({ tour });
@@ -280,6 +309,12 @@ defineExpose({ tour });
         <button v-if="!step!.waits" type="button" class="primary" @click="tour.dispatch({ type: 'next' })">{{ $t('tour.clientTourCard.next') }}</button>
       </div>
     </section>
+    <!-- Owner 11-12: always in the window's bottom-right corner while the walkthrough shows, wherever the card sits. -->
+    <!-- The wrap is the focus-cycle root the Settings trap is given (a trap root lists the controls INSIDE it). -->
+    <div v-show="layout.corner" ref="cornerSkip" class="client-tour-skip-corner-wrap" :data-docked="docked"
+      :style="layout.corner ? { right: layout.corner.right + 'px', bottom: layout.corner.bottom + 'px' } : undefined" @keydown="onCardKeydown">
+      <button type="button" class="client-tour-skip-corner" data-testid="client-tour-skip-corner" @click="tour.dispatch({ type: 'skip' })">{{ $t('tour.clientTourCard.skipWalkthrough') }}</button>
+    </div>
     <section v-if="layout.mini && focusBlade" class="client-tour-mini" role="note" :data-blade="focusBlade"
       :style="{ left: layout.mini.x + 'px', top: layout.mini.y + 'px' }">
       <strong>{{ BLADE_LABEL[focusBlade] }}</strong>
@@ -336,6 +371,22 @@ defineExpose({ tour });
 .client-tour-card button.secondary { color: #f3eee2; background: #202323; border: 1px solid #762025; }
 .client-tour-card button.back { color: #f3eee2; background: none; border: 1px solid #3a3f44; }
 .client-tour-card button.skip { margin-right: auto; color: #aaa59b; background: none; border: none; padding: 8px 4px; text-decoration: underline; }
+.client-tour-skip-corner-wrap { position: absolute; right: 16px; bottom: 16px; pointer-events: auto; }
+.client-tour-skip-corner {
+  min-height: 44px;
+  padding: 10px 20px;
+  color: #f3eee2;
+  font: inherit;
+  font-size: 15px;
+  letter-spacing: 0.05em;
+  background: #202323;
+  border: 1px solid #762025;
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+  cursor: pointer;
+  pointer-events: auto;
+}
+.client-tour-skip-corner:hover, .client-tour-skip-corner:focus-visible { border-color: #f0383f; }
 .client-tour-mini {
   position: absolute;
   box-sizing: border-box;

@@ -9,6 +9,7 @@ import {
   stampStoredPassword40k,
   takeLegacyPassword40k,
 } from './settings';
+import { isMobile } from '../platform';
 
 /**
  * The FUMBBL40k (fork) coach password — the ONE holder in the client.
@@ -34,6 +35,11 @@ const ACCOUNT = 'coach40k';
 const ACCOUNT_FUMBBL = 'fumbbl';
 
 const inTauri = typeof window !== 'undefined' && ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
+
+/** Android (owner 11-12): no OS credential store yet, and NEVER a clear-text fallback. Both passwords live in session
+ *  memory only - never written to localStorage or the settings file, any old clear-text copy is retired - and the
+ *  coach types them again after a restart. The keychain commands are not even asked. Desktop is unchanged. */
+const sessionOnly = inTauri && isMobile;
 
 async function keychain<T>(command: string, args: Record<string, unknown>): Promise<T> {
   const { invoke } = await import('@tauri-apps/api/core');
@@ -72,11 +78,15 @@ installCoachPassword40kReader(coachPassword);
 // While the OS store is unusable the clear-text blob copy is the ONLY place the password can
 // survive a restart, so the settings persist path must keep stamping it. '' the rest of the time:
 // a healthy keychain means no clear-text copy is written, which is the whole point of the move.
-installForkPasswordFallbackReader(() => (credentialStore.memoryOnly ? password.value : ''));
+installForkPasswordFallbackReader(() => (credentialStore.memoryOnly && !sessionOnly ? password.value : ''));
 
-/** Write-through: OS store first, and a localStorage copy ONLY when that store refused. */
+/** Write-through: OS store first, and a localStorage copy ONLY when that store refused (never on Android). */
 export async function setCoachPassword(value: string): Promise<void> {
   password.value = value;
+  if (sessionOnly) {
+    purgeStoredPassword40k(); // memory only: any clear-text copy goes
+    return;
+  }
   if (!inTauri) {
     // Browser preview: no OS store exists, so the blob is the only place this can live.
     stampStoredPassword40k(value);
@@ -143,6 +153,11 @@ export function initCredentials(): Promise<void> {
 
 async function initForkPassword(): Promise<void> {
   const legacy = takeLegacyPassword40k();
+  if (sessionOnly) {
+    password.value = legacy; // usable this session; never written back
+    purgeStoredPassword40k();
+    return;
+  }
   if (!inTauri) {
     password.value = legacy;
     // memoryOnly drives the persist fallback, so it must be true whether or not a password
@@ -179,6 +194,7 @@ async function initForkPassword(): Promise<void> {
  */
 async function initFumbblPassword(): Promise<void> {
   if (!inTauri) return; // browser preview: the localStorage blob keeps holding it, as today
+  if (sessionOnly) { purgeStoredPassword(); return; } // Android: the in-memory value only, no clear-text copy kept
   try {
     const stored = await keychain<string | null>('keychain_get', { account: ACCOUNT_FUMBBL });
     if (stored !== null) {
@@ -210,6 +226,7 @@ function armFumbblWatcher(): void {
 }
 
 async function writeFumbblPassword(value: string): Promise<void> {
+  if (sessionOnly) { purgeStoredPassword(); return; } // Android: memory only (settings.password), never stamped
   try {
     if (value) await keychain('keychain_set', { account: ACCOUNT_FUMBBL, secret: value });
     else await keychain('keychain_delete', { account: ACCOUNT_FUMBBL });

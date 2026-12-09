@@ -8,6 +8,7 @@ import './styles/lm-blades.css';
 import './styles/lm-game-menu.css';
 import './styles/lm-game/index.css';
 import { initCredentials } from './game/credentials';
+import { installBootErrorLatch } from './game/appPatchBoot';
 import { installFocusClickGuard } from './game/focusClickGuard';
 import { installFontStackVariables } from './game/fontStacks';
 import { setLocale } from './i18n';
@@ -15,6 +16,7 @@ import { installPitchLabels } from './game/pitchLabels';
 import { installAccessibilityModes } from './game/accessibilityModes';
 import { installVisualSoundCues } from './game/visualSoundCues';
 import './styles/accessibilityModes.css';
+import './styles/hud-portrait.css'; // owner 11-14: compact scoreboard, no team logos in a narrow portrait window
 import './styles/touch-mode.css'; // touch mode sizing + the window X (both modes)
 import { initSettingsFile, settings } from './game/settings';
 import {
@@ -96,7 +98,11 @@ async function boot() {
   try { installAccessibilityModes(); } catch (error) { console.warn('Accessibility modes could not be installed', error); }
   try { installVisualSoundCues(); } catch (error) { console.warn('Visual sound cues could not be installed', error); }
   // Components import $t from src/i18n themselves (i18nPlugin also exists for templates that do not).
-  createApp(App).mount('#app');
+  // Review r1 finding 3: the app-patch boot error latch goes in BEFORE mount (appPatchBoot.ts), so a root render error
+  // that production Vue would swallow keeps this launch from confirming a patch.
+  const app = createApp(App);
+  installBootErrorLatch(app);
+  app.mount('#app');
 }
 
 void boot();

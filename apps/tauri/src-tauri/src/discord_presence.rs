@@ -6,6 +6,10 @@
 //! The Discord application id is a public identifier (not a secret): baked in at build time from
 //! SUPER_FUMBBL_DISCORD_APP_ID, or the default below. Without an id every command is a no-op.
 //! Discord rate-limits presence updates to one per 15 s; the worker coalesces to the latest state.
+//!
+//! Mobile (Android / iOS): no Discord desktop IPC and no discord-presence crate; the commands stay and report
+//! "not available" (available = false, set / clear = Ok(false)).
+#![cfg_attr(mobile, allow(dead_code, unused_imports))]
 use std::{
     sync::{
         mpsc::{self, RecvTimeoutError, Sender},
@@ -15,9 +19,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(desktop)]
 use discord_presence::{models::EventData, Client, Event};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, State};
+#[cfg(desktop)]
+use tauri::Emitter;
+use tauri::{AppHandle, State};
 
 /// Set by the owner on the Discord developer portal ("Super FUMBBL", 09-24); overridable per build.
 const DEFAULT_APP_ID: &str = "1552724409523900468";
@@ -56,6 +63,7 @@ pub struct PresenceState {
 const MIN_INTERVAL: Duration = Duration::from_secs(15);
 const RETRY_INTERVAL: Duration = Duration::from_secs(30);
 
+#[cfg(desktop)]
 fn worker(app: AppHandle, id: u64, rx: mpsc::Receiver<Msg>) {
     let mut client = Client::new(id);
     let spectate_app = app.clone();
@@ -134,6 +142,13 @@ fn party_id_for(secret: &str) -> String {
     format!("party:{secret}")
 }
 
+/// Mobile: there is no local Discord desktop app to talk to, so presence is never available (every command a no-op).
+#[cfg(mobile)]
+fn sender(_app: &AppHandle, _state: &PresenceState) -> Option<Sender<Msg>> {
+    None
+}
+
+#[cfg(desktop)]
 fn sender(app: &AppHandle, state: &PresenceState) -> Option<Sender<Msg>> {
     let id = app_id()?;
     let mut guard = state.tx.lock().ok()?;
@@ -152,7 +167,7 @@ fn sender(app: &AppHandle, state: &PresenceState) -> Option<Sender<Msg>> {
 /// Whether a Discord application id is configured for this build.
 #[tauri::command]
 pub fn discord_presence_available() -> bool {
-    app_id().is_some()
+    cfg!(desktop) && app_id().is_some()
 }
 
 #[tauri::command]

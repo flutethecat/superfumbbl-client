@@ -596,3 +596,26 @@ export function placeChips(targets: Rect[], gap: number = CHIP_MIN_GAP): { x: nu
 export const TWITCH_CHANNEL = 'flutethecat';
 export const TWITCH_CHANNEL_URL = `https://twitch.tv/${TWITCH_CHANNEL}`;
 export const FUMBBL_DONATE_URL = 'https://fumbbl.com/p/donate';
+
+/** Owner 11-12: where the corner "Skip walkthrough" button sits, as distances from the window's right and bottom
+ *  edges. It never covers what `keepClear` lists (arrow targets, the card, the in-match bar and touch menu): from the
+ *  corner (16 px in) it is lifted above whatever it would overlap, 12 px gap; with no room above it slides left along
+ *  the bottom edge instead; with no room either way it is not shown (null) - the card keeps its own Skip. */
+export function cornerSkipPlace(viewport: { width: number; height: number }, size: { width: number; height: number }, keepClear: Rect[]): { right: number; bottom: number } | null {
+  const hits = (x: number, y: number) => keepClear.filter((r) => r.x - 12 < x + size.width && r.x + r.width + 12 > x && r.y - 12 < y + size.height && r.y + r.height + 12 > y);
+  let bottom = 16;
+  for (let pass = 0; pass <= keepClear.length; pass += 1) {
+    const hit = hits(viewport.width - 16 - size.width, viewport.height - bottom - size.height);
+    if (!hit.length) return { right: 16, bottom };
+    bottom = viewport.height - Math.min(...hit.map((r) => r.y)) + 12;
+    if (bottom + size.height > viewport.height - 8) break;
+  }
+  let right = 16;
+  for (let pass = 0; pass <= keepClear.length; pass += 1) {
+    const hit = hits(viewport.width - right - size.width, viewport.height - 16 - size.height);
+    if (!hit.length) return { right, bottom: 16 };
+    right = viewport.width - Math.min(...hit.map((r) => r.x)) + 12;
+    if (right + size.width > viewport.width - 8) break;
+  }
+  return null;
+}
