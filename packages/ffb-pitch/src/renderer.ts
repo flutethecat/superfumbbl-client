@@ -4576,6 +4576,8 @@ export class PitchRenderer {
   private bncAimSquares: Square[] = [];
   private bncAimKind: 'bnc' | 'punt' = 'bnc';
   private bncAimCoords: [number, number][] = [];
+  /** Owner 12-07: the aim fan's crosshairs, pulsed with the push ones; rebuilt by every drawBncAim. */
+  private bncAimCrosshairs: { node: Graphics; base: number }[] = [];
   onPuntReaim: ((dir: 'ccw' | 'cw') => void) | null = null;
   private puntConeCenterWorld: { x: number; y: number } | null = null;
   private puntReaimHits: { dir: 'ccw' | 'cw'; ax: number; ay: number; bx: number; by: number; radius: number }[] = [];
@@ -4650,7 +4652,7 @@ export class PitchRenderer {
 
   /** Owner 2026-07-13 (B&C phase 2): the SCATTER destination square — a crosshair marks where the Fanatic
    *  actually landed (the server's throw-in result), shown alongside the d6 while the reroll is offered. Drawn
-   *  on overlayLayer; cleared when the next aim arms or via setBncScatterDest(null). */
+   *  on pathLayer (above the tokens); cleared when the next aim arms or via setBncScatterDest(null). */
   private bncScatterDest: Square | null = null;
   private bncScatterFrom: Square | null = null;
   setBncScatterDest(square: Square | null, from?: Square): void {
@@ -6752,6 +6754,7 @@ export class PitchRenderer {
     this.bncAimFrom = null;
     this.bncAimSquares = [];
     this.bncAimCoords = [];
+    this.bncAimCrosshairs = [];
     this.swoopPathFrom = null;
     this.swoopPaths = [];
     this.puntConeCenterWorld = null;
@@ -10320,9 +10323,9 @@ export class PitchRenderer {
   /** Owner 2026-07-03: the push / pick / keg target crosshairs pulse (scale + alpha) to draw the eye to where to click. */
   private pulseTargetCrosshairs(): void {
     if (this.pushCrosshairs.length === 0 && this.pickCrosshairs.length === 0 && this.kegCrosshairs.length === 0
-      && this.quickSnapCrosshairs.length === 0 && this.skillTargetMarks.length === 0) return;
+      && this.quickSnapCrosshairs.length === 0 && this.skillTargetMarks.length === 0 && this.bncAimCrosshairs.length === 0) return;
     const p = 0.5 + 0.5 * Math.sin(performance.now() / 200);
-    for (const ch of [...this.pushCrosshairs, ...this.pickCrosshairs, ...this.kegCrosshairs, ...this.quickSnapCrosshairs, ...this.skillTargetMarks]) {
+    for (const ch of [...this.pushCrosshairs, ...this.pickCrosshairs, ...this.kegCrosshairs, ...this.quickSnapCrosshairs, ...this.skillTargetMarks, ...this.bncAimCrosshairs]) {
       if (ch.node.destroyed) continue;
       // Owner 2026-07-08: a subtler pulse — a small 0.94→1.06 breathe (was 0.82→1.14, too big).
       ch.node.scale.set(ch.base * (0.94 + 0.12 * p));
@@ -10375,6 +10378,7 @@ export class PitchRenderer {
     this.blockPreviewDecorKey = null;
     this.kegCrosshairs = []; // clear ticker-visible references before destruction
     this.skillTargetMarks = [];
+    this.bncAimCrosshairs = []; // ticker-visible too; drawBncAim rebuilds it below
     for (const child of this.pathLayer.removeChildren()) this.destroyKeepingTextWarm(child);
     if (hoverSquareMarker && !hoverSquareMarker.destroyed) this.overlayLayer.addChild(hoverSquareMarker);
     if (this.movementReachLayer.children.length > 0) this.overlayLayer.addChild(this.movementReachLayer);
@@ -10393,7 +10397,7 @@ export class PitchRenderer {
     // teamHome, not viewer).
     this.drawO66TackleZones();
     this.drawSpectatorTackleZones(); // owner 10-12: spectate / replay only (the host holds it at 'none' in play)
-    // Owner 2026-07-13: BALL & CHAIN aim arrows (drawn on overlayLayer, cleared with it each redraw).
+    // Owner 2026-07-13: BALL & CHAIN aim arrows (drawn on pathLayer, cleared with it each redraw).
     this.drawBncAim();
     this.drawSwoopPaths();
     this.drawJumpCrosshairs();
@@ -13850,12 +13854,14 @@ export class PitchRenderer {
   /** Owner 2026-07-03: while a pushback choice is live, EVERY candidate square
    *  renders as a gold arrow from the defender; once one is chosen (`selected`
    *  on the wire) the others fade out and the chosen one pulses (ticker). */
-  /** Owner 2026-07-13: draw the BALL & CHAIN aim arrows on overlayLayer — a gold push arrow from the Fanatic to
-   *  each orthogonal aim square + a clickable crosshair at each tip, populating bncAimCoords for the hit-test.
+  /** Owner 2026-07-13: draw the BALL & CHAIN aim arrows — a gold push arrow from the Fanatic to each orthogonal
+   *  aim square with a pulsing crosshair at each tip, as the pushback offer (owner 12-07), populating
+   *  bncAimCoords for the hit-test.
    *  Reuses the push-rail primitives (pushArrowGraphic / buildPushCrosshair) without touching their state; drawn
-   *  and cleared with overlayLayer each redrawOverlays. The aim is a FACING, not a walk — the server scatters. */
+   *  on pathLayer (above the tokens) and cleared with it each redrawOverlays. The aim is a FACING, not a walk — the server scatters. */
   private drawBncAim(): void {
     this.bncAimCoords = [];
+    this.bncAimCrosshairs = [];
     // Owner 10-22 (Astra r3): every B&C mark is where the FANATIC arrives - his base, not the occupant's / default.
     const bncMover = this.playerIdAt(this.bncScatterFrom ?? this.bncAimFrom);
     this.puntConeCenterWorld = null;
@@ -13890,7 +13896,17 @@ export class PitchRenderer {
       die.alpha = 0.9;
       layer.addChild(die);
     };
-    // Phase 2: the SCATTER destination crosshair (where the Fanatic actually landed) — shown while the reroll
+    // Owner 12-07: the scatter result shows a crosshair only where the Fanatic lands on another player (a block).
+    // Model truth (playerDataArray): players on the pitch only (rendersOnPitch, so box/dugout entries never count;
+    // prone and stunned players do, the Fanatic still hits them), the Fanatic himself excluded. He is matched by his
+    // origin square AND as the acting player, so a frame where the model already moved him onto the landing square
+    // (or a result armed without its origin) never marks him as his own target (Neon r1 #1/#2).
+    const acting = this.actingPlayerId();
+    const hitsPlayer = (square: Square): boolean => this.game?.fieldModel.playerDataArray.some(
+      (d) => d.playerId !== bncMover && d.playerId !== acting && rendersOnPitch(d.playerState)
+        && d.playerCoordinate?.[0] === square[0] && d.playerCoordinate?.[1] === square[1],
+    ) ?? false;
+    // Phase 2: the SCATTER destination (where the Fanatic actually landed) — shown while the reroll
     // is offered, independent of the aim arrows (they're mutually exclusive: aim precedes the scatter).
     const scatterDest = this.bncScatterDest;
     const scatterFrom = this.bncScatterFrom;
@@ -13904,7 +13920,8 @@ export class PitchRenderer {
         arrow.alpha = 1;
         this.pathLayer.addChild(arrow);
       }
-      this.overlayLayer.addChild(this.buildPushCrosshair(scatterDest, undefined, undefined, bncMover));
+      // Above the tokens (pathLayer, like the aim fan's): the crosshair marks the player being hit, so it must not hide under him.
+      if (hitsPlayer(scatterDest)) this.pathLayer.addChild(this.buildPushCrosshair(scatterDest, undefined, undefined, bncMover));
       addRushChip(scatterDest, this.overlayLayer);
     }
     const from = this.bncAimFrom;
@@ -13915,17 +13932,16 @@ export class PitchRenderer {
     }
     for (const sq of this.bncAimSquares) {
       if (!isOnPitch(sq)) continue;
-      // B&C readability (owner 08-12 ③): direction arrows ride ABOVE the tokens (pathLayer, the kick z-precedent),
-      // dimmed to 30% where the tip lands on a player so the arrow reads without occluding them. Occupancy is
-      // model-truth (playerDataArray) so it's independent of the token-draw pass order. Crosshair (click target)
-      // stays full-alpha.
-      const occupied = this.game?.fieldModel.playerDataArray.some(
-        (d) => d.playerCoordinate?.[0] === sq[0] && d.playerCoordinate?.[1] === sq[1],
-      ) ?? false;
+      // B&C readability (owner 08-12 ③): direction arrows ride ABOVE the tokens (pathLayer, the kick z-precedent).
+      // Owner 12-07: exactly the pushback offer's look - the push arrow into every square (alpha 0.95, never dimmed
+      // over a player) and the push crosshair at its tip, pulsing like the push crosshairs (pulseTargetCrosshairs).
+      // The crosshair is only a picture: clicks hit-test bncAimCoords.
       const arrow = this.pushArrowGraphic(from, sq, { playerId: bncMover });
-      if (occupied) arrow.alpha = 0.3;
+      arrow.alpha = 0.95;
       this.pathLayer.addChild(arrow);
-      this.pathLayer.addChild(this.buildPushCrosshair(sq, undefined, undefined, bncMover));
+      const cross = this.buildPushCrosshair(sq, undefined, undefined, bncMover);
+      this.bncAimCrosshairs.push({ node: cross, base: cross.scale.x });
+      this.pathLayer.addChild(cross);
       addRushChip(sq, this.pathLayer);
       this.bncAimCoords.push([sq[0], sq[1]]);
     }
