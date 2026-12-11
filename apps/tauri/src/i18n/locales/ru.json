@@ -49,6 +49,8 @@
   "app.savePrompt.leaveTheGameAnd": "Покинуть игру и вернуться в меню?",
   "app.savePrompt.playWithTheFumbbl": "Играть в клиенте FUMBBL",
   "app.savePrompt.playingIsDisabledUntil": "Игра недоступна, пока не выйдет совместимое обновление. Наблюдение и повторы работают. Чтобы сыграть эту игру сейчас, используй основной клиент FUMBBL.",
+  "app.savePrompt.pastriesGameBody": "Этот матч разрешает бретонскую выпечку, которую Super FUMBBL пока не поддерживает. Исправление уже в работе. Чтобы сыграть этот матч сейчас, используйте основной клиент FUMBBL.",
+  "app.savePrompt.pastriesGameTitle": "В этом матче есть бретонская выпечка",
   "app.savePrompt.restart": "Перезапустить",
   "app.savePrompt.retry": "Повторить",
   "app.savePrompt.returnToMenu": "Вернуться в меню",

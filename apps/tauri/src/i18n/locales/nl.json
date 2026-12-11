@@ -49,6 +49,8 @@
   "app.savePrompt.leaveTheGameAnd": "Het spel verlaten en terug naar het menu?",
   "app.savePrompt.playWithTheFumbbl": "Spelen met de FUMBBL-client",
   "app.savePrompt.playingIsDisabledUntil": "Spelen is uitgeschakeld tot er een compatibele update uitkomt. Toekijken en replays werken nog wel. Gebruik de hoofd-FUMBBL-client om dit spel nu te spelen.",
+  "app.savePrompt.pastriesGameBody": "Deze wedstrijd staat Bretonnische gebakjes toe, die Super FUMBBL nog niet kan spelen. Er komt een oplossing aan. Gebruik de hoofdclient van FUMBBL om deze wedstrijd nu te spelen.",
+  "app.savePrompt.pastriesGameTitle": "Deze wedstrijd gebruikt Bretonnische gebakjes",
   "app.savePrompt.restart": "Herstarten",
   "app.savePrompt.retry": "Opnieuw proberen",
   "app.savePrompt.returnToMenu": "Terug naar menu",

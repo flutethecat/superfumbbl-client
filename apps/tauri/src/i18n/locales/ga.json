@@ -49,6 +49,8 @@
   "app.savePrompt.leaveTheGameAnd": "Fág an cluiche agus fill ar an roghchlár?",
   "app.savePrompt.playWithTheFumbbl": "Imir leis an gcliant FUMBBL",
   "app.savePrompt.playingIsDisabledUntil": "Tá imirt díchumasaithe go dtí go n-eisítear nuashonrú comhoiriúnach. Oibríonn féachaint agus athsheinm i gcónaí. Chun an cluiche seo a imirt anois, úsáid príomhchliant FUMBBL.",
+  "app.savePrompt.pastriesGameBody": "Ceadaíonn an cluiche seo Taosráin Bhriotánacha, rud nach féidir le Super FUMBBL a imirt fós. Tá réiteach ar an mbealach. Chun an cluiche seo a imirt anois, úsáid príomhchliant FUMBBL.",
+  "app.savePrompt.pastriesGameTitle": "Úsáideann an cluiche seo Taosráin Bhriotánacha",
   "app.savePrompt.restart": "Atosaigh",
   "app.savePrompt.retry": "Bain triail eile as",
   "app.savePrompt.returnToMenu": "Fill ar an Roghchlár",

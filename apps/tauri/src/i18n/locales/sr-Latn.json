@@ -49,6 +49,8 @@
   "app.savePrompt.leaveTheGameAnd": "Napustiti igru i vratiti se u meni?",
   "app.savePrompt.playWithTheFumbbl": "Igraj sa FUMBBL klijentom",
   "app.savePrompt.playingIsDisabledUntil": "Igranje je onemogućeno dok ne izađe kompatibilno ažuriranje. Gledanje uživo i snimci i dalje rade. Da bi sada igrao ovu igru, koristi glavni FUMBBL klijent.",
+  "app.savePrompt.pastriesGameBody": "Ova utakmica dozvoljava bretonske kolače, koje Super FUMBBL još ne podržava. Ispravka stiže. Da biste sada igrali ovu utakmicu, koristite glavni FUMBBL klijent.",
+  "app.savePrompt.pastriesGameTitle": "Ova utakmica koristi bretonske kolače",
   "app.savePrompt.restart": "Ponovo pokreni",
   "app.savePrompt.retry": "Pokušaj ponovo",
   "app.savePrompt.returnToMenu": "Nazad u meni",

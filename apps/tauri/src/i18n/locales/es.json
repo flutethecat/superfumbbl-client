@@ -49,6 +49,8 @@
   "app.savePrompt.leaveTheGameAnd": "¿Salir de la partida y volver al menú?",
   "app.savePrompt.playWithTheFumbbl": "Jugar con el cliente de FUMBBL",
   "app.savePrompt.playingIsDisabledUntil": "Jugar está desactivado hasta que se publique una actualización compatible. Espectar y las repeticiones de partido siguen funcionando. Para jugar esta partida ahora, usa el cliente principal de FUMBBL.",
+  "app.savePrompt.pastriesGameBody": "Este partido permite Pasteles bretonianos, que Super FUMBBL aún no puede jugar. Hay una corrección en camino. Para jugar este partido ahora, usa el cliente principal de FUMBBL.",
+  "app.savePrompt.pastriesGameTitle": "Este partido usa Pasteles bretonianos",
   "app.savePrompt.restart": "Reiniciar",
   "app.savePrompt.retry": "Reintentar",
   "app.savePrompt.returnToMenu": "Volver al menú",

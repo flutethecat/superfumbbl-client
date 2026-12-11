@@ -49,6 +49,8 @@
   "app.savePrompt.leaveTheGameAnd": "Lasciare la partita e tornare al menu?",
   "app.savePrompt.playWithTheFumbbl": "Gioca con il client FUMBBL",
   "app.savePrompt.playingIsDisabledUntil": "Giocare è disattivato finché non esce un aggiornamento compatibile. Guardare le partite e i replay funziona ancora. Per giocare ora questa partita, usa il client FUMBBL principale.",
+  "app.savePrompt.pastriesGameBody": "Questa partita consente i Pasticcini bretonniani, che Super FUMBBL non può ancora giocare. Una correzione è in arrivo. Per giocare ora questa partita, usa il client principale di FUMBBL.",
+  "app.savePrompt.pastriesGameTitle": "Questa partita usa i Pasticcini bretonniani",
   "app.savePrompt.restart": "Riavvia",
   "app.savePrompt.retry": "Riprova",
   "app.savePrompt.returnToMenu": "Torna al menu",

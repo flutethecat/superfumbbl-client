@@ -49,6 +49,8 @@
   "app.savePrompt.leaveTheGameAnd": "A bheil thu airson an cluiche fhàgail is tilleadh dhan chlàr-taice?",
   "app.savePrompt.playWithTheFumbbl": "Cluich leis a’ chliant FUMBBL",
   "app.savePrompt.playingIsDisabledUntil": "Chan urrainn dhut cluich gus an tèid ùrachadh co-chòrdail fhoillseachadh. Obraichidh coimhead is ath-chluich fhathast. Airson a’ chluiche seo a chluich an-dràsta, cleachd prìomh chliant FUMBBL.",
+  "app.savePrompt.pastriesGameBody": "Tha an geama seo a' ceadachadh Pastraidhean Breatannach, rud nach urrainn do Super FUMBBL a chluich fhathast. Tha càradh air an t-slighe. Gus an geama seo a chluich an-dràsta, cleachd prìomh chliant FUMBBL.",
+  "app.savePrompt.pastriesGameTitle": "Tha an geama seo a' cleachdadh Pastraidhean Breatannach",
   "app.savePrompt.restart": "Ath-thòisich",
   "app.savePrompt.retry": "Feuch a-rithist",
   "app.savePrompt.returnToMenu": "Till dhan chlàr-taice",

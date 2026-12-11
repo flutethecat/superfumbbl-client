@@ -3046,9 +3046,16 @@ onBeforeUnmount(() => {
     <!-- Astra 10-17: an update prompt (the way out) renders INSTEAD of this modal while it is up; the block returns when it closes. -->
     <div v-if="serverVersionBlockShown && serverVersionBlock" class="modal-backdrop save-prompt-backdrop" data-testid="server-version-block" @click.self="dismissServerVersionBlock()">
       <div ref="serverVersionBlockRoot" class="save-prompt" role="dialog" aria-modal="true" aria-labelledby="server-version-block-title" @keydown="onServerVersionBlockKeydown">
-        <h3 id="server-version-block-title">{{ $t('app.savePrompt.fumbblUpdatedItsGame') }}</h3>
-        <p class="hint">{{ $t('app.savePrompt.fumbblSGameServer', { serverVersion: serverVersionBlock.serverVersion, appVersion: versionName(appVersion), p2: serverVersionBlock.approved.join(', ') }) }}</p>
-        <p class="hint">{{ $t('app.savePrompt.playingIsDisabledUntil') }}</p>
+        <template v-if="serverVersionBlock.reason === 'pastries'">
+          <!-- Owner 12-10: a 3.6.0 game with Bretonnian Pastries enabled (serverVersionGate.pastriesSeatRefusal). -->
+          <h3 id="server-version-block-title">{{ $t('app.savePrompt.pastriesGameTitle') }}</h3>
+          <p class="hint">{{ $t('app.savePrompt.pastriesGameBody') }}</p>
+        </template>
+        <template v-else>
+          <h3 id="server-version-block-title">{{ $t('app.savePrompt.fumbblUpdatedItsGame') }}</h3>
+          <p class="hint">{{ $t('app.savePrompt.fumbblSGameServer', { serverVersion: serverVersionBlock.serverVersion, appVersion: versionName(appVersion), p2: serverVersionBlock.approved.join(', ') }) }}</p>
+          <p class="hint">{{ $t('app.savePrompt.playingIsDisabledUntil') }}</p>
+        </template>
         <div class="save-prompt-actions">
           <button class="primary" @click="openFumbblToPlay()">{{ $t('app.savePrompt.playWithTheFumbbl') }}</button>
           <button @click="void checkForUpdate()">{{ $t('app.savePrompt.checkForUpdate') }}</button>

@@ -81,7 +81,7 @@ import {
 import { createThrownCrowdProjection, reduceThrownCrowdProjection } from './thrownCrowdBlood';
 import { SETUP_TEMPLATES, validateSetup, setupLimitsFromGameOptions, interceptors, passRange, BlockPipeline, PIPELINE_TIMINGS, BEAT_MS, PlayerStateBase, PlayerStateFlag, rendersOnPitch, KICKOFF_CINE_MS, ballThrowArcMs, ttmThrowMs, ttmBounceHopMs, isD6FaceValue, kickArcGateCapMs, presentationMs, setPresentationMode, surfLandingSquare, isCrowdSquare, thrownCrowdLanding, type BloodSpotRelocation, type SetupTemplateSide, type SetupValidation, type InjuryTokenHold } from '@fumbbl40k/ffb-pitch';
 import { createGameSession } from './gameSessionFactory';
-import { activeGameServerVersion, serverHasBb2025WizardTargeting, serverSupportsApothecaryChoiceFlag, serverVersionBlock, setGameConnectionVersionSource, rememberReplayServerVersion } from './serverVersionGate';
+import { activeGameServerVersion, lastServerVersion, pastriesSeatRefusal, APPROVED_FFB_SERVER_VERSIONS, serverHasBb2025WizardTargeting, serverSupportsApothecaryChoiceFlag, serverVersionBlock, setGameConnectionVersionSource, rememberReplayServerVersion } from './serverVersionGate';
 import { noteClientVersionForReplay } from './clientVersionGate';
 import { applyLogEasterEgg, createReportLogContext, formatReportLines, logEventKey, noteReportLogContext, playerName, setBlockDefenderHint, injuryReportDedupeKey, playerActionDescription, activationCancelReport, noteActivationLogged, noteActivationActivity, openActivationBefore, tentaclesRollHeld } from './reportFormatter';
 import type { LogActionPlate } from './logActionPlates';
@@ -33891,6 +33891,18 @@ export const gameStore = {
           state.waitingForMatch = null;
           state.joinError = identityError;
           log('system', `join rejected: ${identityError}`);
+          thisSession.close();
+          return;
+        }
+        // Owner 12-10: a 3.6.0 game that enables Bretonnian Pastries takes no seat until the Pastries wire fix ships
+        // (serverVersionGate.pastriesSeatRefusal). Refused before the snapshot is applied, like the identity check.
+        const pastriesRefusal = pastriesSeatRefusal(lastServerVersion.value, cmd.game, { enforced: !FORK_EDITION });
+        if (pastriesRefusal) {
+          expectingGame = false;
+          state.waitingForMatch = null;
+          state.joinError = pastriesRefusal;
+          serverVersionBlock.value = { serverVersion: lastServerVersion.value ?? '?', expectsClient: '', gameId: Number((cmd.game as { gameId?: string | number }).gameId ?? 0) || null, coach: params.coach ?? null, approved: APPROVED_FFB_SERVER_VERSIONS, reason: 'pastries' };
+          log('system', `join refused: ${pastriesRefusal}`);
           thisSession.close();
           return;
         }

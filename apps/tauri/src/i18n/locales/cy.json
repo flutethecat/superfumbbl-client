@@ -49,6 +49,8 @@
   "app.savePrompt.leaveTheGameAnd": "Gadael y gêm a dychwelyd i’r ddewislen?",
   "app.savePrompt.playWithTheFumbbl": "Chwarae gyda chleient FUMBBL",
   "app.savePrompt.playingIsDisabledUntil": "Mae chwarae wedi’i analluogi nes bydd diweddariad cydnaws yn cael ei ryddhau. Mae gwylio ac ailchwarae yn dal i weithio. I chwarae’r gêm hon nawr, defnyddia brif gleient FUMBBL.",
+  "app.savePrompt.pastriesGameBody": "Mae'r gêm hon yn caniatáu Teisennau Bretonaidd, nad yw Super FUMBBL yn gallu eu chwarae eto. Mae atgyweiriad ar y ffordd. I chwarae'r gêm hon nawr, defnyddiwch brif gleient FUMBBL.",
+  "app.savePrompt.pastriesGameTitle": "Mae'r gêm hon yn defnyddio Teisennau Bretonaidd",
   "app.savePrompt.restart": "Ailgychwyn",
   "app.savePrompt.retry": "Ailgynnig",
   "app.savePrompt.returnToMenu": "Yn ôl i’r ddewislen",

@@ -49,6 +49,8 @@
   "app.savePrompt.leaveTheGameAnd": "Leave the game and return to the menu?",
   "app.savePrompt.playWithTheFumbbl": "Play with the FUMBBL client",
   "app.savePrompt.playingIsDisabledUntil": "Playing is disabled until a compatible update is released. Spectating and replays still work. To play this game now, use the main FUMBBL client.",
+  "app.savePrompt.pastriesGameBody": "This game allows Bretonnian Pastries, which Super FUMBBL can't play yet. A fix is on the way. To play this game now, use the main FUMBBL client.",
+  "app.savePrompt.pastriesGameTitle": "This game uses Bretonnian Pastries",
   "app.savePrompt.restart": "Restart",
   "app.savePrompt.retry": "Retry",
   "app.savePrompt.returnToMenu": "Return to Menu",

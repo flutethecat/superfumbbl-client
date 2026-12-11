@@ -49,6 +49,8 @@
   "app.savePrompt.leaveTheGameAnd": "Opuścić grę i wrócić do menu?",
   "app.savePrompt.playWithTheFumbbl": "Graj w kliencie FUMBBL",
   "app.savePrompt.playingIsDisabledUntil": "Granie jest wyłączone do czasu wydania zgodnej aktualizacji. Oglądanie i powtórki nadal działają. Aby zagrać teraz, użyj głównego klienta FUMBBL.",
+  "app.savePrompt.pastriesGameBody": "Ten mecz pozwala na Bretońskie wypieki, których Super FUMBBL jeszcze nie obsługuje. Poprawka jest w drodze. Aby zagrać ten mecz teraz, użyj głównego klienta FUMBBL.",
+  "app.savePrompt.pastriesGameTitle": "Ten mecz używa Bretońskich wypieków",
   "app.savePrompt.restart": "Uruchom ponownie",
   "app.savePrompt.retry": "Ponów",
   "app.savePrompt.returnToMenu": "Wróć do menu",

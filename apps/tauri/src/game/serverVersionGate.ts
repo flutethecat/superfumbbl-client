@@ -27,14 +27,20 @@ import type { ClientMode, ServerCommandVersion } from '@fumbbl40k/ffb-protocol';
  *  2026-12-03: 3.5.0 = FUMBBL's live game server from 2026-12-03 (upstream/Live 4c66fcc73). Vetted against upstream's
  *  wire diff from 3.4.0: Squig Rage (PR #369 as merged, plus #379 blitz-target return and #380 change-action icon),
  *  CatchScatterThrowInMode catchMissedBomb (server-internal), the Secure the Ball Sure Hands fix (our workaround stands
- *  down from 3.5.0, SECURE_THE_BALL_SURE_HANDS_FIXED_SERVER_VERSION) and server-only step fixes. */
-export const APPROVED_FFB_SERVER_VERSIONS: readonly string[] = ['3.3.1', '3.4.0', '3.5.0'];
+ *  down from 3.5.0, SECURE_THE_BALL_SURE_HANDS_FIXED_SERVER_VERSION) and server-only step fixes.
+ *
+ *  2026-12-10: 3.6.0 = FUMBBL's live game server from 2026-12-10 (asked directly: connect -> clientRequestVersion;
+ *  upstream/Live d1e3d62d8). Vetted against upstream's wire diff from 3.5.0 (audit-ffb-3.6.0-vs-client-2026-12-10.md):
+ *  the Bullseye rework reuses skillUse dialogs the client already answers; the pass, Steady Footing, Team Captain,
+ *  Crushing Blow and Grab/Sidestep changes need nothing. Bretonnian Pastries does not match upstream's merged wire yet:
+ *  a 3.6.0 game that enables it refuses the coach seat (pastriesSeatRefusal) until that fix ships. */
+export const APPROVED_FFB_SERVER_VERSIONS: readonly string[] = ['3.3.1', '3.4.0', '3.5.0', '3.6.0'];
 
 /** The FFB protocol versions this client speaks (the join identification reports the newest). Separate from the
  *  coach-seat approval list above: suspending a server version must not change what the client says it speaks.
  *  2026-12-03: 3.5.0 added with its approval (clientIdentity: approving a server version moves our protocol forward).
  *  The join's protocolVersion is logged by the server only (ServerCommandHandlerJoin), never checked. */
-export const SPOKEN_FFB_PROTOCOL_VERSIONS: readonly string[] = ['3.3.1', '3.4.0', '3.5.0'];
+export const SPOKEN_FFB_PROTOCOL_VERSIONS: readonly string[] = ['3.3.1', '3.4.0', '3.5.0', '3.6.0'];
 
 export interface ServerVersionBlock {
   /** The server's announced version. */
@@ -46,6 +52,8 @@ export interface ServerVersionBlock {
   /** The coach, when known (the "play with the FUMBBL client" link goes to the coach page, where FUMBBL's Play lives). */
   coach: string | null;
   approved: readonly string[];
+  /** Why the seat was refused: absent = the server version is not approved; 'pastries' = pastriesSeatRefusal. */
+  reason?: 'pastries';
 }
 
 /**
@@ -243,6 +251,36 @@ export function serverVersionRefusal(
   const approved = opts.approved ?? APPROVED_FFB_SERVER_VERSIONS;
   if (serverVersionApproved(String(version.serverVersion ?? ''), approved)) return null;
   return `FUMBBL's game server is now version ${String(version.serverVersion ?? '?')}; this Super FUMBBL build is approved for ${approved.join(', ')}. Playing is disabled until a compatible update is released. Use the main FUMBBL client to play.`;
+}
+
+/**
+ * Owner 12-10 (FFB 3.6.0 approval): upstream merged Bretonnian Pastries into the apothecary dialogs with a wire this
+ * client does not answer yet (audit-ffb-3.6.0-vs-client-2026-12-10.md item 2: a Pastries-only offer would stall the
+ * game). Until that fix ships, a coach seat in a game whose options enable Pastries (inducementBretonnianPastriesMax
+ * above 0) is refused on servers from this version, the same way an unapproved server is: spectating and replays stay
+ * allowed, and the coach is sent to the main FUMBBL client. Set to null in the patch that ships the Pastries fix.
+ */
+export const PASTRIES_SEAT_REFUSED_FROM_SERVER_VERSION: string | null = '3.6.0';
+
+type OptionsGame = { gameOptions?: { gameOptionArray?: readonly { gameOptionId?: unknown; gameOptionValue?: unknown }[] } | null } | null | undefined;
+
+/** The game's options let a team buy Bretonnian Pastries. */
+export function gameEnablesPastries(game: OptionsGame): boolean {
+  const option = game?.gameOptions?.gameOptionArray?.find((o) => o.gameOptionId === 'inducementBretonnianPastriesMax');
+  return Number.parseInt(String(option?.gameOptionValue ?? '0'), 10) > 0;
+}
+
+/** The refusal text for a coach seat in a Pastries game on a server whose Pastries wire is not supported yet, or null. */
+export function pastriesSeatRefusal(
+  serverVersion: string | null | undefined,
+  game: OptionsGame,
+  opts: { enforced: boolean; from?: string | null },
+): string | null {
+  const from = opts.from === undefined ? PASTRIES_SEAT_REFUSED_FROM_SERVER_VERSION : opts.from;
+  const v = (serverVersion ?? '').trim();
+  if (!opts.enforced || from === null || v === '' || compareServerVersions(v, from) < 0) return null;
+  if (!gameEnablesPastries(game)) return null;
+  return 'This game allows Bretonnian Pastries, which this Super FUMBBL build cannot play yet. Use the main FUMBBL client to play this game.';
 }
 
 /** The FUMBBL page to play with the main client: the coach's own page (its current games carry FUMBBL's Play button).

@@ -49,6 +49,8 @@
   "app.savePrompt.leaveTheGameAnd": "Quitter la partie et retourner au menu ?",
   "app.savePrompt.playWithTheFumbbl": "Jouer avec le client FUMBBL",
   "app.savePrompt.playingIsDisabledUntil": "Le jeu est désactivé jusqu’à la sortie d’une mise à jour compatible. Le mode spectateur et les rediffusions fonctionnent toujours. Pour jouer cette partie maintenant, utilise le client FUMBBL principal.",
+  "app.savePrompt.pastriesGameBody": "Ce match autorise les Pâtisseries bretonniennes, que Super FUMBBL ne gère pas encore. Un correctif arrive. Pour jouer ce match maintenant, utilisez le client FUMBBL principal.",
+  "app.savePrompt.pastriesGameTitle": "Ce match utilise les Pâtisseries bretonniennes",
   "app.savePrompt.restart": "Redémarrer",
   "app.savePrompt.retry": "Réessayer",
   "app.savePrompt.returnToMenu": "Retour au menu",

@@ -49,6 +49,8 @@
   "app.savePrompt.leaveTheGameAnd": "离开比赛并返回菜单？",
   "app.savePrompt.playWithTheFumbbl": "使用 FUMBBL 客户端游玩",
   "app.savePrompt.playingIsDisabledUntil": "在发布兼容的更新之前，无法进行比赛。观战和回放仍可使用。如需立即进行这场比赛，请使用 FUMBBL 主客户端。",
+  "app.savePrompt.pastriesGameBody": "本场比赛允许布列塔尼糕点，Super FUMBBL 暂时还不支持。修复即将推出。如需现在进行这场比赛，请使用 FUMBBL 主客户端。",
+  "app.savePrompt.pastriesGameTitle": "本场比赛使用布列塔尼糕点",
   "app.savePrompt.restart": "重启",
   "app.savePrompt.retry": "重试",
   "app.savePrompt.returnToMenu": "返回菜单",

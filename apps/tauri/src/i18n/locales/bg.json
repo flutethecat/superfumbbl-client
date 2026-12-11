@@ -49,6 +49,8 @@
   "app.savePrompt.leaveTheGameAnd": "Да напуснеш ли играта и да се върнеш в менюто?",
   "app.savePrompt.playWithTheFumbbl": "Играй с клиента на FUMBBL",
   "app.savePrompt.playingIsDisabledUntil": "Играта е изключена, докато не излезе съвместима актуализация. Наблюдаването и повторенията работят. За да играеш тази игра сега, използвай основния клиент на FUMBBL.",
+  "app.savePrompt.pastriesGameBody": "Този мач позволява бретонски сладкиши, които Super FUMBBL все още не поддържа. Поправка предстои. За да изиграете този мач сега, използвайте основния клиент на FUMBBL.",
+  "app.savePrompt.pastriesGameTitle": "Този мач използва бретонски сладкиши",
   "app.savePrompt.restart": "Рестартирай",
   "app.savePrompt.retry": "Опитай пак",
   "app.savePrompt.returnToMenu": "Към менюто",
