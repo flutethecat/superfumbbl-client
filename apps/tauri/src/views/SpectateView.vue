@@ -199,7 +199,8 @@ import { watchKickoffArcDecisionDwell } from '../game/kickoffArcDwell';
 import { quickSnapExhaustedText } from '../game/quickSnapController';
 import { currentBlockChoosingTeamId, currentMultiBlockChoosingTeamId, isCurrentBlockChoiceDialog, isCurrentMultiBlockChoiceDialog, projectBlockChooser, type BlockChooserSide } from '../game/blockChooser';
 import { savedSetupPreview, templatePreview } from '../game/setupTemplatePreview';
-import { bullseyeSkillUseCardCopy, hmpScatterSkillUseCardCopy, modifyingSkillCardCopy, passSkillUseCardCopy } from '../game/skillUseCardPresentation';
+import { bullseyeSkillUseCardCopy, hmpScatterSkillUseCardCopy, modifyingSkillCardCopy, passSkillUseCardCopy, swoopBullseyeCardCopy } from '../game/skillUseCardPresentation';
+import { teamMateThrowerId } from '../game/bullseyeScatter';
 import { playerChoiceLineFor, playerChoiceRows, playerPickExplanation, skillUseExplanationLines } from '../game/serverExplanation';
 import { swoopChoiceCopy, swoopIndicator, type SwoopIndicator } from '../game/logic/swoopPresentation';
 import { watchedCardHandoffMs } from '../game/logic/minimumVisible';
@@ -5306,6 +5307,14 @@ const hmpScatterSkillCardCopy = computed(() => hmpScatterSkillUseCardCopy(gameSt
 const bullseyeSkillCardCopy = computed(() => bullseyeSkillUseCardCopy(gameStore.state.skillChoice));
 // S40: a skillUse dialog with a modifying skill = three answers (skill / modifier / none), official wording.
 const modifierSkillCardCopy = computed(() => modifyingSkillCardCopy(gameStore.state.skillChoice));
+// FFB 3.6.0 dialog C (StepSwoop): Swoop + the thrower's Bullseye in one three-way card. Copy and identity only; the
+// three answers stay the modifier card's. Bullseye is the THROWER's skill: its option shows the thrower (the acting
+// player of the team-mate throw, server-derived); an unresolvable thrower keeps the dialog player's identity.
+const swoopBullseyeCopy = computed(() => swoopBullseyeCardCopy(gameStore.state.skillChoice));
+const swoopBullseyeThrower = computed(() => swoopBullseyeCopy.value
+  ? playerSideById(teamMateThrowerId(gameStore.game.value, gameStore.state.skillChoice?.playerId)) : null);
+const modifierOptionOwner = computed(() => swoopBullseyeThrower.value ?? playerSideById(gameStore.state.skillChoice?.playerId));
+const swoopBullseyeSwooper = computed(() => swoopBullseyeCopy.value ? playerSideById(gameStore.state.skillChoice?.playerId) : null);
 // Owner 10-26: the server's own explanation lines (FFB 3.4.0 skillUse.messageArray, e.g. the Leap / Very Long Legs /
 // Pogo stalling reason) replace the card's explanatory sub-text while the live dialog is this card's prompt.
 const skillUseServerLines = computed(() => skillUseExplanationLines(
@@ -18893,13 +18902,14 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
           :style="reactivePromptStyle('skillChoice', skillChoicePos.ready ? { x: skillChoicePos.x, y: skillChoicePos.y } : undefined)"
           :title="$t('hud.dragToMove')" @pointerdown="startReactivePromptDrag('skillChoice', $event)">
           <img v-if="skillSilhouette" class="sc-silhouette" :src="skillSilhouette" alt="" />
-          <div class="sc-title">{{ modifierSkillCardCopy?.title ?? bullseyeSkillCardCopy?.title ?? hmpScatterSkillCardCopy?.title ?? passSkillCardCopy?.title ?? (swoopCardCopy?.title ?? (isJuggernautCard ? $t('hud.useJuggernautToPush') : $t('hud.useLabel', { label: gameStore.state.skillChoice.label }))) }}</div>
+          <div class="sc-title">{{ swoopBullseyeCopy?.title ?? modifierSkillCardCopy?.title ?? bullseyeSkillCardCopy?.title ?? hmpScatterSkillCardCopy?.title ?? passSkillCardCopy?.title ?? (swoopCardCopy?.title ?? (isJuggernautCard ? $t('hud.useJuggernautToPush') : $t('hud.useLabel', { label: gameStore.state.skillChoice.label }))) }}</div>
           <div v-if="kaboomHolderLine" class="sc-subtext" data-testid="kaboom-holder">{{ kaboomHolderLine }}</div>
           <div v-if="gameStore.state.skillChoice.injuryResult" class="sc-subtext">{{ $t('hud.currentInjuryInjuryresult', { injuryResult: gameStore.state.skillChoice.injuryResult }) }}</div>
           <!-- Owner 10-26: server explanation lines override our sub-text (title, dice and buttons stay). -->
           <ServerExplanation :lines="skillUseServerLines">
             <template #line="{ line }"><div class="sc-subtext" data-server-explanation>{{ line }}</div></template>
-            <div v-if="swoopCardCopy" class="sc-subtext">{{ swoopCardCopy.body }}</div>
+            <div v-if="swoopBullseyeCopy" class="sc-subtext">{{ swoopBullseyeCopy.explanation }}</div>
+            <div v-else-if="swoopCardCopy" class="sc-subtext">{{ swoopCardCopy.body }}</div>
           </ServerExplanation>
           <!-- #225(b) (owner-fg 07-29): Crushing Blow — show the ACTUAL rolled armour dice (🛡 + the [d6,d6]) ABOVE
                the CB body so the coach reads the roll vs AV before deciding the +1. Guarded ⇒ absent for any other
@@ -18917,7 +18927,7 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
           <template v-else-if="hmpScatterSkillCardCopy">
             <div v-if="!skillUseServerLines.length" class="sc-subtext">{{ hmpScatterSkillCardCopy.contextLine }}</div>
           </template>
-          <div v-else class="sc-body">
+          <div v-else-if="!swoopBullseyeCopy" class="sc-body">
             <img v-if="playerOwnedSkillIconUrl(gameStore.state.skillChoice.skill, effectiveIconStyle, playerSideById(gameStore.state.skillChoice.playerId))" class="sc-icon"
               :src="playerOwnedSkillIconUrl(gameStore.state.skillChoice.skill, effectiveIconStyle, playerSideById(gameStore.state.skillChoice.playerId))" :alt="terms(gameStore.state.skillChoice.skill)" />
             <!-- Owner 2026-07-08: no art for this skill (e.g. Taunt) → fill the icon slot with the
@@ -18929,7 +18939,32 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
             </template>
             <span v-else class="sc-name">{{ gameStore.state.skillChoice.label }}</span>
           </div>
-          <div v-if="modifierSkillCardCopy" class="sc-actions sc-actions-three">
+          <!-- FFB 3.6.0 dialog C: labelled Swoop / Bullseye / Neither options; answers identical to the three-way card below. -->
+          <div v-if="modifierSkillCardCopy && swoopBullseyeCopy" class="sc-actions sc-actions-three sc-actions-options" data-testid="swoop-bullseye-options">
+            <button class="sc-yes sc-opt" :aria-label="$t('hud.useLabel2', { label: swoopBullseyeCopy.swoop.label })" @click="gameStore.resolveSkillUse(true)">
+              <span class="sc-opt-head">
+                <img v-if="playerOwnedSkillIconUrl(gameStore.state.skillChoice.skill, effectiveIconStyle, swoopBullseyeSwooper)" class="sc-btn-icon"
+                  :src="playerOwnedSkillIconUrl(gameStore.state.skillChoice.skill, effectiveIconStyle, swoopBullseyeSwooper)" alt="" />
+                <span class="sc-opt-label">{{ swoopBullseyeCopy.swoop.label }}</span>
+              </span>
+              <span v-if="swoopBullseyeSwooper" class="sc-opt-who">{{ swoopBullseyeSwooper.player.playerName }}</span>
+              <span class="sc-opt-hint">{{ swoopBullseyeCopy.swoop.hint }}</span>
+            </button>
+            <button class="sc-yes sc-opt" :data-side="modifierOptionOwner?.side" :aria-label="$t('hud.useModifierlabel', { modifierLabel: swoopBullseyeCopy.bullseye.label })" @click="gameStore.resolveSkillUse(true, 'modifier')">
+              <span class="sc-opt-head">
+                <img v-if="playerOwnedSkillIconUrl(gameStore.state.skillChoice.modifyingSkill!, effectiveIconStyle, modifierOptionOwner)" class="sc-btn-icon"
+                  :src="playerOwnedSkillIconUrl(gameStore.state.skillChoice.modifyingSkill!, effectiveIconStyle, modifierOptionOwner)" alt="" />
+                <span class="sc-opt-label">{{ swoopBullseyeCopy.bullseye.label }}</span>
+              </span>
+              <span v-if="swoopBullseyeThrower" class="sc-opt-who">{{ swoopBullseyeThrower.player.playerName }}</span>
+              <span class="sc-opt-hint">{{ swoopBullseyeCopy.bullseye.hint }}</span>
+            </button>
+            <button class="sc-no sc-opt" data-pad-cancel @click="gameStore.resolveSkillUse(false)">
+              <span class="sc-opt-head"><span class="sc-opt-label">{{ swoopBullseyeCopy.neither.label }}</span></span>
+              <span class="sc-opt-hint">{{ swoopBullseyeCopy.neither.hint }}</span>
+            </button>
+          </div>
+          <div v-else-if="modifierSkillCardCopy" class="sc-actions sc-actions-three">
             <button class="sc-yes" :title="gameStore.state.skillChoice.label" :aria-label="$t('hud.useLabel2', { label: gameStore.state.skillChoice.label })" @click="gameStore.resolveSkillUse(true)">
               <img v-if="playerOwnedSkillIconUrl(gameStore.state.skillChoice.skill, effectiveIconStyle, playerSideById(gameStore.state.skillChoice.playerId))" class="sc-btn-icon"
                 :src="playerOwnedSkillIconUrl(gameStore.state.skillChoice.skill, effectiveIconStyle, playerSideById(gameStore.state.skillChoice.playerId))" alt="" />
@@ -21957,6 +21992,12 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
 .sc-actions-three { flex-wrap: wrap; justify-content: center; max-width: 100%; }
 .sc-actions-three button { max-width: 100%; overflow-wrap: anywhere; }
 .sc-btn-icon { width: 22px; height: 22px; vertical-align: middle; image-rendering: pixelated; }
+/* FFB 3.6.0 dialog C: each option names the skill, whose it is, and what it does. */
+.sc-actions-options { align-items: stretch; }
+.sc-actions-options .sc-opt { display: flex; flex-direction: column; align-items: center; gap: 1px; flex: 1 1 0; min-width: 0; padding: 3px 8px; }
+.sc-opt-head { display: inline-flex; align-items: center; gap: 5px; }
+.sc-opt-who { font-family: var(--font-body, inherit); font-size: max(var(--ui-min-text-size, 12px), 0.66rem); opacity: .85; text-transform: none; letter-spacing: normal; }
+.sc-opt-hint { font-family: var(--font-body, inherit); font-size: max(var(--ui-min-text-size, 12px), 0.66rem); line-height: 1.2; text-transform: none; letter-spacing: normal; white-space: normal; }
 .sc-yes { background: #2c5232; }
 .sc-yes:hover { background: #3a6a42; }
 .sc-no { background: #55282a; }

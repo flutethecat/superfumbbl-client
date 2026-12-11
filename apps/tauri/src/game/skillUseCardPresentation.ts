@@ -99,6 +99,33 @@ export function bullseyeSkillUseCardCopy(
     : { get title() { return t('dialogs.skillUse.text.rerollThisScatter'); } };
 }
 
+/** FFB 3.6.0 dialog C (upstream bb2025 StepSwoop): a Swoop skillUse naming Bullseye as its modifying skill asks the
+ *  thrown player's coach to pick Swoop, the thrower's Bullseye, or neither for this landing. Copy only: the answers
+ *  stay the three-way card's (Swoop used / Bullseye used / Swoop not used). The explanatory line is the server's
+ *  messageArray when present (shown by the card's server lines); `explanation` is the localized fallback. */
+export interface SwoopBullseyeCardCopy {
+  title: string;
+  explanation: string;
+  swoop: { label: string; hint: string };
+  bullseye: { label: string; hint: string };
+  neither: { label: string; hint: string };
+}
+const skillKeyOf = (value: unknown) => String(value ?? '').toLowerCase().replace(/[^a-z]/g, '');
+export function swoopBullseyeCardCopy(
+  input: { skill?: string; label?: string; modifyingSkill?: string } | null | undefined,
+): SwoopBullseyeCardCopy | null {
+  if (!input || skillKeyOf(input.skill) !== 'swoop' || skillKeyOf(input.modifyingSkill) !== 'bullseye') return null;
+  const swoop = input.label || 'Swoop';
+  const bullseye = prettySkillName(input.modifyingSkill!.trim());
+  return {
+    get title() { return t('dialogs.skillUse.text.swoopBullseyeTitle', { swoop, bullseye }); },
+    get explanation() { return t('dialogs.skillUse.text.swoopBullseyeExplain', { swoop, bullseye }); },
+    swoop: { label: swoop, get hint() { return t('dialogs.skillUse.text.swoopOptionHint'); } },
+    bullseye: { label: bullseye, get hint() { return t('dialogs.skillUse.text.bullseyeOptionHint'); } },
+    neither: { get label() { return t('dialogs.skillUse.text.neitherOption'); }, get hint() { return t('dialogs.skillUse.text.neitherOptionHint'); } },
+  };
+}
+
 /** Blast It! is offered once for each of Hail Mary Pass's three scatter rolls.
  * Keep the prompt self-describing from the server's own dialog flag and report;
  * malformed/non-HMP skill cards deliberately retain the generic presentation. */

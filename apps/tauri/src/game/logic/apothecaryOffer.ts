@@ -341,13 +341,118 @@ function buildDecisionCommand(offer: ApothecaryOffer, decision: ApothecaryDecisi
   };
 }
 
-/** Safe automatic response for non-UI drivers. Invalid server payloads fail closed. */
-export function buildHeadlessApothecaryDecline(
+/**
+ * Owner 12-10 ("option 2"): how a headless seat answers an apothecary election.
+ *  - 'decline': a headless client nobody declared (store harnesses, an undeclared driver) sends upstream's decline.
+ *  - 'use': a seat DECLARED automation-driven (bots, rigs, the coach brain) uses what the server offers.
+ * A human seat never reaches this: the store arms its card instead.
+ */
+export type HeadlessApothecaryPolicy = 'decline' | 'use';
+
+/** An automated seat's pick: Bretonnian Pastries before the apothecary when one injury offers both. FFB 3.6.0
+ *  (upstream d1e3d62d8): the pair is only ever offered for a Knocked Out player, and on a failed roll
+ *  KnockoutReserveService.use calls KnockoutReserveService.resetOffer, which puts WAIT_FOR_APOTHECARY_USE back to
+ *  DO_REQUEST - the step re-offers the SAME dialog with the apothecary still on it. So trying the Pastries first never
+ *  forfeits the apothecary; using the apothecary first would forfeit the Pastries for that KO and spend the apothecary
+ *  on the least severe injury. Flip to false to prefer the apothecary outright. */
+export const AUTOMATED_SEAT_PASTRIES_BEFORE_APOTHECARY = true;
+
+/** The knockout reserve inducements an automated seat may use by itself (the only one FFB 3.6.0 has). */
+export const AUTOMATED_SEAT_KNOCKOUT_RESERVE_INDUCEMENTS: ReadonlySet<string> = new Set(['bretonnianPastries']);
+
+/** Sol 6.1 P2 (12-11): an inducement an automated seat may use on this injury - a supported key on a Knocked Out
+ *  player (KnockoutReserveService.isEligible). */
+function automaticallyUsableInducement(injury: ApothecaryInjuryOffer): boolean {
+  return !!injury.inducementType && AUTOMATED_SEAT_KNOCKOUT_RESERVE_INDUCEMENTS.has(injury.inducementType)
+    && playerStateBase(injury.playerState) === 0x05;
+}
+
+/** Rank of an injury by its player state base (FFB PlayerState): Dead > Serious Injury > Badly Hurt > Knocked Out;
+ *  anything that is not an injury (Reserve, Standing, Prone, Stunned) ranks 0. */
+export function injurySeverityRank(playerState: unknown): number {
+  switch (playerStateBase(playerState)) {
+    case 0x08: return 4;
+    case 0x07: return 3;
+    case 0x06: return 2;
+    case 0x05: return 1;
+    default: return 0;
+  }
+}
+
+export interface HeadlessApothecaryAnswer {
+  command: ApothecaryCommand;
+  decision: ApothecaryDecision;
+  /** The injury the answer uses something on; null for a decline. */
+  injury: ApothecaryInjuryOffer | null;
+}
+
+/** The automated seat's decision for one parsed offer, or null when nothing in it is usable. One answer per dialog
+ *  (upstream DialogUseApothecariesHandler sends one player's choice; StepApothecaryMultiple asks again for the rest),
+ *  so a multi dialog answers the most severe usable injury first (server order breaks ties).
+ *  'inconsistent' (Sol 6.1 P2, 12-11): the offer names a player outside `ownPlayerIds`, or carries an inducement this
+ *  seat may not use by itself (unknown key, or a player who is not Knocked Out) - the caller sends nothing at all. */
+export function automatedSeatApothecaryDecision(
+  offer: ApothecaryOffer,
+  ownPlayerIds?: ReadonlySet<string>,
+): ApothecaryDecision | 'inconsistent' | null {
+  if (ownPlayerIds && offer.injuries.some((injury) => !ownPlayerIds.has(injury.playerId))) return 'inconsistent';
+  if (offer.injuries.some((injury) => injury.inducementType && !automaticallyUsableInducement(injury))) return 'inconsistent';
+  let best: { index: number; rank: number } | null = null;
+  offer.injuries.forEach((injury, index) => {
+    const legacyUntyped = offer.kind === 'single' && injury.offeredTypes.length === 0 && !injury.inducementType;
+    if (injury.offeredTypes.length === 0 && !injury.inducementType && !legacyUntyped) return;
+    const rank = injurySeverityRank(injury.playerState);
+    if (!best || rank > best.rank) best = { index, rank };
+  });
+  if (!best) return null;
+  const injuryIndex = (best as { index: number }).index;
+  const injury = offer.injuries[injuryIndex]!;
+  if (injury.inducementType && (injury.offeredTypes.length === 0 || AUTOMATED_SEAT_PASTRIES_BEFORE_APOTHECARY)) {
+    return { kind: 'inducement', injuryIndex };
+  }
+  // the server's first offered type (upstream button order); an untyped legacy single offer is upstream's Yes
+  return injury.offeredTypes.length
+    ? { kind: 'use', injuryIndex, apothecaryType: injury.offeredTypes[0]! }
+    : { kind: 'use', injuryIndex };
+}
+
+/** Automatic response for a non-UI seat (see HeadlessApothecaryPolicy). Invalid server payloads fail closed. */
+export function buildHeadlessApothecaryAnswer(
   dialog: Record<string, unknown>,
+  policy: HeadlessApothecaryPolicy,
   loud: (message: string) => void = console.error,
-): ApothecaryCommand | null {
+  /** 'use' only: the seat's own player ids; an offer naming anyone else gets no answer. */
+  ownPlayerIds?: ReadonlySet<string>,
+): HeadlessApothecaryAnswer | null {
   const offer = parseApothecaryOffer(dialog, 0, loud);
-  return offer ? buildProtocolApothecaryDecline(dialog, loud) : null;
+  if (!offer) return null;
+  const picked = policy === 'use' ? automatedSeatApothecaryDecision(offer, ownPlayerIds) : null;
+  if (picked === 'inconsistent') {
+    loud('apothecary election: automated seat sends nothing for an offer naming a foreign player or an inducement it may not use');
+    return null;
+  }
+  const decision: ApothecaryDecision = picked ?? { kind: 'none' };
+  if (decision.kind !== 'none') {
+    const command = buildDecisionCommand(offer, decision);
+    if (command) return { command, decision, injury: offer.injuries[decision.injuryIndex] ?? null };
+  }
+  const decline = buildProtocolApothecaryDecline(dialog, loud);
+  return decline ? { command: decline, decision: { kind: 'none' }, injury: null } : null;
+}
+
+/** An automated seat's answer to `apothecaryChoice` (the apothecary's re-rolled injury vs the original): keep the
+ *  less severe result; on a tie keep the new one (the earlier headless answer). Reads the dialog's own fields
+ *  (DialogApothecaryChoiceParameter playerStateOld/New, seriousInjuryOld/New). */
+export function lessSevereApothecaryResult(dialog: Record<string, unknown>): 'old' | 'new' {
+  const oldRank = injurySeverityRank(dialog.playerStateOld);
+  const newRank = injurySeverityRank(dialog.playerStateNew);
+  if (oldRank !== newRank) return oldRank < newRank ? 'old' : 'new';
+  // same state: a result with no lasting injury beats one with
+  const hasSerious = (value: unknown) => value != null && value !== '';
+  if (hasSerious(dialog.seriousInjuryOld) !== hasSerious(dialog.seriousInjuryNew)) {
+    return hasSerious(dialog.seriousInjuryOld) ? 'new' : 'old';
+  }
+  return 'new';
 }
 
 /** Owns one live election and rejects duplicate, stale, replaced, or unauthorized answers. */

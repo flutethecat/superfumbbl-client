@@ -63,3 +63,23 @@ export function bullseyeScatterMarks(game: GameJson | null | undefined): HmpScat
   const ordinal = use === 'reRollDirection' ? bullseyeScatterOrdinal(dialog)?.ordinal ?? 0 : 0;
   return { aim, steps: [], decision: { ordinal, square: marked }, final: false, ...(origin ? { origin } : {}) };
 }
+
+const TEAM_MATE_THROW_ACTIONS = new Set(['throwteammate', 'throwteammatemove', 'kickteammate', 'kickteammatemove']);
+
+/** Dialog C's Bullseye belongs to the THROWER, not the thrown player the dialog names. Upstream StepSwoop asks while
+ *  the thrower is still the acting player (findBullseye reads `game.getActingPlayer()`), so the thrower is the acting
+ *  player of a Throw / Kick Team-Mate action, other than the thrown player, on the thrown player's team. Anything
+ *  else (no acting player, another action, an unknown player, another team) is null: the caller keeps its current
+ *  presentation rather than guessing. */
+export function teamMateThrowerId(game: GameJson | null | undefined, thrownPlayerId: string | null | undefined): string | null {
+  const acting = game?.actingPlayer as { playerId?: string | null; playerAction?: string | null } | undefined;
+  const throwerId = String(acting?.playerId ?? '');
+  const thrownId = String(thrownPlayerId ?? '');
+  if (!game || !throwerId || !thrownId || throwerId === thrownId) return null;
+  if (!TEAM_MATE_THROW_ACTIONS.has(norm(acting?.playerAction))) return null;
+  for (const team of [game.teamHome, game.teamAway]) {
+    const ids = new Set((team?.playerArray ?? []).map((p) => p.playerId));
+    if (ids.has(throwerId)) return ids.has(thrownId) ? throwerId : null;
+  }
+  return null;
+}

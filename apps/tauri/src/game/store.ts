@@ -146,8 +146,9 @@ import {
   apothecaryPromptVisible,
   apothecaryTypeLabel,
   apothecaryTypeOptions,
-  buildHeadlessApothecaryDecline,
+  buildHeadlessApothecaryAnswer,
   knockoutReserveInducementLabel,
+  lessSevereApothecaryResult,
   type ApothecaryAuthorityContext,
   type ApothecaryDecision,
   type ApothecaryType,
@@ -2613,6 +2614,8 @@ function moveRollHoldActive(): boolean {
  *  drained since. The hold's own timer is NOT the end of it: pumpPlayback applies one frame per timeout, so after the
  *  hold expires an ordinary frame applies (and wakes the planner) while a prompt frame may still sit behind it. */
 let moveRollHeldBacklog = false;
+/** Owner 12-09 (Neon r3): the held backlog above was latched by a pass / hand-off hold; same lifetime (queue drain, reset). */
+let passHeldBacklog = false;
 /** Server frames are still waiting from a rescued-roll hold / failed-move drain: the applied model is stale. Every
  *  command producer stands down (planner, End Turn, pitch clicks, and every declare-class command at the transport
  *  lock). True until the queue is EMPTY - the application of the last queued frame is the planner's wake. */
@@ -2626,12 +2629,20 @@ function moveRollHoldQueued(): boolean {
  *  (enqueueSync), and the receive queue is found empty (pumpPlayback, in the same step that applied the last frame;
  *  resetPlayback). No accessor mutates them and no planner has to be running. */
 function syncMoveRollHeldBacklog(): void {
-  if (playback.queue.length === 0) moveRollHeldBacklog = false;
-  // Astra confirmation of 37aec0877 (MAJOR): a frame queued behind a TTM flight / bounce latches the backlog too, so the
-  // lock stays closed after the hold expires until the held frames have DRAINED (pumpPlayback applies one per step).
-  else if (moveRollHoldActive() || (ttmPresentationHoldUntil !== 0 && Date.now() < ttmPresentationHoldUntil)
-    // Owner 10-19 (Astra round 2): frames held behind a Swoop landing reroll leave the board just as stale.
-    || landingRerollHoldActive()) moveRollHeldBacklog = true;
+  if (playback.queue.length === 0) { moveRollHeldBacklog = false; passHeldBacklog = false; }
+  else {
+    // Owner 12-09 (Sol r1 P2-2): a pass / hand-off held behind the giver's walk - the server is already past this board,
+    // so the same lock (planner, End Turn, declares; dialog answers exempt) holds until the queue has drained.
+    const passQueued = passResolutionQueued();
+    // Astra confirmation of 37aec0877 (MAJOR): a frame queued behind a TTM flight / bounce latches the backlog too, so the
+    // lock stays closed after the hold expires until the held frames have DRAINED (pumpPlayback applies one per step).
+    if (moveRollHoldActive() || (ttmPresentationHoldUntil !== 0 && Date.now() < ttmPresentationHoldUntil)
+      // Owner 10-19 (Astra round 2): frames held behind a Swoop landing reroll leave the board just as stale.
+      || landingRerollHoldActive() || passQueued) moveRollHeldBacklog = true;
+    // Neon r3: remembers that THIS backlog came from a pass / hand-off hold (cleared with it when the queue drains), so
+    // a prompt left behind the applied pass keeps the pass hold's prompt cap.
+    if (passQueued) passHeldBacklog = true;
+  }
   // Owner 10-13 (Astra MAJOR 1): a thrown team-mate in the air holds the End Turn button too (its wake re-syncs).
   const busy = moveRollHeldBacklog || ttmHoldActive();
   if (state.moveRollHoldBusy !== busy) state.moveRollHoldBusy = busy;
@@ -8884,6 +8895,8 @@ function resolveKickGateBeforeFirstStep(): void {
   if (barrierResolved && (state.kickDescend || state.kickAim)) clearAuthoritativeKickPresentation(false);
 }
 
+/** Owner 12-09: every movement step ever enqueued; a pass hold that gave up remembers the count (passHoldGaveUpAtStep). */
+let enqueuedMoveStepCount = 0;
 /** #67: enqueue a movement-step SNAPSHOT (from/to frozen here, DD-1 — the drain never re-reads the model); stepIndex runs across a contiguous run, resets on a fresh one. */
 function enqueueMoveStep(
   playerId: string,
@@ -8898,6 +8911,7 @@ function enqueueMoveStep(
   expectedRttMs = movementRttEwmaMs,
 ): void {
   const resolvedOccurrenceId = occurrenceId ?? ++movementIntentOccurrenceSeq;
+  enqueuedMoveStepCount++; // owner 12-09: a new step re-arms a pass hold that gave up on an earlier walk
   receivedMovementOccurrences.set(playerId, {
     gameId: currentGameId(),
     playerId,
@@ -11197,7 +11211,10 @@ function applyFrameContents(frame: QueuedFrame) {
           playerAction: String((game.value.actingPlayer as { playerAction?: string | null } | undefined)?.playerAction ?? ''),
         })) {
           // #92: footfall 'step' rides the snapshot (plays at the RENDERED tile); apply-time emit skipped. Inc-1 = base footfall only.
-          const stepSnd = String(cmd.sound ?? '') === 'step' ? 'step' : undefined;
+          // Owner 12-09 (g1972211 cmd 2545): upstream StepMove sends DODGE instead of STEP on a dodging step
+          // (`actingPlayer.isDodging() ? SoundId.DODGE : SoundId.STEP`), so the dodge sound rides the same tile beat.
+          const wireStepSound = String(cmd.sound ?? '');
+          const stepSnd = wireStepSound === 'step' || wireStepSound === 'dodge' ? wireStepSound : undefined;
           if (stepSnd) relocatedStepSound = true;
           // #119/owner 08-17: trail NUMBER derived HERE (receive-side; the drain-coupled stepIndex gave the
           // 0/3/2/1 miscount); resets on activation change / turnEnd (#112 blitz continuation keeps counting).
@@ -11237,6 +11254,7 @@ function applyFrameContents(frame: QueuedFrame) {
   // B9-1: dedup echoed reports, then log dice rolls only (all reports in debug).
   const reports = dedupeReports(rawReports, (cmd as { commandNr?: number }).commandNr);
   notePastriesFailedRolls(reports, (cmd as { commandNr?: number }).commandNr); // FFB 3.6.0: the Pastries re-offer boundary (apothecaryOccurrenceKey)
+  consumeAutomatedPastriesRolls(rawReports, (cmd as { commandNr?: number }).commandNr ?? null); // Sol 6.1 r4 (a receive-time copy counts once)
   // Owner 09-17: the per-game dice tally (end screen Dice tab + failed blocks / dodges) reads the same
   // de-duplicated reports; commandNr keys out frames a replay seek re-applies.
   // Owner 10-10: a spectated frame the history ADMITTED was folded by the ledger at ingress (its receipt carries the
@@ -13704,7 +13722,7 @@ function applyFrameContents(frame: QueuedFrame) {
   }
   // Relocate block, footstep, and ball sounds to their presentation beats; suppress apply-time duplicates.
   // Owner 10-12: an injury-type sound a pill beat took over plays when the pill pops (or its fallback), never here too.
-  { const s = cmd.sound as string | null | undefined; if (s !== 'block' && !(relocatedStepSound && s === 'step' && soundCueActive) && !(!!s && relocatedBeatSounds.has(s)) && !frameInjurySoundClaimed) playSound(s); }
+  { const s = cmd.sound as string | null | undefined; if (s !== 'block' && !(relocatedStepSound && (s === 'step' || s === 'dodge') && soundCueActive) && !(!!s && relocatedBeatSounds.has(s)) && !frameInjurySoundClaimed) playSound(s); }
   updateFieldFlip(game.value, reports); // owner 2026-07-06: spectator drive-north orientation; 10-13: the frame's reports settle a drive-end setup reading
   playback.lastReceivedAt = frame.receivedAt;
   pendingReserveSlots.clear(); // g807: reserve-slot claims resolve at each applied frame (the echo carries the occupancy)
@@ -14478,7 +14496,13 @@ function pumpPlayback() {
   if (spectatorBlockCardHold && !gameTimeouts.has(spectatorBlockCardHold.timer)) releaseSpectatorBlockCardHold(spectatorBlockCardHold, true);
   if (spectatorBlockCardHold) return;
   // Owner 2026-07-06 PACING GATE: while a gating cinematic is holding, do NOT drain or fast-forward — reschedule the pump for when the hold ends. This is what keeps the follow/stay indicator and the kick-off event on screen (in order) before the movement / ball-landing frames apply, even under backlog pressure.
-  const heldFor = playback.holdUntil - Date.now();
+  let heldFor = playback.holdUntil - Date.now();
+  // Owner 12-09 (Neon r2 P2-2): a live seat's server prompt queued behind a held pass keeps the movement holds' prompt
+  // cap against a forced roll beat too: the beat plays, but never past MOVE_ROLL_PROMPT_QUEUE_CAP_MS from receipt.
+  if (heldFor > 0 && passPromptCapApplies()) {
+    const promptSince = queuedPromptSince();
+    if (promptSince !== null) heldFor = Math.min(heldFor, promptSince + MOVE_ROLL_PROMPT_QUEUE_CAP_MS - Date.now());
+  }
   if (heldFor > 0) {
     playback.timer = scheduleGameTimeout(() => { playback.timer = null; pumpPlayback(); }, heldFor);
     return;
@@ -14629,6 +14653,67 @@ function frameResolvesTouchdown(frame: QueuedFrame | undefined): boolean {
   const reports = (frame.cmd.reportList as { reports?: { reportId?: unknown; playerIdTouchdown?: unknown }[] } | undefined)?.reports;
   return !!reports?.some((report) => String(report?.reportId ?? '') === 'turnEnd' && !!report?.playerIdTouchdown);
 }
+/** Owner 12-09 (g1972211, live seat watching the opponent): an accurate pass's throw arc and throw sound played, and
+ *  the ball jumped to the catcher, while the passer was still walking - the server sends the walk's step frames and the
+ *  passRoll / pass animation / catch frames inside ~550 ms, a live seat applies every frame on arrival, and only
+ *  INACCURATE passes are paced (passPacing). The frame that RESOLVES a pass (a non-bomb passRoll report: the ball
+ *  coordinate moves to the target in the same frame) and a non-throw-in pass animation now take the touchdown frame's
+ *  hold: they wait in the playback queue while a movement step is queued or presenting, frames behind them keep their
+ *  order, and the same poll and fail-open cap apply. Bomb throws keep their own flight hold (bombFlightWaitMs) and are
+ *  not matched. A hand-off (handOver report: the ball is set on the receiver in the same frame - g1972154 cmd 983)
+ *  resolves the same early way and is matched too (owner 12-09). Nothing sent to the server moves; receive-time
+ *  bookkeeping (trackActingPlayer, ack gates) is untouched. */
+let passHoldGaveUpAtStep = -1;
+/** Neon r3: a live seat's queue holds a pass / hand-off, or is still the backlog one latched (a prompt behind the applied
+ *  pass): the movement holds' prompt cap applies to the forced roll beats. Never for unrelated failed-move backlogs. */
+function passPromptCapApplies(): boolean {
+  return play.active && (passResolutionQueued() || (passHeldBacklog && moveRollHeldBacklog && playback.queue.length > 0));
+}
+/** Sol r1 P2-2: a pass-resolving frame waits in a live seat's receive queue (the action lock's backlog trigger). */
+function passResolutionQueued(): boolean {
+  return play.active && !replay.active && playback.queue.some((frame) => frameResolvesPass(frame));
+}
+function frameResolvesPass(frame: QueuedFrame | undefined): boolean {
+  if (!frame || frame.serverPush) return false;
+  const reports = ((frame.cmd.reportList as { reports?: Record<string, unknown>[] } | undefined)?.reports ?? []);
+  if (reports.some((report) => {
+    const id = String(report?.reportId ?? '');
+    return (id === 'passRoll' && report.bomb !== true) || id === 'handOver';
+  })) return true;
+  if (frameDeclaresPassTarget(frame)) return true;
+  // A Hail Mary flies as `hailMaryPass` (upstream StepResolvePass). A Punt also rides the PASS animation (upstream
+  // StepPuntDistance `new Animation(AnimationType.PASS, ...)`, with no passRoll) and is matched deliberately: the
+  // punt waits for the punter's walk like any pass. A throw-in (also PASS) is excluded.
+  const animation = frame.cmd.animation as { animationType?: unknown } | null | undefined;
+  const type = String(animation?.animationType ?? '');
+  return (type === 'pass' || type === 'hailMaryPass') && !hasThrowInReport(reports);
+}
+/** Owner 12-09 (hand-off recordings): the frame before the throw declares the target - upstream StepInitPassing sets
+ *  passCoordinate (the receiver's square for a hand-off) with throwerAction pass / hailMaryPass / handOver and, for a
+ *  pass, the range ruler (g1972211 cmd 1728). Applied on arrival it drew the destination reticle and the PASS / CATCH
+ *  target pill on the receiver while the passer was still walking. It now takes the pass hold with the throw behind
+ *  it. Bombs (own destination hold) and Throw / Kick Team-Mate keep their current path: their thrower action differs. */
+const PASS_TARGET_HELD_THROWER_ACTIONS = new Set(['pass', 'hailMaryPass', 'handOver']);
+function frameDeclaresPassTarget(frame: QueuedFrame): boolean {
+  const changes = ((frame.cmd.modelChangeList as { modelChangeArray?: { modelChangeId?: unknown; modelChangeValue?: unknown }[] } | undefined)?.modelChangeArray ?? []);
+  const target = changes.find((change) => change?.modelChangeId === 'gameSetPassCoordinate');
+  if (!target || target.modelChangeValue == null) return false;
+  return PASS_TARGET_HELD_THROWER_ACTIONS.has(throwerActionAsOf(frame));
+}
+/** Upstream Game.setThrowerAction only notifies on a change, so a second pass in a game carries no thrower action:
+ *  take the frame's own change, else the last one queued ahead of it, else the applied game's. */
+function throwerActionAsOf(frame: QueuedFrame): string {
+  const actionIn = (f: QueuedFrame): unknown => ((f.cmd.modelChangeList as { modelChangeArray?: { modelChangeId?: unknown; modelChangeValue?: unknown }[] } | undefined)?.modelChangeArray ?? [])
+    .filter((change) => change?.modelChangeId === 'gameSetThrowerAction').pop();
+  const own = actionIn(frame) as { modelChangeValue?: unknown } | undefined;
+  if (own) return String(own.modelChangeValue ?? '');
+  const at = playback.queue.indexOf(frame);
+  for (let i = (at < 0 ? playback.queue.length : at) - 1; i >= 0; i -= 1) {
+    const ahead = actionIn(playback.queue[i]!) as { modelChangeValue?: unknown } | undefined;
+    if (ahead) return String(ahead.modelChangeValue ?? '');
+  }
+  return String((game.value as { throwerAction?: unknown } | null)?.throwerAction ?? '');
+}
 function movementPresentationPending(): boolean {
   const presenting = presentation.presenting;
   if (presenting && (presenting.kind === 'walk' || presenting.kind === 'rollBeat')) return true;
@@ -14636,7 +14721,11 @@ function movementPresentationPending(): boolean {
 }
 /** True while `frame` must wait behind the movement presentation. Tracks one continuous hold for the cap. */
 function touchdownResolutionMustWait(frame: QueuedFrame | undefined): boolean {
-  if (replay.active || playback.catchingUp || !frameResolvesTouchdown(frame)) {
+  const touchdown = frameResolvesTouchdown(frame);
+  const pass = !touchdown && frameResolvesPass(frame);
+  // Owner 12-09: once a pass frame gave up on a walk (the cap), the pass's later frames (the animation, a rerolled
+  // passRoll) do not wait out a fresh cap behind that same walk; a new step re-arms the hold.
+  if (replay.active || playback.catchingUp || (!touchdown && !pass) || (pass && passHoldGaveUpAtStep === enqueuedMoveStepCount)) {
     touchdownResolutionHoldSince = 0;
     touchdownMovementSeenAt = 0;
     return false;
@@ -14644,13 +14733,26 @@ function touchdownResolutionMustWait(frame: QueuedFrame | undefined): boolean {
   // Owner 10-17: the coach's OWN scoring run is rendered by the renderer's walk (no step waits in the store's presentation
   // queue; a run that ends without a roll has no roll beat either), so the hold also follows the renderer's probe: the
   // touchdown frame applied under a three-square free walk and tore the pitch down before the token arrived.
+  const movementPending = movementPresentationPending() || playersAnimating();
   const decision = touchdownResolutionDecision({
-    movementPending: movementPresentationPending() || playersAnimating(), now: Date.now(),
+    movementPending, now: Date.now(),
     holdSince: touchdownResolutionHoldSince, movementSeenAt: touchdownMovementSeenAt,
-    capMs: presentationMs(TOUCHDOWN_RESOLUTION_HOLD_CAP_MS), arrivalBeatMs: presentationMs(TOUCHDOWN_ARRIVAL_BEAT_MS),
+    // Owner 12-09: a pass is thrown as the passer arrives (no arrival beat); the touchdown keeps its scorer beat.
+    capMs: presentationMs(TOUCHDOWN_RESOLUTION_HOLD_CAP_MS), arrivalBeatMs: touchdown ? presentationMs(TOUCHDOWN_ARRIVAL_BEAT_MS) : 0,
   });
+  // Sol r1 P2-1: a server prompt queued behind the pass (a pass reroll, an interception) keeps the movement holds'
+  // prompt contract - it waits at most MOVE_ROLL_PROMPT_QUEUE_CAP_MS from receipt, then the pass and everything up to
+  // the prompt apply in order (the passRoll's own beat still runs after it applies).
+  const promptSince = pass && decision.wait ? queuedPromptSince() : null;
+  if (promptSince !== null && Date.now() - promptSince >= MOVE_ROLL_PROMPT_QUEUE_CAP_MS) {
+    touchdownResolutionHoldSince = 0;
+    touchdownMovementSeenAt = 0;
+    passHoldGaveUpAtStep = enqueuedMoveStepCount;
+    return false;
+  }
   touchdownResolutionHoldSince = decision.holdSince;
   touchdownMovementSeenAt = decision.movementSeenAt;
+  if (pass && !decision.wait && movementPending) passHoldGaveUpAtStep = enqueuedMoveStepCount; // released by the cap
   return decision.wait;
 }
 /** Owner 10-02 (g1949371, 1.0.79): "ball bounces on a scattered ball are not paced and render instantaneously in
@@ -15423,6 +15525,8 @@ function enqueueSync(cmd: Record<string, unknown>, replayEndOfInput = false) {
   // docs/on-the-ball-kickoff-pass-upstream-deep-dive.md: stamp ordered receive identity before pacing/catch-up.
   const onTheBall = noteOnTheBallReceive(cmd);
   trackActingPlayer(cmd); // g330: mirror the server's acting player at RECEIVE time so the ack-gate fires at wire speed, not render speed
+  // Sol 6.1 r4 P1: the bot's Pastries roll evidence at receipt, before any presentation hold queues the frame
+  if (play.active) consumeAutomatedPastriesRolls((cmd.reportList as { reports?: Record<string, unknown>[] } | undefined)?.reports ?? [], typeof cmd.commandNr === 'number' ? cmd.commandNr : null);
   // Cancel the block watchdog at receive time when an acceptance report arrives.
   {
     const reps = (cmd.reportList as { reports?: { reportId?: unknown }[] } | undefined)?.reports;
@@ -15462,6 +15566,15 @@ function enqueueSync(cmd: Record<string, unknown>, replayEndOfInput = false) {
     cancelGameTimeout(ballChainTimer);
     playback.timer = null;
     ballChainTimer = null;
+  }
+  // Owner 12-09 (Neon r2 P2-2): a dialog queued behind a held pass wakes the drain so the prompt cap is re-evaluated
+  // (pumpPlayback re-derives every wait; a double wake is harmless).
+  if (playback.timer && frameSetsDialog(frame) && passPromptCapApplies()) {
+    if (ballChainTimer === playback.timer) ballChainTimer = null;
+    if (stagedCatchTimer === playback.timer) stagedCatchTimer = null;
+    if (landingRerollTimer === playback.timer) landingRerollTimer = null;
+    cancelGameTimeout(playback.timer);
+    playback.timer = null;
   }
   // Astra r2 P2 (owner law: nothing fences input): a dialog retires the staged-catch hold and wakes its pending timer.
   if (frameSetsDialog(frame) && stagedCatchReadUntil !== 0) {
@@ -15517,6 +15630,7 @@ function resetPlayback() {
   releaseTouchbackCardOnReset(); // owner 11-04: a held touchback card fails open across a reset / seek / snapshot
   failedMoveHold = null;
   moveRollHeldBacklog = false;
+  passHeldBacklog = false;
   state.moveRollHoldBusy = false;
   actionDiceShownWaiters.clear();
   actionDiceShownReports.clear();
@@ -15531,6 +15645,7 @@ function resetPlayback() {
   playbackBackpressureSince = 0;
   touchdownResolutionHoldSince = 0;
   touchdownMovementSeenAt = 0;
+  passHoldGaveUpAtStep = -1; // owner 12-09 (Neon r2): a pass-hold give-up never crosses a reset / reconnect / new game
   ballChainOpen = false;
   ballChainNextApplyAt = 0;
   ballBounceMovementWaitSince = 0;
@@ -19763,11 +19878,18 @@ export function installApothecaryTestHarness(
   hardBoundary(): void;
   /** The new-game / rejoin snapshot / replay seek reset (resetPlayback). */
   resetPlayback(): void;
+  /** Owner 12-10: declare (or withdraw) this seat as automation-driven, as setSeatAutomation does. */
+  automate(on: boolean): void;
+  /** Sol 6.1 r3: a full serverGameState snapshot of `dialog` on a NEW transport (reconnect), or on the same one. */
+  snapshotOnTransport(dialog: Record<string, unknown> | null, newTransport: boolean): void;
+  /** Sol 6.1 r4: the serverPong of the current transport's barrier ping (false when no barrier ping is out). */
+  barrierPong(): boolean;
   dispose(): void;
 } {
   const priorGame = game.value;
   const priorSession = session;
   const priorPlay = { ...play };
+  const priorSeatAutomation = seatAutomation;
   const priorUiMode = settings.uiMode;
   const priorChoice = state.apothecaryChoice;
   const priorAutoReturn = state.apothecaryAutoReturn;
@@ -19786,6 +19908,10 @@ export function installApothecaryTestHarness(
   const priorReplayActive = replay.active;
 
   followupHandled.clear();
+  seatAutomation = false; // a human-or-undeclared seat unless the case calls automate(true)
+  automatedApothecaryMemo = null;
+  snapshotEpoch = -1; // the harness frames are live frames on the current transport
+  apothecaryReconnectBarrier = null;
   apothecaryElectionController.clear();
   apothecaryElectionSurfaces.clear();
   state.apothecaryChoice = null;
@@ -19877,7 +20003,23 @@ export function installApothecaryTestHarness(
     endCatchUp() { playback.catchingUp = false; pumpApothecaryFixUps(); },
     hardBoundary() { clearCinematics(true); },
     resetPlayback: () => resetPlayback(),
+    automate(on) { seatAutomation = on; },
+    barrierPong() {
+      const barrier = apothecaryReconnectBarrier;
+      if (!barrier || barrier.passed) return false;
+      noteApothecaryBarrierPong(barrier.stamp);
+      return true;
+    },
+    snapshotOnTransport(dialog, newTransport) {
+      if (newTransport) transportEpoch += 1;
+      resetPlayback();
+      setLiveDialog(dialog);
+      snapshotEpoch = transportEpoch;
+      resolvePlayFollowups();
+    },
     dispose() {
+      seatAutomation = priorSeatAutomation;
+      automatedApothecaryMemo = null;
       clearApothecaryResult();
       clearRerollSplash();
       clearTeamCaptainSplash(); clearLonerFailedCue(); clearTentaclesCue(); clearPastriesSplash(); clearGettingEvenSplash(); clearSwarmingSplash();
@@ -20646,6 +20788,8 @@ export function installTouchdownPacingTestHarness(
   snapshotTick(): void;
   serverPush(cmd: Record<string, unknown>): void;
   queuedFrames(): number;
+  /** Owner 12-09 (Neon r2): the latest end of the drain's owed roll beats (forced holdUntil, rescued-move hold), 0 = none. */
+  owedBeatUntil(): number;
   /** The #67 presentation FIFO is fully drained: nothing queued, nothing on screen, the pump stopped. */
   presentationIdle(): boolean;
   /** Owner 10-08 (kick-off closing turnEnd): flag the playback catch-up fast-forward. */
@@ -20684,6 +20828,7 @@ export function installTouchdownPacingTestHarness(
     snapshotTick() { forceSnapshotTick(); },
     serverPush(cmd) { handleServerPush(structuredClone(cmd)); },
     queuedFrames: () => playback.queue.length,
+    owedBeatUntil: () => Math.max(playback.holdUntil, rescuedMoveHoldUntil),
     presentationIdle: () => presentation.queue.length === 0 && !presentation.running && !presentation.presenting,
     setCatchingUp(on) { playback.catchingUp = on; },
     reconnect() { resetPlayback(); },
@@ -25367,6 +25512,137 @@ function apothecaryOccurrenceKey(g: GameJson | null | undefined): string | null 
   return `${key}#pf${failed}`;
 }
 
+/**
+ * Sol 6.1 P1 (12-11): an automated seat's answered apothecary occurrence, kept per GAME ID. A same-game
+ * `serverGameState` resync runs resetPlayback(), which clears followupHandled and the Pastries roll evidence above; the
+ * snapshot's followups would then answer the very dialog already answered. This memo is not touched by
+ * resetPlayback: it is dropped only when the game id changes. The answered dialog (dialogInstanceKey, content-keyed) may
+ * be answered again only on evidence of a new occurrence:
+ *  - a failed `bretonnianPastriesRoll` for the player of our own Pastries answer. Its window opens at our send and
+ *    closes at the first roll report for that player. Sol 6.1 r2 P1: each roll is consumed ONCE per game by its
+ *    authoritative identity (commandNr + player + its index among that player's rolls in the command), kept here
+ *    across resyncs, so a replayed command never opens another window; distinct real rolls with the same die value
+ *    stay distinct;
+ *  - the server showing a different dialog (or none) since the answer: a later identical offer is a new question;
+ *  - Sol 6.1 r3 (upstream d1e3d62d8): NEVER a time-based resend. StepApothecary accepts a clientUseApothecary for the
+ *    defender's team without checking the use dialog is still pending (a late copy rolls again, can spend a second
+ *    apothecary or replace a pending apothecaryChoice), and a late Pastries copy can answer the next re-offer. A live
+ *    transport neither loses nor reorders commands, so the answer stands for as long as the connection it was sent on.
+ *    It may be re-answered only from authoritative fresh state on a NEWER transport: a full serverGameState snapshot
+ *    received on a connection opened after our send (transportEpoch) that still shows the same pending occurrence -
+ *    once per connection. Same-connection resyncs stay suppressed.
+ *  - Sol 6.1 r4 P1 #2: that first snapshot is not yet a safe boundary - the OLD connection's queued answer can still be
+ *    processed after the join snapshot was sent (the session removal is queued too, ServerCommunication /
+ *    ServerCommandHandlerJoinApproved / SessionManager in d1e3d62d8). So the reconnect re-answer waits for a server-
+ *    ordered barrier: one clientPing (an existing wire command) on the new connection; only after ITS serverPong arrives
+ *    AND the playback queue is empty (every frame received before the pong applied and observed) is the occurrence
+ *    re-checked. The server's FIFO puts the ping behind any old queued answer, whose model changes reach the new session
+ *    too, so by then a consumed answer has shown up as a changed dialog (or a failed roll).
+ */
+interface AutomatedApothecaryMemo {
+  gameId: string;
+  answeredKey: string | null;
+  /** A failed roll proved the identical re-offer is a new occurrence. */
+  reopened: boolean;
+  /** The player our outstanding Pastries answer awaits a roll for. */
+  awaitingRollFor: string | null;
+  /** Roll identities already consumed this game (commandNr|player|index). */
+  seenRolls: Set<string>;
+  /** The transport epoch our answer for answeredKey was sent on. */
+  answeredEpoch: number;
+  /** Logged once per answered occurrence: the server re-presented it on the same connection. */
+  waitLogged: boolean;
+}
+/** Sol 6.1 r3: bumped for every new player transport (connectAsPlayer, incl. the store's own reconnect()). */
+let transportEpoch = 0;
+/** The transport epoch whose full serverGameState snapshot was applied last. */
+let snapshotEpoch = -1;
+let automatedApothecaryMemo: AutomatedApothecaryMemo | null = null;
+/** Sol 6.1 r4: the reconnect barrier of the current transport (its ping's stamp; passed once its pong arrived). */
+let apothecaryReconnectBarrier: { epoch: number; stamp: number; passed: boolean } | null = null;
+/** A serverPong arrived on the current transport: the barrier ping's own passes the barrier (the session's periodic
+ *  pings carry a positive Date.now(); the barrier's stamp is negative, so they never match). */
+function noteApothecaryBarrierPong(timestamp: unknown): void {
+  const barrier = apothecaryReconnectBarrier;
+  if (!barrier || barrier.passed || barrier.epoch !== transportEpoch || Number(timestamp) !== barrier.stamp) return;
+  barrier.passed = true;
+  // every frame received before the pong must be applied first: the followups after the queue's last frame decide then
+  if (play.active && playback.queue.length === 0) {
+    try { resolvePlayFollowups(); } catch (e) { console.error('[play] apothecary barrier followups error:', e); }
+  }
+}
+function automatedApothecaryMemoFor(g: GameJson): AutomatedApothecaryMemo {
+  const gameId = String(g.gameId ?? '');
+  if (automatedApothecaryMemo?.gameId !== gameId) {
+    automatedApothecaryMemo = {
+      gameId, answeredKey: null, reopened: false, awaitingRollFor: null, seenRolls: new Set(), answeredEpoch: -1, waitLogged: false,
+    };
+  }
+  return automatedApothecaryMemo;
+}
+/** Sol 6.1 r4 P1: consume a command's Pastries rolls at RECEIVE time (enqueueSync), so a frame a presentation holds in
+ *  the playback queue still counts when a same-connection snapshot's resetPlayback() discards the queue; the apply path
+ *  calls it too (harness frames never pass enqueueSync). Each roll is consumed once by its identity, so the two calls
+ *  never count a roll twice. Raw (un-deduplicated) reports in both places keep the identity the same. */
+function consumeAutomatedPastriesRolls(reports: readonly Record<string, unknown>[], commandNr: number | null): void {
+  const memo = automatedApothecaryMemo;
+  if (!memo) return;
+  const perPlayer = new Map<string, number>();
+  for (const r of reports) {
+    if (String(r.reportId ?? '') !== 'bretonnianPastriesRoll') continue;
+    const playerId = String(r.playerId ?? '');
+    const index = perPlayer.get(playerId) ?? 0;
+    perPlayer.set(playerId, index + 1);
+    if (commandNr != null) {
+      const identity = `${commandNr}|${playerId}|${index}`;
+      if (memo.seenRolls.has(identity)) continue; // a replayed command: this roll was consumed already
+      memo.seenRolls.add(identity);
+    }
+    if (!memo.awaitingRollFor || playerId !== memo.awaitingRollFor) continue;
+    memo.awaitingRollFor = null;
+    if (r.successful === false) memo.reopened = true;
+  }
+}
+/** Read the dialog of each displayed model (live frame or snapshot) before the followups decide. */
+function observeAutomatedApothecary(g: GameJson | null | undefined): void {
+  const memo = automatedApothecaryMemo;
+  if (!memo || !g) return;
+  if (String(g.gameId ?? '') !== memo.gameId) { automatedApothecaryMemo = null; return; }
+  if (!memo.answeredKey) return;
+  // only an apothecary dialog can be the answered one (and dialogInstanceKey throws for the block family without its epoch)
+  const liveId = String((g.dialogParameter as { dialogId?: unknown } | null | undefined)?.dialogId ?? '');
+  if (!APOTHECARY_DIALOG_IDS.has(liveId) || dialogInstanceKey(g) !== memo.answeredKey) {
+    memo.answeredKey = null; memo.reopened = false; memo.waitLogged = false;
+  }
+}
+function automatedApothecaryMayAnswer(g: GameJson, key: string): boolean {
+  const memo = automatedApothecaryMemoFor(g);
+  if (memo.answeredKey !== key || memo.reopened) return true;
+  // a full snapshot on a transport opened after our send still shows it: answer once on this connection, after the
+  // server-ordered barrier (see Sol 6.1 r4 above)
+  if (snapshotEpoch === transportEpoch && transportEpoch > memo.answeredEpoch) {
+    const barrier = apothecaryReconnectBarrier;
+    if (barrier?.epoch === transportEpoch) return barrier.passed && playback.queue.length === 0;
+    const stamp = -transportEpoch; // unique per transport; never a real Date.now() (the store's pong log treats it as no RTT)
+    apothecaryReconnectBarrier = { epoch: transportEpoch, stamp, passed: false };
+    sendCommand({ netCommandId: NetCommandId.CLIENT_PING, timestamp: stamp });
+    return false;
+  }
+  if (!memo.waitLogged) {
+    memo.waitLogged = true;
+    log('system', 'play: automated seat already answered this apothecary offer on this connection; waiting for the server');
+  }
+  return false;
+}
+function noteAutomatedApothecaryAnswered(g: GameJson, key: string, pastriesFor: string | null): void {
+  const memo = automatedApothecaryMemoFor(g);
+  memo.answeredKey = key;
+  memo.reopened = false;
+  memo.awaitingRollFor = pastriesFor;
+  memo.answeredEpoch = transportEpoch;
+  memo.waitLogged = false;
+}
+
 /** Project one exact server election for apply-time, rejoin, and surface-activation paths. */
 function armApothecaryPrompt(g: GameJson, dialog: Record<string, unknown>): void {
   const occurrenceKey = apothecaryOccurrenceKey(g);
@@ -27543,6 +27819,7 @@ function requestConcede() {
   }, 2500);
 }
 function resolvePlayFollowups(reports: readonly Record<string, unknown>[] = []) {
+  observeAutomatedApothecary(game.value); // Sol 6.1 P1: the bot's apothecary evidence, before any decision
   // S37: a concede confirmation card dies with its server dialog (cleared / replaced / game over). Sends nothing.
   if (state.yesNo?.key === 'concedeGame'
     && (game.value?.dialogParameter as { dialogId?: unknown } | null | undefined)?.dialogId !== 'concedeGame') clearYesNo();
@@ -28327,8 +28604,10 @@ function resolvePlayFollowups(reports: readonly Record<string, unknown>[] = []) 
     }
     return once(`skillUse:${dpPlayer}:${rawSkill}`, { netCommandId: NetCommandId.CLIENT_USE_SKILL, skill: rawSkill, skillUsed: false, playerId: dpPlayer });
   }
-  // Both apothecary dialogs are team decisions. Interactive surfaces own the exact election;
-  // headless play sends only the upstream decline shape, with no fabricated type or injury.
+  // Both apothecary dialogs are team decisions. Interactive surfaces own the exact election. Owner 12-10 ("option 2"):
+  // a seat DECLARED automation-driven (seatIsAutomated: bots, rigs, the coach brain) USES what the server offers - the
+  // apothecary, or Bretonnian Pastries (see automatedSeatApothecaryDecision); any other headless client still sends
+  // only the upstream decline shape. Nothing here ever answers for a human seat (humanDecisionSurface above).
   if (dialogRuntimeHandler(dlg) === 'apothecary-election' && dp) {
     const authority = apothecaryAuthority(g);
     const addressedToMe = dlg === 'useApothecaries'
@@ -28341,11 +28620,35 @@ function resolvePlayFollowups(reports: readonly Record<string, unknown>[] = []) 
       armApothecaryPrompt(g, dp);
       return;
     }
-    const command = buildHeadlessApothecaryDecline(dp, (message) => {
+    const automated = seatIsAutomated();
+    // Sol 6.1 P2 (12-11): an automated seat checks EVERY injury of the offer against its own players (the teamId alone
+    // is not proof) and the inducement's eligibility; an inconsistent offer gets no answer at all (nor a decline).
+    const answer = buildHeadlessApothecaryAnswer(dp, automated ? 'use' : 'decline', (message) => {
       console.error(message);
       log('system', `⚠ ${message}`);
-    });
-    if (command) return once(`apo:${dialogInstanceKey(g)}`, command);
+    }, automated ? authority.myPlayerIds : undefined);
+    if (!answer) return;
+    // One answer per occurrence. An automated seat goes by its per-game memo (automatedApothecaryMemo: survives a
+    // same-game resync; a failed Pastries roll in our answer window, or the dialog leaving, opens the next answer);
+    // the plain decline keeps its dialogInstanceKey key in followupHandled.
+    const instance = dialogInstanceKey(g);
+    if (!instance) return;
+    if (automated) {
+      if (!automatedApothecaryMayAnswer(g, instance)) return;
+      if (!sendCommand(answer.command as unknown as Record<string, unknown>)) return;
+      noteAutomatedApothecaryAnswered(g, instance, answer.decision.kind === 'inducement' ? answer.injury?.playerId ?? null : null);
+    } else {
+      const key = `apo:${instance}`;
+      if (followupHandled.has(key)) return;
+      if (!sendCommand(answer.command as unknown as Record<string, unknown>)) return;
+      followupHandled.add(key);
+    }
+    if (answer.injury) {
+      const used = answer.decision.kind === 'inducement'
+        ? knockoutReserveInducementLabel(answer.injury.inducementType ?? '')
+        : answer.decision.kind === 'use' && answer.decision.apothecaryType ? apothecaryTypeLabel(answer.decision.apothecaryType) : 'Apothecary';
+      log('system', `play: automated seat used ${used} on ${playerName(g, answer.injury.playerId)} (${answer.injury.injury})`);
+    }
     return;
   }
   if (dlg === 'apothecaryChoice' && (!dpPlayer || mine.has(dpPlayer))) {
@@ -28353,12 +28656,25 @@ function resolvePlayFollowups(reports: readonly Record<string, unknown>[] = []) 
     // Upstream PR #325 (10-17, "Prevent client-injected Apothecary outcomes"): that server reads only `choiceNewInjury`
     // and applies its own dialog's outcome; a command without it NPEs in initFrom there. Owner (Sol r1): the flag is
     // sent only to a server that carries the PR (serverVersionGate); the legacy fields always ride along.
-    return once(`apoChoice:${dpPlayer}`, {
+    // Owner 12-10: an automated seat keeps the LESS severe result; any other headless client keeps the new one, as before.
+    const automated = seatIsAutomated();
+    const useNew = !automated || !dp || lessSevereApothecaryResult(dp) === 'new';
+    const choice = {
       netCommandId: NetCommandId.CLIENT_APOTHECARY_CHOICE,
-      ...(serverSupportsApothecaryChoiceFlag(activeGameServerVersion()) ? { choiceNewInjury: true } : {}),
+      ...(serverSupportsApothecaryChoiceFlag(activeGameServerVersion()) ? { choiceNewInjury: useNew } : {}),
       playerId: dpPlayer,
-      playerState: dp?.playerStateNew, seriousInjury: dp?.seriousInjuryNew, playerStateOld: dp?.playerStateOld,
-    });
+      playerState: useNew ? dp?.playerStateNew : dp?.playerStateOld,
+      seriousInjury: useNew ? dp?.seriousInjuryNew : dp?.seriousInjuryOld,
+      playerStateOld: dp?.playerStateOld,
+    };
+    if (automated) {
+      // Sol 6.1 P1: the same per-game memo as the election - a same-game resync never answers it twice
+      const instance = dialogInstanceKey(g);
+      if (!instance || !automatedApothecaryMayAnswer(g, instance)) return;
+      if (sendCommand(choice)) noteAutomatedApothecaryAnswered(g, instance, null);
+      return;
+    }
+    return once(`apoChoice:${dpPlayer}`, choice);
   }
   // Owner 2026-07-04 (interaction catalog 64): confirmEndAction — the server asks
   // the acting TEAM to confirm ending the current action. Interactive: the generic
@@ -33907,6 +34223,7 @@ export const gameStore = {
     declareSeatedCoachAtConnect();
     pregameHandled.clear();
     session = prepared?.session ?? createGameSession({ url: params.url, compression: params.compression ?? true }); // owner 10-16 entropy + owner 10-17 server-version gate
+    transportEpoch += 1; // Sol 6.1 r3: a new transport (see automatedApothecaryMemo)
     attachConnectionWireLog(session); // owner 09-27: connection records in the wire log
     wireConnection('join-start', { mode: 'player', host: hostForLog(params.url), gameId: Number(params.gameId ?? 0), byName: !!params.gameName, withTeam: !!params.teamId, official: officialFumbbl });
     // A prior session closes asynchronously AFTER this connect starts; its late
@@ -33977,6 +34294,7 @@ export const gameStore = {
       resetPlayback();
       clearPendingRailCommands();
       game.value = structuredClone(cmd.game) as GameJson;
+      snapshotEpoch = transportEpoch; // Sol 6.1 r3: the full snapshot of this transport (see automatedApothecaryMemo)
       verboseTee('in', cmd as unknown as Record<string, unknown>); // 10-13: the connect/reconnect snapshot opens the per-game wire log (once per gameState)
       noteChatGame(params.url, params.coach, game.value.gameId);
       normalizeZappedPlayerSnapshots(game.value);
@@ -34046,7 +34364,11 @@ export const gameStore = {
       ownJoinSeen = true;
       handleServerJoin(cmd as { spectators?: number });
     });
-    session.on('command', (cmd) => { if (thisSession === session) handleServerPush(cmd as Record<string, unknown>); });
+    session.on('command', (cmd) => {
+      if (thisSession !== session) return;
+      if ((cmd as { netCommandId?: unknown }).netCommandId === NetCommandId.SERVER_PONG) noteApothecaryBarrierPong((cmd as { timestamp?: unknown }).timestamp);
+      handleServerPush(cmd as Record<string, unknown>);
+    });
     session.on('error', (error) => {
       // Astra r4: not transport loss by itself - only 'close' releases the offer holds
       log('system', `error: ${error instanceof Error ? error.message : (error as { type?: string })?.type ?? String(error)}`);
