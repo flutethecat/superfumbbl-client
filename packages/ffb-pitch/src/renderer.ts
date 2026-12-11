@@ -86,6 +86,9 @@ export interface HmpScatterMarksState {
   steps: readonly Square[];
   decision: { ordinal: number; square: Square | null } | null;
   final: boolean;
+  /** FFB 3.6.0 Bullseye: the square the thrown player scatters FROM while the coach decides (dialog playerCoordinate).
+   *  A decision ordinal below 1 draws the marker without a badge (Bullseye's target square). */
+  origin?: Square | null;
 }
 import { passRange, type PassRange } from './passing';
 import { blockDicePreview } from './blocks';
@@ -5457,6 +5460,7 @@ export class PitchRenderer {
         ? { ordinal: marks.decision.ordinal, square: marks.decision.square && isOnPitch(marks.decision.square) ? [marks.decision.square[0], marks.decision.square[1]] : null }
         : null,
       final: marks.final,
+      ...(marks.origin && isOnPitch(marks.origin) ? { origin: [marks.origin[0], marks.origin[1]] as Square } : {}),
     };
   }
   /** A target was CLICKED (path auto-planned where needed) — the host shows the
@@ -15004,9 +15008,27 @@ export class PitchRenderer {
     marks.steps.forEach((step, i) => {
       if (isOnPitch(step)) this.pathLayer.addChild(this.buildHmpScatterBadge(step, String(i + 1), false, `hmp-scatter-step-${i + 1}`));
     });
+    if (marks.origin) {
+      // FFB 3.6.0 Bullseye (upstream FieldLayerOverPlayers.drawScatteredPlayer): the thrown player is shown on the square
+      // he scatters from while the coach decides - here his base ring, and an arrow to the would-be landing.
+      const ring = this.buildPushCrosshair(marks.origin, color, 1.08, this.thrownPlayerId());
+      ring.alpha = 0.7;
+      ring.label = 'bullseye-scatter-origin';
+      ring.eventMode = 'none';
+      this.pathLayer.addChild(ring);
+      if (marks.decision?.square && isOnPitch(marks.decision.square)) {
+        const arrow = this.pushArrowGraphic(marks.origin, marks.decision.square, { color });
+        arrow.alpha = 0.85;
+        arrow.label = 'bullseye-scatter-arrow';
+        arrow.eventMode = 'none';
+        this.pathLayer.addChild(arrow);
+      }
+    }
     if (marks.decision?.square) {
       this.drawPassMarkerAt(marks.decision.square, this.pathLayer);
-      this.pathLayer.addChild(this.buildHmpScatterBadge(marks.decision.square, String(marks.decision.ordinal), true, `hmp-scatter-decision-${marks.decision.ordinal}`));
+      if (marks.decision.ordinal >= 1) {
+        this.pathLayer.addChild(this.buildHmpScatterBadge(marks.decision.square, String(marks.decision.ordinal), true, `hmp-scatter-decision-${marks.decision.ordinal}`));
+      }
     }
   }
 

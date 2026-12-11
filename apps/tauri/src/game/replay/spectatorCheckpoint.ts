@@ -677,7 +677,9 @@ export function validateSpectatorCheckpoint(value: SpectatorCheckpoint): void {
     const c = skill.current;
     if (!object(c) || !keys(c, ['occurrence', 'playerId', 'skill', 'details']) || ![c.occurrence, c.playerId, c.skill].every((v) => typeof v === 'string') || !object(c.details)) fail(35);
     const d = c.details;
-    if (Object.keys(d).some((k) => !['roll', 'result', 'needed', 'injuryResult', 'armorDice', 'hmpScatter', 'modifyingSkill', 'modifiedResult'].includes(k))
+    if (Object.keys(d).some((k) => !['roll', 'result', 'needed', 'injuryResult', 'armorDice', 'hmpScatter', 'modifyingSkill', 'modifiedResult', 'bullseyeUse'].includes(k))
+      // FFB 3.6.0 Bullseye: the dialog's skillUse (skillDecisionProjection)
+      || ('bullseyeUse' in d && d.bullseyeUse !== 'reduceTtmScatter' && d.bullseyeUse !== 'reRollDirection')
       || ('roll' in d && !finite(d.roll)) || ('needed' in d && !finite(d.needed))
       || ('result' in d && !oneOf(PASS_RE_ROLL_RESULTS, d.result))
       || ('modifyingSkill' in d && (typeof d.modifyingSkill !== 'string' || !d.modifyingSkill.trim()))
@@ -693,16 +695,22 @@ export function validateSpectatorCheckpoint(value: SpectatorCheckpoint): void {
   const apo = p.apothecaryCard;
   if (apo !== null) {
     const injuryKeys = ['index', 'playerId', 'player', 'side', 'square', 'base', 'outcome', 'injury', 'offeredTypes', 'options'];
-    if (!object(apo) || !withSpp(apo, ['kind', 'teamId', ...injuryKeys, 'noneLabel', 'coach', 'injuries']) || !validSpp(apo)
+    // FFB 3.6.0: `inducementType` (Bretonnian Pastries) rides an injury only when the server offered it.
+    const withInducement = (item: object, expected: string[]) => withSpp(item, expected)
+      || (typeof (item as { inducementType?: unknown }).inducementType === 'string' && withSpp(item, [...expected, 'inducementType']));
+    const validOption = (o: unknown) => object(o) && typeof o.label === 'string' && (
+      (keys(o, ['type', 'label']) && (o.type === null || oneOf(APOTHECARY_TYPES, o.type)))
+      || (keys(o, ['type', 'inducementType', 'label']) && o.type === null && typeof o.inducementType === 'string'));
+    if (!object(apo) || !withInducement(apo, ['kind', 'teamId', ...injuryKeys, 'noneLabel', 'coach', 'injuries']) || !validSpp(apo)
       || !oneOf(APOTHECARY_OFFER_KINDS, apo.kind) || !nullableString(apo.teamId) || typeof apo.coach !== 'string'
       || !oneOf(APOTHECARY_NONE_LABELS, apo.noneLabel) || !Array.isArray(apo.injuries) || !apo.injuries.length) fail(38);
     for (const injury of [apo, ...apo.injuries]) {
-      if (!object(injury) || (injury !== apo && !withSpp(injury, injuryKeys)) || !validSpp(injury) || !Number.isInteger(injury.index) || injury.index < 0
+      if (!object(injury) || (injury !== apo && !withInducement(injury, injuryKeys)) || !validSpp(injury) || !Number.isInteger(injury.index) || injury.index < 0
         || ![injury.playerId, injury.player, injury.injury].every((v) => typeof v === 'string') || !oneOf(TEAM_SIDES, injury.side)
         || !Number.isInteger(injury.base) || !oneOf(APOTHECARY_OUTCOMES, injury.outcome)
         || !(injury.square === null || (numbers(injury.square) && injury.square.length === 2)) || !strings(injury.offeredTypes)
         || !injury.offeredTypes.every((t) => oneOf(APOTHECARY_TYPES, t)) || !Array.isArray(injury.options)
-        || injury.options.some((o) => !object(o) || !keys(o, ['type', 'label']) || typeof o.label !== 'string' || !(o.type === null || oneOf(APOTHECARY_TYPES, o.type)))) fail(39);
+        || injury.options.some((o) => !validOption(o))) fail(39);
     }
   }
   const blockCard = p.blockCard;

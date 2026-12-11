@@ -572,6 +572,7 @@
   "dialogs.skillUse.text.scatterOrdinalOf3": "Рассеивание {ordinal} из 3 · направление: {direction}",
   "dialogs.skillUse.text.useBlastItTo": "Использовать «Взорви это!», чтобы перебросить рассеивания HMP при этом пасе?",
   "dialogs.skillUse.text.useP0OrModifierlabel": "Использовать {p0} или {modifierLabel}?",
+  "dialogs.skillUse.text.useP0ToScatterTwice": "Использовать {p0}, чтобы брошенный игрок рассеивался только дважды?",
   "dialogs.skillUse.text.usePass": "Использовать «Пас»?",
   "dialogs.unknown.askedText.theServerDoesNot": "Сервер не сообщает, кого он спрашивает.",
   "dialogs.unknown.askedText.theServerIsAsking": "Сервер спрашивает тебя.",

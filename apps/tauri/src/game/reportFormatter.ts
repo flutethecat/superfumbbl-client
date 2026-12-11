@@ -1427,7 +1427,7 @@ const formatters: Record<string, (report: Report, game: GameJson | null, context
       : r.used === false ? `${pn(g, r.playerId)} does not use ${r.skill ?? 'a skill'}`
         // Owner 10-26 (g1075): the modifier made the failed roll pass (no new roll report follows): say so.
         : isModifierRescueReport(r) && modifierPassWords(r.skillUse) ? `${pn(g, r.playerId)} uses ${r.skill ?? 'a skill'} | ${modifierPassWords(r.skillUse)}`
-          : `${pn(g, r.playerId)} uses ${r.skill ?? 'a skill'}`,
+          : `${pn(g, r.playerId)} uses ${r.skill ?? 'a skill'}${TTM_SKILL_USE_PURPOSE[String(r.skillUse ?? '')] ?? ''}`,
   // Owner #83 (07-18): a GATED reroll source (Loner, Pro) must roll to GRANT the reroll — the `reRoll` report
   // (ReportReRoll) carries that roll + pass/fail (wire fields `roll`/`successful`), which the old formatter dropped,
   // so a failed Loner/Pro vanished from the log (the reported "Loner roll missing"). Surface roll + outcome whenever
@@ -2471,6 +2471,11 @@ function graphicalLines(report: Report, game: GameJson | null, context: ReportLo
   }
 }
 
+/** FFB 3.6.0 SkillUse descriptions (Bullseye, StepInitScatterPlayer), US English ("reroll"). */
+const TTM_SKILL_USE_PURPOSE: Readonly<Record<string, string>> = {
+  reduceTtmScatter: ' to scatter the thrown player only twice',
+  reRollDirection: ' to reroll the direction roll',
+};
 /** Owner 10-26 (g1075): skillUse values that make the player's failed roll pass on the same die (modifierRescue.ts). */
 const MODIFIER_PASS_WORDS: Readonly<Record<string, string>> = {
   addDodgeModifier: 'passes the dodge', passDodgeWithoutModifiers: 'passes the dodge', passJumpWithoutModifiers: 'passes the jump',

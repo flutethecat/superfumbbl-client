@@ -572,6 +572,7 @@
   "dialogs.skillUse.text.scatterOrdinalOf3": "Déviation {ordinal} sur 3 · direction obtenue : {direction}",
   "dialogs.skillUse.text.useBlastItTo": "Utiliser Fais-le sauter ! pour relancer les déviations HMP sur cette passe ?",
   "dialogs.skillUse.text.useP0OrModifierlabel": "Utiliser {p0} ou {modifierLabel} ?",
+  "dialogs.skillUse.text.useP0ToScatterTwice": "Utiliser {p0} pour que le joueur lancé ne dévie que deux fois ?",
   "dialogs.skillUse.text.usePass": "Utiliser Passe ?",
   "dialogs.unknown.askedText.theServerDoesNot": "Le serveur n’indique pas à qui il pose la question.",
   "dialogs.unknown.askedText.theServerIsAsking": "Le serveur te pose la question.",

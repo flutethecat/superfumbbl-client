@@ -31,9 +31,18 @@ export type PastriesOutcome =
   | { kind: 'success' | 'failed'; teamId: string; playerId: string; roll: number | null }
   | { kind: 'declined'; teamId: string; playerId: string };
 
-/** The model's open Pastries offer: a `useInducement` dialog offering exactly Bretonnian Pastries for one player. */
+/** The model's open Pastries offer: the live fork jar's `useInducement` dialog offering exactly Bretonnian Pastries for
+ *  one player, or (FFB 3.6.0, upstream's merged design) a single `useApothecary` dialog carrying
+ *  `inducementType: "bretonnianPastries"` (the dialog names no team: the injured player's team decides). */
 export function pastriesOfferOf(model: GameJson | null | undefined): PastriesOffer | null {
   const d = (model?.dialogParameter ?? null) as Record<string, unknown> | null;
+  if (d?.dialogId === 'useApothecary' && d.inducementType === PASTRIES_INDUCEMENT && model) {
+    const playerId = String(d.playerId ?? '');
+    const teamId = model.teamHome?.playerArray?.some((p) => p.playerId === playerId) ? String(model.teamHome.teamId ?? '')
+      : model.teamAway?.playerArray?.some((p) => p.playerId === playerId) ? String(model.teamAway.teamId ?? '') : '';
+    if (!playerId || !teamId) return null;
+    return { teamId, playerId, uses: pastriesEntry(model, teamId)?.uses ?? null };
+  }
   if (!d || d.dialogId !== 'useInducement') return null;
   const types = Array.isArray(d.inducementTypeArray) ? d.inducementTypeArray.map(String) : [];
   const cards = Array.isArray(d.cards) ? d.cards : [];

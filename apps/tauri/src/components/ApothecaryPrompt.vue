@@ -18,7 +18,10 @@ export interface ApothecaryPromptInjury {
   spp?: PlayerSpp | null;
   injury: string;
   base: number;
-  options: readonly { type: ApothecaryType | null; label: string }[];
+  /** `inducementType`: the knockout reserve inducement button (Bretonnian Pastries), answered with clientUseInducement. */
+  options: readonly { type: ApothecaryType | null; inducementType?: string; label: string }[];
+  /** FFB 3.6.0: the knockout reserve inducement offered with this injury (Bretonnian Pastries), null when none. */
+  inducementType?: string | null;
 }
 
 export interface ApothecaryPromptView {
@@ -60,7 +63,7 @@ const panelStyle = computed<CSSProperties>(() => ({
 }));
 
 defineEmits<{
-  resolve: [injuryIndex: number | null, apothecaryType?: ApothecaryType | null];
+  resolve: [injuryIndex: number | null, apothecaryType?: ApothecaryType | null, inducementType?: string | null];
   dragStart: [event: PointerEvent];
 }>();
 </script>
@@ -88,12 +91,15 @@ defineEmits<{
               <span v-if="prompt.kind === 'multiple'" class="apo-player">{{ injury.player }}<span v-if="injury.spp" class="apo-row-spp" data-testid="apothecary-row-spp"> {{ $t('dialogs.apothecaryPrompt.sppTotal', { total: injury.spp.total }) }}<span v-if="injury.spp.earned > 0" class="apo-spp-gain"> +{{ injury.spp.earned }}</span></span></span>
               <span class="apo-status">{{ terms(injury.injury) }}</span>
               <!-- Owner 09-05: the wait line lives INSIDE the result box, names the coach and the player, and wraps. -->
+              <!-- FFB 3.6.0 (upstream DialogUseApothecary createMessages): what the Pastries do, on their own line. -->
+              <span v-if="prompt.mine && injury.inducementType === 'bretonnianPastries'" class="apo-pastries-hint" data-testid="apothecary-pastries-hint">{{ $t('store.text.useBretonnianPastriesOn', { player: injury.player }) }}</span>
               <span v-if="!prompt.mine" class="apo-wait" aria-live="polite">{{ prompt.coach ? $t('dialogs.apothecaryPrompt.waitingForCoach', { coach: prompt.coach, player: injury.player }) : $t('dialogs.apothecaryPrompt.waitingForTheCoach', { player: injury.player }) }}</span>
             </div>
             <div v-if="prompt.mine" class="apo-option-row">
-              <button v-for="option in injury.options" :key="option.type ?? 'legacy-use'" type="button"
-                class="apo-use" @pointerdown.stop @click.stop="$emit('resolve', injury.index, option.type)">
-                {{ option.label }}
+              <button v-for="option in injury.options" :key="option.inducementType ?? option.type ?? 'legacy-use'" type="button"
+                class="apo-use" :class="{ 'apo-inducement': !!option.inducementType }" :data-inducement="option.inducementType || undefined"
+                @pointerdown.stop @click.stop="$emit('resolve', injury.index, option.type, option.inducementType ?? null)">
+                {{ option.inducementType ? terms(option.label) : option.label }}
               </button>
             </div>
           </article>
@@ -153,6 +159,7 @@ defineEmits<{
 .apo-decline { color: #ffe9e9; border-color: #d56a5f; background: linear-gradient(180deg, #9b3b3b, #5e2222); } /* owner 10-21: the decline reads red, the use green */
 .apo-decline:hover { filter: brightness(1.16); }
 .apo-wait { display: block; min-width: 0; max-width: 100%; margin-top: 4px; overflow-wrap: anywhere; white-space: normal; color: #9ea9b6; font-size: max(var(--ui-min-text-size, 12px), 0.55rem); font-weight: 800; letter-spacing: 0.05em; text-align: left; text-transform: uppercase; }
+.apo-pastries-hint { display: block; min-width: 0; max-width: 100%; margin-top: 4px; overflow-wrap: anywhere; white-space: normal; color: #e7c98a; font-size: max(var(--ui-min-text-size, 12px), 0.6rem); font-weight: 700; text-align: left; }
 .readonly .apo-injury { opacity: 0.9; }
 :deep(.pitch-confirm-title) { padding-right: 46px; padding-left: 0; text-align: left; }
 :global(.hud-chrome .apothecary-prompt) { border-top-color: #727d89; border-bottom-color: #080a0c; }

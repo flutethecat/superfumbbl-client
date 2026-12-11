@@ -199,7 +199,7 @@ import { watchKickoffArcDecisionDwell } from '../game/kickoffArcDwell';
 import { quickSnapExhaustedText } from '../game/quickSnapController';
 import { currentBlockChoosingTeamId, currentMultiBlockChoosingTeamId, isCurrentBlockChoiceDialog, isCurrentMultiBlockChoiceDialog, projectBlockChooser, type BlockChooserSide } from '../game/blockChooser';
 import { savedSetupPreview, templatePreview } from '../game/setupTemplatePreview';
-import { hmpScatterSkillUseCardCopy, modifyingSkillCardCopy, passSkillUseCardCopy } from '../game/skillUseCardPresentation';
+import { bullseyeSkillUseCardCopy, hmpScatterSkillUseCardCopy, modifyingSkillCardCopy, passSkillUseCardCopy } from '../game/skillUseCardPresentation';
 import { playerChoiceLineFor, playerChoiceRows, playerPickExplanation, skillUseExplanationLines } from '../game/serverExplanation';
 import { swoopChoiceCopy, swoopIndicator, type SwoopIndicator } from '../game/logic/swoopPresentation';
 import { watchedCardHandoffMs } from '../game/logic/minimumVisible';
@@ -5302,6 +5302,8 @@ const swoopCardCopy = computed(() => swoopChoiceCopy(gameStore.game.value, gameS
 const isJuggernautCard = computed(() => gameStore.state.skillChoice?.skill === 'Juggernaut');
 const passSkillCardCopy = computed(() => passSkillUseCardCopy(gameStore.state.skillChoice));
 const hmpScatterSkillCardCopy = computed(() => hmpScatterSkillUseCardCopy(gameStore.state.skillChoice));
+// FFB 3.6.0 Bullseye A / B: the question names what the skill does (upstream DialogSkillUse's SkillUse description).
+const bullseyeSkillCardCopy = computed(() => bullseyeSkillUseCardCopy(gameStore.state.skillChoice));
 // S40: a skillUse dialog with a modifying skill = three answers (skill / modifier / none), official wording.
 const modifierSkillCardCopy = computed(() => modifyingSkillCardCopy(gameStore.state.skillChoice));
 // Owner 10-26: the server's own explanation lines (FFB 3.4.0 skillUse.messageArray, e.g. the Leap / Very Long Legs /
@@ -18684,7 +18686,7 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
           :position-id="apoChoicePositionId" :player-side="apoChoiceSide"
           :position-style="reactivePromptStyle('apothecaryChoice', apoChoicePos.ready ? { x: apoChoicePos.x, y: apoChoicePos.y, leftEdge: apoChoicePos.leftEdge } : undefined)"
           @drag-start="startReactivePromptDrag('apothecaryChoice', $event)"
-          @resolve="(injuryIndex, apothecaryType) => gameStore.resolveApothecary(gameStore.state.apothecaryChoice!.key, injuryIndex, apothecaryType)" />
+          @resolve="(injuryIndex, apothecaryType, inducementType) => gameStore.resolveApothecary(gameStore.state.apothecaryChoice!.key, injuryIndex, apothecaryType, inducementType)" />
 
         <!-- Apothecary re-roll CHOICE (owner 2026-07-03 r6f; redesign owner 08-18): the d16
              disc is SUPPRESSED — the card is the red-cross identity plus the two result
@@ -18891,7 +18893,7 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
           :style="reactivePromptStyle('skillChoice', skillChoicePos.ready ? { x: skillChoicePos.x, y: skillChoicePos.y } : undefined)"
           :title="$t('hud.dragToMove')" @pointerdown="startReactivePromptDrag('skillChoice', $event)">
           <img v-if="skillSilhouette" class="sc-silhouette" :src="skillSilhouette" alt="" />
-          <div class="sc-title">{{ modifierSkillCardCopy?.title ?? hmpScatterSkillCardCopy?.title ?? passSkillCardCopy?.title ?? (swoopCardCopy?.title ?? (isJuggernautCard ? $t('hud.useJuggernautToPush') : $t('hud.useLabel', { label: gameStore.state.skillChoice.label }))) }}</div>
+          <div class="sc-title">{{ modifierSkillCardCopy?.title ?? bullseyeSkillCardCopy?.title ?? hmpScatterSkillCardCopy?.title ?? passSkillCardCopy?.title ?? (swoopCardCopy?.title ?? (isJuggernautCard ? $t('hud.useJuggernautToPush') : $t('hud.useLabel', { label: gameStore.state.skillChoice.label }))) }}</div>
           <div v-if="kaboomHolderLine" class="sc-subtext" data-testid="kaboom-holder">{{ kaboomHolderLine }}</div>
           <div v-if="gameStore.state.skillChoice.injuryResult" class="sc-subtext">{{ $t('hud.currentInjuryInjuryresult', { injuryResult: gameStore.state.skillChoice.injuryResult }) }}</div>
           <!-- Owner 10-26: server explanation lines override our sub-text (title, dice and buttons stay). -->

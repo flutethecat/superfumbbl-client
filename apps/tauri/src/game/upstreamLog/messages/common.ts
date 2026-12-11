@@ -596,6 +596,8 @@ function skillUse(r: Report, out: UpstreamPrinter, game: GameJson | null): void 
 const STAGED_SKILL_USES: Readonly<Record<string, string>> = {
   addDodgeModifier: 'to improve the dodge roll',
   addAgilityModifier: 'to improve the agility roll',
+  // FFB 3.6.0 SkillUse.REDUCE_TTM_SCATTER (Bullseye on a superb throw), verbatim
+  reduceTtmScatter: 'to scatter the thrown player only twice',
 };
 
 /** SkillUse.getDescription(player): %g becomes the player's genitive. */

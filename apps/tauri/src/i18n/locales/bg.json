@@ -572,6 +572,7 @@
   "dialogs.skillUse.text.scatterOrdinalOf3": "Разсейване {ordinal} от 3 · хвърлена посока {direction}",
   "dialogs.skillUse.text.useBlastItTo": "Да се използва ли Взриви го!, за да презахвърлиш разсейванията на HMP при този пас?",
   "dialogs.skillUse.text.useP0OrModifierlabel": "Да се използва ли {p0} или {modifierLabel}?",
+  "dialogs.skillUse.text.useP0ToScatterTwice": "Да използваш ли {p0}, за да се отклони хвърленият играч само два пъти?",
   "dialogs.skillUse.text.usePass": "Да се използва ли Пас?",
   "dialogs.unknown.askedText.theServerDoesNot": "Сървърът не казва към кого се обръща.",
   "dialogs.unknown.askedText.theServerIsAsking": "Сървърът пита теб.",

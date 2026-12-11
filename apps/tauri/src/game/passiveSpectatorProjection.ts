@@ -9,6 +9,7 @@ import { prettySkillName } from './logic/prettySkillName';
 import { projectOnTheBallWaiting } from './onTheBallController';
 import type { SpectatorCheckpoint } from './replay/spectatorCheckpoint';
 import { hmpScatterMarksFrom } from './hmpScatterTrail';
+import { bullseyeScatterMarks } from './bullseyeScatter';
 import { wireInducementTypes } from './inducementUse';
 import { inducementDisplayName } from './useInducementPrompt';
 import { $t } from '../i18n';
@@ -390,7 +391,8 @@ export function passiveSpectatorProjection(checkpoint: SpectatorCheckpoint) {
   const blastinWaiting = blastinChoosingText(g);
   return {
     passDestination: passDestinationFromGame(g),
-    hmpScatterMarks: hmpScatterMarksFrom(p.skillDecision.hmpTrail), // owner 09-28 (S16): Hail Mary scatter squares
+    // owner 09-28 (S16): Hail Mary scatter squares; FFB 3.6.0: the Bullseye target / would-be landing and scatter start
+    hmpScatterMarks: hmpScatterMarksFrom(p.skillDecision.hmpTrail) ?? bullseyeScatterMarks(g),
     interceptWait: offered ? interceptionWaitFromGame(g, p.actionRolls) : null,
     prayerChoiceWait: prayer ? { coach: prayer.coach, instanceKey: prayer.instanceKey } : null,
     skillChoice: skill,

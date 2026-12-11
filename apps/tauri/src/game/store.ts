@@ -35,6 +35,7 @@ import { waitingSeatRole } from './inducementsPhase';
 import { gettingEvenSplashes, gettingEvenSplashKey } from './gettingEvenSplash';
 import { swarmingSplashes, swarmingSplashKey, type SwarmingSplash } from './swarmingSplash';
 import { hmpScatterMarksFrom, type HmpScatterMarks } from './hmpScatterTrail';
+import { bullseyeScatterMarks, isBullseyeScatterPause, type BullseyeSkillUse } from './bullseyeScatter';
 import { anchorBallOutAt, ballOutHoldMs, ballOutTravelMs, frameSetsOutOfBounds, hasThrowInReport, kickoffTouchbackBallOut, lastScatterDirection, scatterBallOut, throwInBallOut, type BallOutCue } from './ballOutPresentation';
 import { createSkillDecisionProjection, reduceSkillDecisionProjection, skillUseHasFollowup, skillUseFollowupPending, type SkillDecisionDetails } from './skillDecisionProjection';
 import { appendLogLane, composeLogLanes, createLogLanes, restoreChatLane, type LogLane, type OrderedLogRow } from './logLanes';
@@ -146,7 +147,9 @@ import {
   apothecaryTypeLabel,
   apothecaryTypeOptions,
   buildHeadlessApothecaryDecline,
+  knockoutReserveInducementLabel,
   type ApothecaryAuthorityContext,
+  type ApothecaryDecision,
   type ApothecaryType,
 } from './logic/apothecaryOffer';
 import { isBatchingRulesVersion, nextSegment, predictRoute, type OpponentFact, type RoutePrediction, type Segment } from './logic/moveSegments'; // move batching, safe runs
@@ -911,6 +914,8 @@ const legacyState = reactive({
     /** S40: the dialog's second skill (RAW) and the server's modifiedPassResult for it; absent = the two-answer card. */
     modifyingSkill?: string;
     modifiedResult?: PassReRollResult;
+    /** FFB 3.6.0 Bullseye: the dialog's skillUse (A = reduce the scatters, B = reroll one scatter's direction). */
+    bullseyeUse?: BullseyeSkillUse;
   } | null,
   /** Inaccurate-pass preflight hold. The model computes the scattered landing before interception resolves;
    *  Modern/Classic keep rendering the ball at the thrower until the authoritative pass animation arrives. */
@@ -9513,7 +9518,9 @@ function syncPassDestination(g: GameJson): void {
 
 /** Owner 09-28 (S16): project the Hail Mary scatter trail (folded from this frame by the skill-decision reducer). */
 function syncHmpScatterMarks(): void {
-  const marks = hmpScatterMarksFrom(visibleSkillDecisionProjection.hmpTrail);
+  // FFB 3.6.0 Bullseye: while a Bullseye dialog is up, the server's MoveSquare (target / would-be landing) and the
+  // scatter start (dialog playerCoordinate) are marked with the same scatter marks (never both: HMP is a ball pass).
+  const marks = hmpScatterMarksFrom(visibleSkillDecisionProjection.hmpTrail) ?? bullseyeScatterMarks(game.value);
   const prior = state.hmpScatterMarks;
   if (!marks) { if (prior) state.hmpScatterMarks = null; return; }
   const { seq: _seq, ...before } = prior ?? ({} as { seq?: number });
@@ -11229,6 +11236,7 @@ function applyFrameContents(frame: QueuedFrame) {
   const rawReports = (cmd.reportList as { reports?: Record<string, unknown>[] } | undefined)?.reports ?? [];
   // B9-1: dedup echoed reports, then log dice rolls only (all reports in debug).
   const reports = dedupeReports(rawReports, (cmd as { commandNr?: number }).commandNr);
+  notePastriesFailedRolls(reports, (cmd as { commandNr?: number }).commandNr); // FFB 3.6.0: the Pastries re-offer boundary (apothecaryOccurrenceKey)
   // Owner 09-17: the per-game dice tally (end screen Dice tab + failed blocks / dodges) reads the same
   // de-duplicated reports; commandNr keys out frames a replay seek re-applies.
   // Owner 10-10: a spectated frame the history ADMITTED was folded by the ledger at ingress (its receipt carries the
@@ -12225,7 +12233,11 @@ function applyFrameContents(frame: QueuedFrame) {
       && String(anim?.animationType ?? '') === 'throwTeamMate' && String(anim?.thrownPlayerId ?? '') === thrownId
       && !!thrownId && thrownId === ttmFlightThrownId;
     ttmBounceThisFrame = ttmBounce;
-    if (Array.isArray(start) && Array.isArray(dirs) && dirs.length && thrownId && !coveredByTtmFlight) {
+    // FFB 3.6.0 Bullseye: a scatterPlayer report that rides a Bullseye reroll offer is a PARTIAL scatter (the player
+    // has not landed; the direction may be rerolled). No hop and no landing hold for it: the dialog's marks show the
+    // would-be landing, and the landing itself arrives with the throwTeamMate animation after the decision.
+    const bullseyePause = isBullseyeScatterPause(game.value?.dialogParameter as Record<string, unknown> | null | undefined);
+    if (Array.isArray(start) && Array.isArray(dirs) && dirs.length && thrownId && !coveredByTtmFlight && !bullseyePause) {
       const path: [number, number][] = [[start[0], start[1]]];
       let cx = start[0], cy = start[1];
       for (const d of dirs) {
@@ -15635,6 +15647,7 @@ function resetPlayback() {
   prevTimeoutEnforced = false; endTurnInFlight = false; endTurnInFlightTurnKey = null; endTurnInFlightMode = null; ownRegularEndTurnAcked = false; // #14b (TB-1/TB-5): fresh game/reconnect — re-arm timeout truth and never carry an END_TURN ack window across sessions
   visibleCasualtyRollProjection = createCasualtyRollProjection(); visibleInjuryOutcomeProjection = createInjuryOutcomeProjection();
   apothecaryAutoReturnSeen.clear(); pastriesSplashSeen.clear(); pendingApothecaryFixUps.clear(); pendingApothecaryResult = null; clearApothecaryResult();
+  clearPastriesRollEvidence(); // FFB 3.6.0: the Pastries re-offer boundary counts per game / snapshot
   // #243 + auto-return: fresh game/reconnect — drop captured casualty context and occurrence keys.
   resetEndGameSettle(); // owner 2026-07-08 (queue 1): fresh game — endGame pacing re-arms
   state.pushChoice = null; // owner 2026-07-03: drop a stale interactive push choice
@@ -19738,7 +19751,7 @@ export function installApothecaryTestHarness(
   setStaleBannerState(): void;
   /** A queued-but-not-yet-shown count is not exposed; this is the open pending-claim count. */
   pendingFixUps(): number;
-  resolve(injuryIndex: number | null, apothecaryType?: ApothecaryType | null): void;
+  resolve(injuryIndex: number | null, apothecaryType?: ApothecaryType | null, inducementType?: string | null): void;
   dismissAutoReturn(): void;
   chooseResult(pick: 'old' | 'new'): void;
   setCoach(coach: string): void;
@@ -19748,6 +19761,8 @@ export function installApothecaryTestHarness(
   setCatchingUp(on: boolean): void;
   endCatchUp(): void;
   hardBoundary(): void;
+  /** The new-game / rejoin snapshot / replay seek reset (resetPlayback). */
+  resetPlayback(): void;
   dispose(): void;
 } {
   const priorGame = game.value;
@@ -19783,7 +19798,7 @@ export function installApothecaryTestHarness(
   pendingApothecaryResult = null;
   visibleCasualtyRollProjection = createCasualtyRollProjection();
   visibleInjuryOutcomeProjection = createInjuryOutcomeProjection();
-  apothecaryAutoReturnSeen.clear(); pastriesSplashSeen.clear(); gettingEvenSplashSeen.clear();
+  apothecaryAutoReturnSeen.clear(); pastriesSplashSeen.clear(); gettingEvenSplashSeen.clear(); clearPastriesRollEvidence();
   playback.catchingUp = false;
   game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
   game.value.turnMode = 'regular';
@@ -19847,9 +19862,9 @@ export function installApothecaryTestHarness(
     },
     pendingFixUps: () => pendingApothecaryFixUps.size,
     showMascotToast() { if (game.value) showMascotSplash(game.value, String((game.value.teamHome as { teamId?: string }).teamId ?? ''), 4); },
-    resolve(injuryIndex, apothecaryType) {
+    resolve(injuryIndex, apothecaryType, inducementType) {
       const prompt = state.apothecaryChoice;
-      if (prompt) gameStore.resolveApothecary(prompt.key, injuryIndex, apothecaryType);
+      if (prompt) gameStore.resolveApothecary(prompt.key, injuryIndex, apothecaryType, inducementType);
     },
     dismissAutoReturn() { gameStore.dismissApothecaryAutoReturn(); },
     chooseResult(pick) { gameStore.resolveApothecaryChoice(pick); },
@@ -19861,6 +19876,7 @@ export function installApothecaryTestHarness(
     /** Leave catch-up the way pumpPlayback does: the flag drops and the fix-up pump is woken. */
     endCatchUp() { playback.catchingUp = false; pumpApothecaryFixUps(); },
     hardBoundary() { clearCinematics(true); },
+    resetPlayback: () => resetPlayback(),
     dispose() {
       clearApothecaryResult();
       clearRerollSplash();
@@ -25309,9 +25325,51 @@ function apothecaryAuthority(g: GameJson): ApothecaryAuthorityContext {
   };
 }
 
+/** FFB 3.6.0 (KnockoutReserveService.use -> resetOffer): a failed Bretonnian Pastries roll shows the SAME apothecary
+ *  dialog again, byte-identical. The occurrence boundary is SERVER EVIDENCE, never object identity (a resync / full
+ *  game state re-sending the same dialog must not reopen an answered card):
+ *  - sending our Pastries answer for a player opens that player's roll window (pastriesAwaitingRoll);
+ *  - the first `bretonnianPastriesRoll` for that player closes it; a failed one advances the player's count once.
+ *    A re-applied frame (same commandNr, player, roll) or a repeated report batch with no answer between counts nothing;
+ *  - a dialog offering Pastries keys on the CURRENT failed count of its offered players, so the boundary completes in
+ *    any arrival order (report first, same frame, or the re-sent dialog first: the answered latch hides it until the
+ *    report re-keys it on its frame - latches fail open).
+ *  Every other apothecary dialog keys exactly on dialogInstanceKey, as before. All three reset per game / snapshot. */
+const pastriesFailedRolls = new Map<string, number>();
+const pastriesAwaitingRoll = new Set<string>();
+const pastriesRollsSeen = new Set<string>();
+function clearPastriesRollEvidence(): void {
+  pastriesFailedRolls.clear(); pastriesAwaitingRoll.clear(); pastriesRollsSeen.clear();
+}
+function notePastriesFailedRolls(reports: readonly Record<string, unknown>[], commandNr: number | undefined): void {
+  for (const r of reports) {
+    if (String(r.reportId ?? '') !== 'bretonnianPastriesRoll') continue;
+    const playerId = String(r.playerId ?? '');
+    if (!playerId) continue;
+    if (commandNr != null) {
+      const identity = `${commandNr}|${playerId}|${String(r.roll ?? '')}`;
+      if (pastriesRollsSeen.has(identity)) continue;
+      pastriesRollsSeen.add(identity);
+    }
+    if (!pastriesAwaitingRoll.delete(playerId)) continue; // no answer of ours outstanding: no re-offer boundary
+    if (r.successful === false) pastriesFailedRolls.set(playerId, (pastriesFailedRolls.get(playerId) ?? 0) + 1);
+  }
+}
+function apothecaryOccurrenceKey(g: GameJson | null | undefined): string | null {
+  const key = dialogInstanceKey(g);
+  const dialog = g?.dialogParameter as Record<string, unknown> | null | undefined;
+  if (!key || !dialog) return key;
+  const injuries = dialog.dialogId === 'useApothecaries' && Array.isArray(dialog.injuryDescriptions)
+    ? (dialog.injuryDescriptions as Record<string, unknown>[]) : [dialog];
+  const offered = injuries.filter((injury) => injury && typeof injury.inducementType === 'string');
+  if (!offered.length) return key;
+  const failed = offered.reduce((sum, injury) => sum + (pastriesFailedRolls.get(String(injury.playerId ?? '')) ?? 0), 0);
+  return `${key}#pf${failed}`;
+}
+
 /** Project one exact server election for apply-time, rejoin, and surface-activation paths. */
 function armApothecaryPrompt(g: GameJson, dialog: Record<string, unknown>): void {
-  const occurrenceKey = dialogInstanceKey(g);
+  const occurrenceKey = apothecaryOccurrenceKey(g);
   if (!occurrenceKey) return;
   const fallbackBases = Object.fromEntries(
     g.fieldModel.playerDataArray.map((player) => [player.playerId, player.playerState & 0xff]),
@@ -34115,19 +34173,22 @@ export const gameStore = {
 
 
   /** Answer one exact apothecary election. The controller revalidates occurrence and authority at send time. */
-  resolveApothecary(promptKey: string, injuryIndex: number | null, apothecaryType?: ApothecaryType | null) {
+  resolveApothecary(promptKey: string, injuryIndex: number | null, apothecaryType?: ApothecaryType | null, inducementType?: string | null) {
     const c = state.apothecaryChoice;
     if (!c || c.key !== promptKey) return;
     const liveGame = game.value;
     const liveDialog = liveGame?.dialogParameter as Record<string, unknown> | null | undefined;
-    const decision = injuryIndex != null
-      ? { kind: 'use' as const, injuryIndex, ...(apothecaryType ? { apothecaryType } : {}) }
-      : { kind: 'none' as const };
+    // FFB 3.6.0: the Bretonnian Pastries button answers with clientUseInducement (upstream DialogUseApothecary(ies)).
+    const decision: ApothecaryDecision = injuryIndex != null && inducementType
+      ? { kind: 'inducement', injuryIndex }
+      : injuryIndex != null
+        ? { kind: 'use', injuryIndex, ...(apothecaryType ? { apothecaryType } : {}) }
+        : { kind: 'none' };
     const command = apothecaryElectionController.answer(
       promptKey,
       decision,
       liveDialog,
-      dialogInstanceKey(liveGame),
+      apothecaryOccurrenceKey(liveGame),
       liveGame ? apothecaryAuthority(liveGame) : { audience: 'spectator', myTeamId: null, myPlayerIds: new Set() },
       (message) => {
         console.error(message);
@@ -34143,6 +34204,14 @@ export const gameStore = {
     if (!sendCommand(command as unknown as Record<string, unknown>)) return;
     apothecaryElectionController.commitAnswered(promptKey);
     state.apothecaryChoice = null;
+    if (decision.kind === 'inducement') {
+      // The roll and its outcome follow as server reports (inducement + bretonnianPastriesRoll: splash and log); a failed
+      // roll re-offers the dialog. No doctor animation: no apothecary was used.
+      const target = c.injuries[decision.injuryIndex];
+      if (target) pastriesAwaitingRoll.add(target.playerId); // the roll that follows may open a re-offer boundary
+      if (target) log('system', lt('store.gameStore.p0UsedOnPlayer', { p0: knockoutReserveInducementLabel(inducementType!), player: target.player, injury: target.injury }));
+      return;
+    }
     const chosen = injuryIndex != null ? c.injuries[injuryIndex] ?? null : null;
     const used = decision.kind === 'use';
     log('system', used && chosen

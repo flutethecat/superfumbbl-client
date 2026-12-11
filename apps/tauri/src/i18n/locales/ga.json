@@ -572,6 +572,7 @@
   "dialogs.skillUse.text.scatterOrdinalOf3": "Scaipeadh {ordinal} de 3 · treo caite {direction}",
   "dialogs.skillUse.text.useBlastItTo": "An úsáidfidh tú Pléasc É! chun scaipeadh HMP a athchaitheamh sa phas seo?",
   "dialogs.skillUse.text.useP0OrModifierlabel": "Úsáid {p0} nó {modifierLabel}?",
+  "dialogs.skillUse.text.useP0ToScatterTwice": "{p0} a úsáid ionas nach scaipfear an t-imreoir caite ach faoi dhó?",
   "dialogs.skillUse.text.usePass": "Úsáid Pas?",
   "dialogs.unknown.askedText.theServerDoesNot": "Ní deir an freastalaí cé atá á cheistiú.",
   "dialogs.unknown.askedText.theServerIsAsking": "Tá an freastalaí ag ceistiú tusa.",

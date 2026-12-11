@@ -2,6 +2,7 @@ import type { GameJson } from '@fumbbl40k/ffb-protocol';
 import { serverPassRollTruth, type PassReRollResult } from './actionRollProjection';
 import { oldProArmorDice, savageMaulingInjuryResult, type InjuryResultName } from './skillUseCardPresentation';
 import { reduceHmpScatterTrail, type HmpScatterTrail } from './hmpScatterTrail';
+import { bullseyeSkillUseOf, type BullseyeSkillUse } from './bullseyeScatter';
 
 export interface SkillDecisionDetails {
   roll?: number;
@@ -13,6 +14,8 @@ export interface SkillDecisionDetails {
   modifyingSkill?: string;
   modifiedResult?: PassReRollResult;
   hmpScatter?: { ordinal: number; direction: string; showNeverUse: boolean };
+  /** FFB 3.6.0 Bullseye: the dialog's skillUse (A reduceTtmScatter / B reRollDirection), the server's word only. */
+  bullseyeUse?: BullseyeSkillUse;
 }
 /** Owner 09-15: skills whose USE hands the same coach a follow-up choice on the pitch (Side Step: the push square).
  *  The passive card persists through that choice as "<Coach> is using <Skill>"; instant-resolving skills clear. */
@@ -91,6 +94,8 @@ export function reduceSkillDecisionProjection(
       }
     }
   } else { delete details.modifyingSkill; delete details.modifiedResult; }
+  const bullseyeUse = bullseyeSkillUseOf(dialog);
+  if (bullseyeUse) details.bullseyeUse = bullseyeUse; else delete details.bullseyeUse;
   if (normalized(skill) === 'savagemauling') {
     const injury = savageMaulingInjuryResult(reports, playerId);
     if (injury !== undefined) details.injuryResult = injury;

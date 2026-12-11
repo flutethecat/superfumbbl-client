@@ -25,6 +25,9 @@ export interface ApothecaryInjuryOffer {
   base: number;
   outcome: ApothecaryOutcome;
   injury: string;
+  /** FFB 3.6.0 (upstream DialogUseApothecaryParameter / InjuryDescription `inducementType`): the knockout reserve
+   *  inducement (Bretonnian Pastries) offered for this injury, the server's wire key verbatim; null when none. */
+  inducementType: string | null;
 }
 
 export interface ApothecaryOffer {
@@ -43,7 +46,17 @@ export interface ApothecaryElectionPrompt extends ApothecaryOffer {
 
 export type ApothecaryDecision =
   | { kind: 'use'; injuryIndex: number; apothecaryType?: ApothecaryType }
+  | { kind: 'inducement'; injuryIndex: number }
   | { kind: 'none' };
+
+/** Upstream InducementType("bretonnianPastries").getDescription(), the button text of the Java client. */
+export const KNOCKOUT_RESERVE_INDUCEMENT_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  bretonnianPastries: 'Bretonnian Pastries',
+});
+export function knockoutReserveInducementLabel(inducementType: string): string {
+  return KNOCKOUT_RESERVE_INDUCEMENT_LABELS[inducementType]
+    ?? inducementType.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase());
+}
 
 export type ApothecaryCommand =
   | {
@@ -57,6 +70,13 @@ export type ApothecaryCommand =
   | {
       netCommandId: typeof NetCommandId.CLIENT_USE_APOTHECARIES;
       injuryDescriptions: [];
+    }
+  | {
+      /** Upstream DialogUseApothecary(ies)Handler: sendUseInducement(knockoutReserveInducement, [playerId]). */
+      netCommandId: typeof NetCommandId.CLIENT_USE_INDUCEMENT;
+      inducementType: string;
+      playerIds: [string];
+      card: null;
     };
 
 export interface ApothecaryAuthorityContext {
@@ -93,15 +113,31 @@ export function apothecaryTypeLabel(type: ApothecaryType): string {
   return APOTHECARY_TYPE_LABELS[type];
 }
 
-export function apothecaryTypeOptions(types: readonly ApothecaryType[], legacyUntyped = false): readonly {
+export interface ApothecaryOption {
   type: ApothecaryType | null;
+  /** Set for the knockout reserve inducement button (Bretonnian Pastries): the wire key sent back. */
+  inducementType?: string;
   label: string;
-}[] {
-  if (legacyUntyped && types.length === 0) return [Object.freeze({ type: null, label: 'Use' })];
-  return types.map((type) => Object.freeze({ type, label: apothecaryTypeLabel(type) }));
+}
+
+/** The buttons of one injury, in upstream's order: the apothecary types, then the inducement (DialogUseApothecary
+ *  addPastriesButton puts it before None; DialogUseApothecaries after the type buttons). The legacy untyped "Use"
+ *  (upstream's Yes/No dialog) only stands for an offer with no types AND no inducement. */
+export function apothecaryTypeOptions(
+  types: readonly ApothecaryType[],
+  legacyUntyped = false,
+  inducementType: string | null = null,
+): readonly ApothecaryOption[] {
+  const options: ApothecaryOption[] = legacyUntyped && types.length === 0 && !inducementType
+    ? [Object.freeze({ type: null, label: 'Use' })]
+    : types.map((type) => Object.freeze({ type, label: apothecaryTypeLabel(type) }));
+  if (inducementType) options.push(Object.freeze({ type: null, inducementType, label: knockoutReserveInducementLabel(inducementType) }));
+  return Object.freeze(options);
 }
 
 export function apothecaryNoneLabel(offer: Pick<ApothecaryOffer, 'kind' | 'injuries'>): (typeof APOTHECARY_NONE_LABELS)[number] {
+  // Upstream names the decline "None" whenever the dialog offers an inducement (DialogUseApothecary / -ies).
+  if (offer.injuries.some((injury) => injury.inducementType)) return 'None';
   return offer.kind === 'single' && (offer.injuries[0]?.offeredTypes.length ?? 0) <= 1 ? 'Decline' : 'None';
 }
 
@@ -160,7 +196,14 @@ function parseInjury(
   if (!playerId) return fail(loud, `${path}.playerId is missing`);
   if (!hasOwn(raw, 'playerState')) return fail(loud, `${path}.playerState is missing`);
   if (!hasOwn(raw, 'seriousInjury')) return fail(loud, `${path}.seriousInjury is missing`);
-  const parsedTypes = parseTypes(raw.apothecaryTypes, `${path}.apothecaryTypes`, allowEmptyTypes, loud);
+  const inducementType = typeof raw.inducementType === 'string' && /^[A-Za-z][A-Za-z0-9]*$/.test(raw.inducementType.trim())
+    ? raw.inducementType.trim() : null;
+  if (raw.inducementType != null && !inducementType) {
+    return fail(loud, `${path}.inducementType is not an inducement key; got ${diagnosticValue(raw.inducementType)}`);
+  }
+  // FFB 3.6.0 KnockoutReserveService.offerWithoutApothecary / StepApothecaryMultiple.addKnockoutReserveOffers: an
+  // injury the coach is asked about ONLY for the inducement carries `apothecaryTypes: []`.
+  const parsedTypes = parseTypes(raw.apothecaryTypes, `${path}.apothecaryTypes`, allowEmptyTypes || !!inducementType, loud);
   if (!parsedTypes) return null;
   // Upstream's single dialog exposes only the first two buttons; the multi dialog renders every received type.
   const offeredTypes = projectSingleTypes ? Object.freeze(parsedTypes.slice(0, 2)) : parsedTypes;
@@ -178,6 +221,7 @@ function parseInjury(
     base,
     outcome: base === 0x05 ? 'stay' : base === 0x06 ? 'reserves' : 'building',
     injury: seriousInjury || INJURY_LABELS[base] || 'INJURED',
+    inducementType,
   });
 }
 
@@ -190,6 +234,7 @@ function offerIdentity(kind: ApothecaryOffer['kind'], teamId: string | null, inj
       playerState: injury.playerState,
       seriousInjury: injury.seriousInjury,
       apothecaryTypes: injury.offeredTypes,
+      ...(injury.inducementType ? { inducementType: injury.inducementType } : {}),
     })),
   });
 }
@@ -264,7 +309,19 @@ function buildDecisionCommand(offer: ApothecaryOffer, decision: ApothecaryDecisi
 
   const injury = offer.injuries[decision.injuryIndex];
   if (!injury) return null;
-  const untypedLegacySingle = offer.kind === 'single' && injury.offeredTypes.length === 0 && decision.apothecaryType == null;
+  if (decision.kind === 'inducement') {
+    // Upstream DialogUseApothecaryHandler / DialogUseApothecariesHandler: the injured player's id only.
+    if (!injury.inducementType) return null;
+    return {
+      netCommandId: NetCommandId.CLIENT_USE_INDUCEMENT,
+      inducementType: injury.inducementType,
+      playerIds: [injury.playerId],
+      card: null,
+    };
+  }
+  // A pastries-only offer (no types, an inducement) has no apothecary to use: the legacy "Use" never applies to it.
+  const untypedLegacySingle = offer.kind === 'single' && injury.offeredTypes.length === 0 && !injury.inducementType
+    && decision.apothecaryType == null;
   if (!untypedLegacySingle && (!decision.apothecaryType || !injury.offeredTypes.includes(decision.apothecaryType))) return null;
   if (offer.kind === 'single') {
     return {

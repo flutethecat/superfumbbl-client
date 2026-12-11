@@ -36,6 +36,8 @@ export interface HmpScatterMarks {
   /** `square` is null when the rolled direction leads off the pitch (the card text is then the only statement). */
   decision: { ordinal: number; square: HmpSquare | null } | null;
   final: boolean;
+  /** FFB 3.6.0 Bullseye only: the square the thrown player scatters FROM (dialog playerCoordinate); absent for HMP. */
+  origin?: HmpSquare | null;
 }
 
 const DELTA: Record<string, HmpSquare> = {

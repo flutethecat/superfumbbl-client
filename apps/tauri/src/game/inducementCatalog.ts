@@ -181,13 +181,13 @@ export const BB2025_FIXED_INDUCEMENTS: readonly FixedDefinition[] = [
   { type: 'biasedRef', label: 'Biased Referee', costKey: 'inducementBiasedRefCost', maxKey: 'inducementBiasedRefMax', defaultCost: 120000, defaultMax: 1, reducedRule: 'BRIBERY_AND_CORRUPTION', reducedCostKey: 'inducementBiasedRefReducedCost', reducedMaxKey: 'inducementBiasedRefReducedMax', reducedCost: 80000, reducedMax: 1 },
   // GameOptionId.java:79; GameOptionFactory.java:192 (cost), :195 (max).
   { type: 'josefBugman', label: 'Infamous Staff - Josef Bugman', costKey: 'inducementJosefBugmanCost', maxKey: 'inducementJosefBugmanMax', defaultCost: 100000, defaultMax: 1 },
-  // Pending upstream (spec-bretonnian-pastries-2026-10-23): GameOptionId INDUCEMENT_BRETONNIAN_PASTRIES_{COST,MAX},
-  // server defaults 15000 / 1. The server sends ONLY options a game sets explicitly (GameOptions.toJsonValue), so:
-  //  - an EXPLICIT option on the wire always wins (Max 0 hides the row; a positive Max shows it - our test jar);
-  //  - an ABSENT max means the server default (1) only when the server is known to carry the inducement
-  //    (serverVersionGate PASTRIES_MIN_SERVER_VERSION); on any other server (today's upstream, the live fork) it means
-  //    "no such inducement" (defaultMax 0), so no row is offered that the server would refuse.
-  { type: 'bretonnianPastries', label: 'Bretonnian Pastries', costKey: 'inducementBretonnianPastriesCost', maxKey: 'inducementBretonnianPastriesMax', defaultCost: 15000, defaultMax: 0, supportedDefaultMax: 1, supportKey: 'bretonnianPastries' },
+  // Upstream merged in FFB 3.6.0 (GameOptionId INDUCEMENT_BRETONNIAN_PASTRIES_{COST,MAX}; GameOptionFactory defaults
+  // cost 15000 / max 0, 975982fa7). The server sends ONLY options a game sets explicitly (GameOptions.toJsonValue), so:
+  //  - an EXPLICIT option on the wire always wins (Max 0 hides the row; a positive Max shows it - a league that enables
+  //    Pastries, or our test jar);
+  //  - an ABSENT max is the server default: 0 on upstream (supportedDefaultMax) and "no such inducement" elsewhere
+  //    (defaultMax), so an absent max never offers a row.
+  { type: 'bretonnianPastries', label: 'Bretonnian Pastries', costKey: 'inducementBretonnianPastriesCost', maxKey: 'inducementBretonnianPastriesMax', defaultCost: 15000, defaultMax: 0, supportedDefaultMax: 0, supportKey: 'bretonnianPastries' },
 ];
 
 export interface InducementPosition {

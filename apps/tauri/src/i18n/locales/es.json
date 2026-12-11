@@ -572,6 +572,7 @@
   "dialogs.skillUse.text.scatterOrdinalOf3": "Dispersión {ordinal} de 3 · dirección sacada {direction}",
   "dialogs.skillUse.text.useBlastItTo": "¿Usar ¡Vuélalo! para repetir las dispersiones del Pase Ave María en este pase?",
   "dialogs.skillUse.text.useP0OrModifierlabel": "¿Usar {p0} o {modifierLabel}?",
+  "dialogs.skillUse.text.useP0ToScatterTwice": "¿Usar {p0} para que el jugador lanzado solo se desvíe dos veces?",
   "dialogs.skillUse.text.usePass": "¿Usar Pase?",
   "dialogs.unknown.askedText.theServerDoesNot": "El servidor no dice a quién se lo pregunta.",
   "dialogs.unknown.askedText.theServerIsAsking": "El servidor te lo pregunta a ti.",

@@ -657,6 +657,7 @@
   "dialogs.skillUse.text.scatterOrdinalOf3": "Scatter {ordinal} of 3 · direction rolled {direction}",
   "dialogs.skillUse.text.useBlastItTo": "Use Blast It! to reroll HMP scatters this pass?",
   "dialogs.skillUse.text.useP0OrModifierlabel": "Use {p0} or {modifierLabel}?",
+  "dialogs.skillUse.text.useP0ToScatterTwice": "Use {p0} to scatter the thrown player only twice?",
   "dialogs.skillUse.text.usePass": "Use Pass?",
   "dialogs.unknown.askedText.theServerDoesNot": "The server does not say who it is asking.",
   "dialogs.unknown.askedText.theServerIsAsking": "The server is asking you.",

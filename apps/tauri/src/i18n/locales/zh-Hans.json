@@ -657,6 +657,7 @@
   "dialogs.skillUse.text.scatterOrdinalOf3": "第 {ordinal} 次偏移（共 3 次）· 方向掷出 {direction}",
   "dialogs.skillUse.text.useBlastItTo": "使用‘轰出去！’在本次传球中重掷 HMP 偏移？",
   "dialogs.skillUse.text.useP0OrModifierlabel": "使用 {p0} 或 {modifierLabel}？",
+  "dialogs.skillUse.text.useP0ToScatterTwice": "使用{p0}，让被投掷球员只偏移两次？",
   "dialogs.skillUse.text.usePass": "使用传球？",
   "dialogs.unknown.askedText.theServerDoesNot": "服务器未说明在询问谁。",
   "dialogs.unknown.askedText.theServerIsAsking": "服务器正在询问你。",

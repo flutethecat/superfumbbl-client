@@ -115,6 +115,8 @@ function apothecaryInjuryDiscriminator(value: unknown): string {
     playerState: injury.playerState ?? null,
     seriousInjury: injury.seriousInjury ?? null,
     apothecaryTypes: injury.apothecaryTypes ?? null,
+    // FFB 3.6.0: the knockout reserve inducement offered with the injury (absent before: keys unchanged).
+    ...(injury.inducementType != null ? { inducementType: injury.inducementType } : {}),
   });
 }
 

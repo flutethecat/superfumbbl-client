@@ -76,7 +76,9 @@ export function buildApothecaryDecision(g: GameJson, prompt: ApothecaryOffer) {
       outcome: offer.outcome,
       injury: offer.injury,
       offeredTypes: [...offer.offeredTypes],
-      options: [...apothecaryTypeOptions(offer.offeredTypes, prompt.kind === 'single')],
+      // FFB 3.6.0 Pastries: present only when offered, so checkpoints of every other offer keep their old shape.
+      ...(offer.inducementType ? { inducementType: offer.inducementType } : {}),
+      options: [...apothecaryTypeOptions(offer.offeredTypes, prompt.kind === 'single', offer.inducementType)],
     };
   });
   const primary = injuries[0]!;
@@ -97,6 +99,8 @@ export function apothecaryDecisionFromModel(game: GameJson): ApothecaryDecisionP
   const dialog = game.dialogParameter;
   if (!dialog || !['useApothecary', 'useApothecaries'].includes(String(dialog.dialogId))) return null;
   const bases = Object.fromEntries(game.fieldModel.playerDataArray.map((p) => [p.playerId, p.playerState & 0xff]));
-  const offer = parseApothecaryOffer(dialog, bases, (message) => { throw new Error(message); });
+  // Replay / spectate (spectatorCheckpoint): a payload this client cannot read shows no card; it must never throw out of
+  // the checkpoint reducer (a 3.6.0 Pastries-only multi entry used to do exactly that).
+  const offer = parseApothecaryOffer(dialog, bases, (message) => { console.warn(message); });
   return offer ? buildApothecaryDecision(game, offer) : null;
 }

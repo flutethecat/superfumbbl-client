@@ -572,6 +572,7 @@
   "dialogs.skillUse.text.scatterOrdinalOf3": "Streuen {ordinal} von 3 · Richtung gewürfelt: {direction}",
   "dialogs.skillUse.text.useBlastItTo": "Sprengen! nutzen, um HMP-Streuungen bei diesem Pass zu rerollen?",
   "dialogs.skillUse.text.useP0OrModifierlabel": "{p0} oder {modifierLabel} nutzen?",
+  "dialogs.skillUse.text.useP0ToScatterTwice": "{p0} nutzen, damit der geworfene Spieler nur zweimal streut?",
   "dialogs.skillUse.text.usePass": "Pass nutzen?",
   "dialogs.unknown.askedText.theServerDoesNot": "Der Server sagt nicht, wen er fragt.",
   "dialogs.unknown.askedText.theServerIsAsking": "Der Server fragt dich.",

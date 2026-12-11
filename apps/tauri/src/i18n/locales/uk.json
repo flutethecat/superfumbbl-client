@@ -572,6 +572,7 @@
   "dialogs.skillUse.text.scatterOrdinalOf3": "Розліт {ordinal} з 3 · напрямок: {direction}",
   "dialogs.skillUse.text.useBlastItTo": "Використати «Підірвати!», щоб перекинути розльоти HMP цього пасу?",
   "dialogs.skillUse.text.useP0OrModifierlabel": "Використати {p0} чи {modifierLabel}?",
+  "dialogs.skillUse.text.useP0ToScatterTwice": "Використати {p0}, щоб кинутий гравець відхилявся лише двічі?",
   "dialogs.skillUse.text.usePass": "Використати пас?",
   "dialogs.unknown.askedText.theServerDoesNot": "Сервер не вказує, кого він питає.",
   "dialogs.unknown.askedText.theServerIsAsking": "Сервер питає тебе.",

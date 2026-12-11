@@ -572,6 +572,7 @@
   "dialogs.skillUse.text.scatterOrdinalOf3": "Sgapadh {ordinal} de 3 · taobh air a thilgeil {direction}",
   "dialogs.skillUse.text.useBlastItTo": "A bheil thu airson Spreadh e! a chleachdadh gus sgapaidhean HMP ath-thilgeil sa phas seo?",
   "dialogs.skillUse.text.useP0OrModifierlabel": "Cleachd {p0} no {modifierLabel}?",
+  "dialogs.skillUse.text.useP0ToScatterTwice": "A bheil thu airson {p0} a chleachdadh gus nach sgap an cluicheadair a chaidh a thilgeil ach dà thuras?",
   "dialogs.skillUse.text.usePass": "Cleachd Pas?",
   "dialogs.unknown.askedText.theServerDoesNot": "Chan eil am frithealaiche ag ràdh cò a tha e ag iarraidh.",
   "dialogs.unknown.askedText.theServerIsAsking": "Tha am frithealaiche gad iarraidh.",

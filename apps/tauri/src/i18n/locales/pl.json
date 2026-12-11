@@ -572,6 +572,7 @@
   "dialogs.skillUse.text.scatterOrdinalOf3": "Rozrzut {ordinal} z 3 · wyrzucony kierunek {direction}",
   "dialogs.skillUse.text.useBlastItTo": "Użyć Wysadź To!, aby przerzucić rozrzuty HMP przy tym podaniu?",
   "dialogs.skillUse.text.useP0OrModifierlabel": "Użyć {p0} czy {modifierLabel}?",
+  "dialogs.skillUse.text.useP0ToScatterTwice": "Użyć {p0}, aby rzucony gracz miał tylko dwa rozrzuty?",
   "dialogs.skillUse.text.usePass": "Użyć Podania?",
   "dialogs.unknown.askedText.theServerDoesNot": "Serwer nie podaje, kogo pyta.",
   "dialogs.unknown.askedText.theServerIsAsking": "Serwer pyta ciebie.",

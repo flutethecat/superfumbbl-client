@@ -572,6 +572,7 @@
   "dialogs.skillUse.text.scatterOrdinalOf3": "Deviazione {ordinal} di 3 · direzione tirata {direction}",
   "dialogs.skillUse.text.useBlastItTo": "Usare Fallo saltare! per ritirare le deviazioni del Passaggio della disperazione in questo passaggio?",
   "dialogs.skillUse.text.useP0OrModifierlabel": "Usare {p0} o {modifierLabel}?",
+  "dialogs.skillUse.text.useP0ToScatterTwice": "Usare {p0} per far deviare il giocatore lanciato solo due volte?",
   "dialogs.skillUse.text.usePass": "Usare Passaggio?",
   "dialogs.unknown.askedText.theServerDoesNot": "Il server non dice a chi lo sta chiedendo.",
   "dialogs.unknown.askedText.theServerIsAsking": "Il server lo sta chiedendo a te.",

@@ -304,8 +304,15 @@ function indomitable(r: Report, out: UpstreamPrinter, game: GameJson | null): vo
   out.printT(out.getIndent() + 1, '.');
 }
 
+/** FFB 3.6.0 inducement types the generated tables (built from the fork server) do not carry yet: upstream
+ *  InducementCollection (bb2025) row, verbatim. The generated table wins once it has them. */
+const STAGED_INDUCEMENT_TYPES: Readonly<Record<string, { name: string; description: string; usages: string[] }>> = {
+  bretonnianpastries: { name: 'bretonnianPastries', description: 'Bretonnian Pastries', usages: ['KNOCKOUT_RESERVE'] },
+};
+
 function inducement(r: Report, out: UpstreamPrinter, game: GameJson | null): void {
-  const type = inducementType(game, r.inducementType);
+  const type = inducementType(game, r.inducementType)
+    ?? (typeof r.inducementType === 'string' ? STAGED_INDUCEMENT_TYPES[r.inducementType.toLowerCase()] ?? null : null);
   if (!provided(r.teamId) || !type) return;
   const team = teamOf(game, r.teamId);
   out.print(out.getIndent(), team.home ? 'home' : 'away', team.name);
@@ -323,6 +330,11 @@ function inducement(r: Report, out: UpstreamPrinter, game: GameJson | null): voi
     out.printT(out.getIndent(), ' use ');
     out.print(out.getIndent(), 'bold', type.description ?? 'null');
     out.printlnT(out.getIndent(), ' to re-roll the failed Regeneration.');
+  } else if (usages.includes('KNOCKOUT_RESERVE')) {
+    // FFB 3.6.0 client/report/bb2025/InducementMessage.java (Bretonnian Pastries)
+    out.printT(out.getIndent(), ' use ');
+    out.print(out.getIndent(), 'bold', type.description ?? 'null');
+    out.printlnT(out.getIndent(), ' on a Knocked Out player.');
   }
 }
 

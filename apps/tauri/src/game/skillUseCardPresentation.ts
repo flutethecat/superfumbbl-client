@@ -86,6 +86,19 @@ export function modifyingSkillCardCopy(
   };
 }
 
+/** FFB 3.6.0 Bullseye (upstream DialogSkillUse.createDefaultQuestion: "Do you want to use the Bullseye skill
+ *  <SkillUse description>?"): A asks before the first scatter of a superb throw, B after each scatter roll. B's
+ *  "This is scatter n of m." / out-of-bounds lines are the server's messageArray (shown by the card's server lines). */
+export function bullseyeSkillUseCardCopy(
+  input: { label?: string; bullseyeUse?: 'reduceTtmScatter' | 'reRollDirection' } | null | undefined,
+): { title: string } | null {
+  if (!input?.bullseyeUse) return null;
+  const label = input.label ?? 'Bullseye';
+  return input.bullseyeUse === 'reduceTtmScatter'
+    ? { get title() { return t('dialogs.skillUse.text.useP0ToScatterTwice', { p0: label }); } }
+    : { get title() { return t('dialogs.skillUse.text.rerollThisScatter'); } };
+}
+
 /** Blast It! is offered once for each of Hail Mary Pass's three scatter rolls.
  * Keep the prompt self-describing from the server's own dialog flag and report;
  * malformed/non-HMP skill cards deliberately retain the generic presentation. */

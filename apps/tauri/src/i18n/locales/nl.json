@@ -572,6 +572,7 @@
   "dialogs.skillUse.text.scatterOrdinalOf3": "Afwijking {ordinal} van 3 · richting gegooid: {direction}",
   "dialogs.skillUse.text.useBlastItTo": "Laat Het Knallen! gebruiken om HMP-afwijkingen bij deze pass te herwerpen?",
   "dialogs.skillUse.text.useP0OrModifierlabel": "{p0} of {modifierLabel} gebruiken?",
+  "dialogs.skillUse.text.useP0ToScatterTwice": "{p0} gebruiken zodat de geworpen speler maar twee keer afwijkt?",
   "dialogs.skillUse.text.usePass": "Pass gebruiken?",
   "dialogs.unknown.askedText.theServerDoesNot": "De server geeft niet aan aan wie hij het vraagt.",
   "dialogs.unknown.askedText.theServerIsAsking": "De server vraagt het aan jou.",

@@ -572,6 +572,7 @@
   "dialogs.skillUse.text.scatterOrdinalOf3": "Gwasgariad {ordinal} o 3 · cyfeiriad a daflwyd {direction}",
   "dialogs.skillUse.text.useBlastItTo": "Defnyddio Chwytha Fo! i ail-daflu gwasgariadau HMP yn y pas hwn?",
   "dialogs.skillUse.text.useP0OrModifierlabel": "Defnyddio {p0} neu {modifierLabel}?",
+  "dialogs.skillUse.text.useP0ToScatterTwice": "Defnyddio {p0} i wasgaru’r chwaraewr a daflwyd ddwywaith yn unig?",
   "dialogs.skillUse.text.usePass": "Defnyddio Pasio?",
   "dialogs.unknown.askedText.theServerDoesNot": "Dydy’r gweinydd ddim yn dweud pwy mae’n ei ofyn.",
   "dialogs.unknown.askedText.theServerIsAsking": "Mae’r gweinydd yn gofyn i ti.",

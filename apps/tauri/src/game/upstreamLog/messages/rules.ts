@@ -669,6 +669,15 @@ function stallerDetected(rules: Rules) {
   };
 }
 
+/** FFB 3.6.0 client/report/bb2025/BretonnianPastriesRollMessage.java, verbatim. */
+function bretonnianPastriesRoll(r: Report, out: UpstreamPrinter, game: GameJson | null): void {
+  out.println(out.getIndent(), 'roll', `Bretonnian Pastries Roll [ ${num(r.roll)} ]`);
+  out.player(out.getIndent() + 1, false, playerById(game, r.playerId));
+  out.println(out.getIndent() + 1, 'none', bool(r.successful)
+    ? ' is revived by the pastries and is placed in the Reserves box.'
+    : ' eats the pastry and enters a food coma. The player stays Knocked Out.');
+}
+
 function steadyFootingRoll(r: Report, out: UpstreamPrinter, game: GameJson | null): void {
   const player = playerById(game, r.playerId);
   out.println(out.getIndent(), 'roll', num(r.roll) > 0 ? `Steady Footing Roll [ ${num(r.roll)} ]` : 'New Steady Footing Result');
@@ -983,6 +992,7 @@ export const RULES_MESSAGES: Record<string, UpstreamRendererSet> = {
   solidDefenceRoll: { BB2020: solidDefence2020, BB2025: setupAgain('Solid Defence', ' may select 1 player to setup again') },
   stallerDetected: both(stallerDetected),
   squigRage: { BB2025: squigRage },
+  bretonnianPastriesRoll: { BB2025: bretonnianPastriesRoll },
   steadyFootingRoll: { BB2025: steadyFootingRoll },
   swarmingPlayersRoll: { BB2020: swarming2020, BB2025: swarming2025 },
   swoopDirectionRoll: { BB2025: swoopDirection },

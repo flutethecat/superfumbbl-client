@@ -33,7 +33,8 @@ import type { ClientMode, ServerCommandVersion } from '@fumbbl40k/ffb-protocol';
  *  upstream/Live d1e3d62d8). Vetted against upstream's wire diff from 3.5.0 (audit-ffb-3.6.0-vs-client-2026-12-10.md):
  *  the Bullseye rework reuses skillUse dialogs the client already answers; the pass, Steady Footing, Team Captain,
  *  Crushing Blow and Grab/Sidestep changes need nothing. Bretonnian Pastries does not match upstream's merged wire yet:
- *  a 3.6.0 game that enables it refuses the coach seat (pastriesSeatRefusal) until that fix ships. */
+ *  a 3.6.0 game that enables it refused the coach seat (pastriesSeatRefusal) in 1.0.353 only; the next patch answers
+ *  upstream's merged Pastries wire and lifts that stop. */
 export const APPROVED_FFB_SERVER_VERSIONS: readonly string[] = ['3.3.1', '3.4.0', '3.5.0', '3.6.0'];
 
 /** The FFB protocol versions this client speaks (the join identification reports the newest). Separate from the
@@ -90,12 +91,11 @@ export const serverVersionBlock = ref<ServerVersionBlock | null>(null);
 export const lastServerVersion = ref<string | null>(null);
 
 /**
- * Bretonnian Pastries (spec-bretonnian-pastries-2026-10-23): the first FFB server release whose stock game options
- * include the inducement (GameOptionFactory defaults cost 15000 / max 1). The server sends ONLY options a game sets
- * explicitly (GameOptions.toJsonValue), so on a supporting server an ABSENT Pastries option means that default; on any
- * other server it means "no such inducement". `null` = no released server supports it yet: the row then appears only
- * when the game options carry `inducementBretonnianPastriesMax` explicitly (our test jar). Flip this to the upstream
- * release version once christerk merges the Pastries PR.
+ * Bretonnian Pastries: the first FFB server release whose stock game options include the inducement. Upstream merged it
+ * in 3.6.0 with GameOptionFactory defaults cost 15000 / max **0** (975982fa7), so an ABSENT Pastries option means "none"
+ * on every server and the catalogue row's supportedDefaultMax is 0. `null` keeps that row driven only by an explicit
+ * `inducementBretonnianPastriesMax` in the game options (a league that enables Pastries, or our test jar); setting this
+ * to '3.6.0' would change nothing while supportedDefaultMax stays 0.
  */
 export const PASTRIES_MIN_SERVER_VERSION: string | null = null;
 
@@ -260,7 +260,7 @@ export function serverVersionRefusal(
  * above 0) is refused on servers from this version, the same way an unapproved server is: spectating and replays stay
  * allowed, and the coach is sent to the main FUMBBL client. Set to null in the patch that ships the Pastries fix.
  */
-export const PASTRIES_SEAT_REFUSED_FROM_SERVER_VERSION: string | null = '3.6.0';
+export const PASTRIES_SEAT_REFUSED_FROM_SERVER_VERSION: string | null = null; // lifted with the Pastries wire fix (owner 12-10)
 
 type OptionsGame = { gameOptions?: { gameOptionArray?: readonly { gameOptionId?: unknown; gameOptionValue?: unknown }[] } | null } | null | undefined;
 

@@ -572,6 +572,7 @@
   "dialogs.skillUse.text.scatterOrdinalOf3": "Rasipanje {ordinal} od 3 · smer bačen {direction}",
   "dialogs.skillUse.text.useBlastItTo": "Upotrebiti Eksplodiraj! za ponovno bacanje HMP rasipanja kod ovog dodavanja?",
   "dialogs.skillUse.text.useP0OrModifierlabel": "Upotrebiti {p0} ili {modifierLabel}?",
+  "dialogs.skillUse.text.useP0ToScatterTwice": "Koristiti {p0} da se bačeni igrač raspe samo dvaput?",
   "dialogs.skillUse.text.usePass": "Upotrebiti Dodavanje?",
   "dialogs.unknown.askedText.theServerDoesNot": "Server ne kaže koga pita.",
   "dialogs.unknown.askedText.theServerIsAsking": "Server pita tebe.",

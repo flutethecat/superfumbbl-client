@@ -572,6 +572,7 @@
   "dialogs.skillUse.text.scatterOrdinalOf3": "Расипање {ordinal} од 3 · смер бачен {direction}",
   "dialogs.skillUse.text.useBlastItTo": "Употребити Експлодирај! за поновно бацање HMP расипања код овог додавања?",
   "dialogs.skillUse.text.useP0OrModifierlabel": "Употребити {p0} или {modifierLabel}?",
+  "dialogs.skillUse.text.useP0ToScatterTwice": "Користити {p0} да се бачени играч распе само двапут?",
   "dialogs.skillUse.text.usePass": "Употребити Додавање?",
   "dialogs.unknown.askedText.theServerDoesNot": "Сервер не каже кога пита.",
   "dialogs.unknown.askedText.theServerIsAsking": "Сервер пита тебе.",
