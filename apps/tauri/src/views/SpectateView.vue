@@ -6969,6 +6969,7 @@ function inducePortrait(key: string, team: InducementCardTeam | null = induceMyT
       bundledIsSelection: !spritePackSelected.value,
       resolve: (position) => walkerPortraitFrame({
         teamId, positionId: String(position.positionId ?? ''), positionName: String(position.positionName ?? ''), race, side,
+        spriteRef: position.urlIconSet,
       }),
     },
     side,

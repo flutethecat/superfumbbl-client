@@ -2066,7 +2066,7 @@ function slotSkillCost(slot: Slot): number {
 function spriteUrl(position: Position): string | null {
   const roster = currentRoster.value;
   if (!roster) return null;
-  return walkerPortraitUrl({ teamId: roster.rosterId, positionId: position.positionId, positionName: position.name, race: roster.raceName, side: 'home' });
+  return walkerPortraitUrl({ teamId: roster.rosterId, positionId: position.positionId, positionName: position.name, race: roster.raceName, side: 'home', spriteRef: position.urlIconSet });
 }
 
 function visibleSpriteUrl(position: Position): string | null {

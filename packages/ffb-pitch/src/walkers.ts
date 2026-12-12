@@ -808,8 +808,9 @@ export function bundledWalkSheetFor(
   race: string,
   positionName: string | undefined,
   side: 'home' | 'away',
+  spriteRefs: readonly (string | null | undefined)[] = [],
 ): WalkerAsset | undefined {
-  const target = resolveBundledWalkRole(race, positionName);
+  const target = resolveBundledWalkRole(race, positionName, spriteRefs);
   if (!target) return undefined;
   // Two-kit races bind home/away; single-kit races bind 'any' and serve both sides.
   return bundledAssets.get(bundledKey(target.race, target.role, side))

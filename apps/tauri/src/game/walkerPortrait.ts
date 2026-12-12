@@ -9,7 +9,7 @@ import { reactivePlayerSpriteUrl } from './assetModUi';
  * pages with no Pixi renderer, so `renderer.playerPortrait` cannot serve them. The chain mirrors the pitch:
  *   1. an active pack PLAYER-SPRITE target (a single image URL, used as-is);
  *   2. the active pack WALK SHEET for the roster/position (same candidate order as walkers.walkSheetFor);
- *   3. the bundled Super FUMBBL walk sheet resolved by race + position name (stars via the 'stars' pseudo-race).
+ *   3. the bundled Super FUMBBL walk sheet resolved by FUMBBL sprite ID, else race + position name (stars via the 'stars' pseudo-race).
  * A walk sheet's IDLE frame (column 0 of the camera-facing 'S' row) is cropped onto a canvas at 2x with nearest
  * sampling and cached as a data URL; the reactive cache lets a card re-render when the frame arrives.
  */
@@ -43,8 +43,8 @@ function packWalkSheet(teamId: string, positionId: string, side: 'home' | 'away'
   return undefined;
 }
 
-function bundledSheet(race: string, positionName: string, side: 'home' | 'away'): SheetFrame | undefined {
-  const target = resolveBundledWalkRole(race, positionName);
+function bundledSheet(race: string, positionName: string, side: 'home' | 'away', spriteRef?: string): SheetFrame | undefined {
+  const target = resolveBundledWalkRole(race, positionName, [spriteRef]);
   if (!target) return undefined;
   const entries = bundledWalkManifest().filter((e) => e.race === target.race && e.role === target.role);
   const entry = entries.find((e) => e.side === side) ?? entries.find((e) => e.side === 'any') ?? entries[0];
@@ -112,13 +112,15 @@ function renderIdleFrame(key: string, sheet: SheetFrame): void {
 /** What the portrait would be drawn from (test/inspection seam; no rendering). */
 export function walkerPortraitSource(input: {
   teamId: string; positionId: string; positionName: string; race: string; side?: 'home' | 'away';
+  /** The position's wire `urlIconSet`: its sprite ID picks the bundled sheet ahead of the names. */
+  spriteRef?: string;
 }): { kind: 'sprite'; url: string } | { kind: 'sheet'; url: string; frame: number; row: number } | null {
   const side = input.side ?? 'home';
   const sprite = reactivePlayerSpriteUrl(input.teamId, input.positionId, side, input.race);
   if (sprite) return { kind: 'sprite', url: sprite };
   const pack = packWalkSheet(input.teamId, input.positionId, side, input.race);
   if (pack) return { kind: 'sheet', url: pack.url, frame: pack.frame, row: Math.max(0, pack.rows.indexOf('S')) };
-  const bundled = bundledSheet(input.race, input.positionName, side);
+  const bundled = bundledSheet(input.race, input.positionName, side, input.spriteRef);
   if (bundled) return { kind: 'sheet', url: bundled.url, frame: bundled.frame, row: Math.max(0, bundled.rows.indexOf('S')) };
   return null;
 }
@@ -126,6 +128,8 @@ export function walkerPortraitSource(input: {
 /** Vue-tracked portrait URL: a pack sprite URL, or the cached idle-frame data URL (null until it renders). */
 export function walkerPortraitUrl(input: {
   teamId: string; positionId: string; positionName: string; race: string; side?: 'home' | 'away';
+  /** The position's wire `urlIconSet`: its sprite ID picks the bundled sheet ahead of the names. */
+  spriteRef?: string;
 }): string | null {
   return walkerPortraitFrame(input)?.url ?? null;
 }
@@ -139,6 +143,8 @@ export function walkerPortraitUrl(input: {
  */
 export function walkerPortraitFrame(input: {
   teamId: string; positionId: string; positionName: string; race: string; side?: 'home' | 'away';
+  /** The position's wire `urlIconSet`: its sprite ID picks the bundled sheet ahead of the names. */
+  spriteRef?: string;
 }): { kind: 'sprite' | 'pack' | 'bundled'; url: string | null } | null {
   void assetMods.revision;
   const side = input.side ?? 'home';
@@ -150,7 +156,7 @@ export function walkerPortraitFrame(input: {
     if (frame !== undefined) return { kind: 'pack', url: frame };
     // Sol r1: a pack sheet that failed to load falls through to our bundled sheet rather than a permanent glyph.
   }
-  const bundled = bundledSheet(input.race, input.positionName, side);
+  const bundled = bundledSheet(input.race, input.positionName, side, input.spriteRef);
   if (!bundled) return null;
   const frame = idleFrame(bundled);
   return frame === undefined ? null : { kind: 'bundled', url: frame };

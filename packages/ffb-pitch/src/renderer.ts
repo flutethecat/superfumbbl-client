@@ -1938,6 +1938,26 @@ function positionNameOf(player: PlayerJson, team: TeamJson): string | undefined 
   return positions?.find((position) => position.positionId === player.positionId)?.positionName;
 }
 
+/** The FUMBBL sprite references the server sent for a player, most specific first: their own, then their position's. */
+function spriteRefsOf(player: PlayerJson, team: TeamJson): (string | undefined)[] {
+  const positions = (team.roster as { positionArray?: { positionId: string; urlIconSet?: string }[] } | undefined)?.positionArray;
+  return [
+    player.urlIconSet as string | undefined,
+    positions?.find((position) => position.positionId === player.positionId)?.urlIconSet,
+  ];
+}
+
+/** The sprite sources both teams bring: changes when a player with their own sprite, or a position, joins or leaves. */
+function bundledSpriteKey(game: GameJson | null | undefined): string {
+  let key = '';
+  for (const team of [game?.teamHome, game?.teamAway]) {
+    const positions = (team?.roster as { positionArray?: unknown[] } | undefined)?.positionArray;
+    key += `|${team?.teamId ?? ''}:${team?.race ?? ''}:${positions?.length ?? 0}`;
+    for (const player of team?.playerArray ?? []) if (player.urlIconSet) key += `,${player.positionId}=${String(player.urlIconSet)}`;
+  }
+  return key;
+}
+
 /** Owner: checker discs carry the POSITION letter — B blitzer, T thrower,
  *  C catcher, L lineman, BG big guy, … — instead of the shirt number. */
 /** Owner 09-15: chess piece per position — Big Guy = king, Star = queen, Blitzer = knight, Blocker = rook,
@@ -6886,6 +6906,9 @@ export class PitchRenderer {
           this.onPortraitVisualRevision?.();
         });
       }
+    } else if (game && !this.abstractSpriteSet() && bundledSpriteKey(game) !== this.bundledPreloadKey) {
+      this.game = game; // preload reads the rosters
+      this.preloadBundledWalkSheets();
     }
     this.game = game;
     // Owner 10-08 / Astra: note every player's distracted onset from the MODEL on each install, not only when its
@@ -7512,7 +7535,7 @@ export class PitchRenderer {
     const custom = playerSpriteAsset(team.teamId, player.positionId, side, team.race);
     const slotWalker = custom?.texture ? undefined : walkSheetFor(team.teamId, player.positionId, side, team.race);
     const bundled = custom?.texture || slotWalker ? undefined
-      : this.spriteSet === 'walk' ? bundledWalkSheetFor(team.race, positionNameOf(player, team), side) : undefined;
+      : this.spriteSet === 'walk' ? bundledWalkSheetFor(team.race, positionNameOf(player, team), side, spriteRefsOf(player, team)) : undefined;
     const selectedWalker = slotWalker ?? (this.selectedSpritePack ? undefined : bundled);
     const down = isDown(renderData.playerState);
     const classic = !custom?.texture && !selectedWalker && !this.abstractSpriteSet()
@@ -13761,20 +13784,35 @@ export class PitchRenderer {
     this.refresh();
   }
 
+  /** What the last preload covered (bundledSpriteKey): a player or position that joins mid-game loads its sheet too. */
+  private bundledPreloadKey = '';
+
   /** Owner 09-05 (round 15): every sprite source a roster can draw from is loaded at GAME LOAD (the bundled Super
    *  FUMBBL walkers for both teams here; pack icons ride the classic-icon lease) so a hot swap never waits or fails.
    *  Only the current game's rosters load — never the whole 326-sheet manifest. */
   private preloadBundledWalkSheets(): void {
     const races = [this.game?.teamHome?.race, this.game?.teamAway?.race].filter((race): race is string => !!race);
-    if (races.length === 0) return;
+    this.bundledPreloadKey = bundledSpriteKey(this.game);
     // Owner 09-09: star players ride the 'stars' pseudo-race — preload only the stars these two rosters carry.
     // Owner 11-17: every position name goes in; borrowed "Position (Roster)" players also load that roster's sheets.
+    // Owner 12-12: sprite references go in too (the positions' and any player's own), so a sheet picked by ID is loaded.
     const positionNames: string[] = [];
+    const sprites: { race: string; name?: string; spriteRefs: (string | undefined)[] }[] = [];
     for (const team of [this.game?.teamHome, this.game?.teamAway]) {
-      const positions = (team?.roster as { positionArray?: { positionName?: string }[] } | undefined)?.positionArray ?? [];
-      for (const position of positions) if (position.positionName) positionNames.push(position.positionName);
+      if (!team) continue;
+      const race = team.race ?? '';
+      const positions = (team.roster as { positionArray?: { positionName?: string; urlIconSet?: string }[] } | undefined)?.positionArray ?? [];
+      for (const position of positions) {
+        if (position.positionName) positionNames.push(position.positionName);
+        sprites.push({ race, name: position.positionName, spriteRefs: [position.urlIconSet] });
+      }
+      for (const player of team.playerArray ?? []) {
+        if (player.urlIconSet) sprites.push({ race, name: positionNameOf(player, team), spriteRefs: spriteRefsOf(player, team) });
+      }
     }
-    void loadBundledWalkSheets(bundledWalkEntriesForRaces(races, positionNames)).then(() => {
+    const entries = bundledWalkEntriesForRaces(races, positionNames, sprites);
+    if (entries.length === 0) return;
+    void loadBundledWalkSheets(entries).then(() => {
       if (!this.destroyed && this.spriteSet === 'walk') { this.invalidateRetainedTokens('bundledWalkers'); this.refresh(); }
     });
   }
@@ -21448,7 +21486,7 @@ export class PitchRenderer {
     const slotWalker = customPlayerSprite ? undefined : walkSheetFor(team.teamId, player.positionId, playerSide, team.race);
     const slotPackSelected = !!this.selectedSpritePack;
     const bundledWalker = customPlayerSprite || slotWalker ? undefined
-      : this.spriteSet === 'walk' ? bundledWalkSheetFor(team.race, positionNameOf(player, team), playerSide) : undefined;
+      : this.spriteSet === 'walk' ? bundledWalkSheetFor(team.race, positionNameOf(player, team), playerSide, spriteRefsOf(player, team)) : undefined;
     const selectedWalker = slotWalker ?? (slotPackSelected ? undefined : bundledWalker);
     if (!customPlayerSprite && !selectedWalker && !this.abstractSpriteSet()) {
       const moving = baseState(data.playerState) === PlayerStateBase.MOVING;
@@ -21661,9 +21699,13 @@ export class PitchRenderer {
       if (walkSheetFor(team.teamId, positionId, side, team.race)) return false;
     }
     if (this.selectedSpritePack || this.spriteSet !== 'walk') return true;
-    const player = team.playerArray.find((p) => p.positionId === positionId);
-    const positionName = player ? positionNameOf(player, team) : undefined;
-    return !bundledWalkSheetFor(team.race, positionName, 'home') && !bundledWalkSheetFor(team.race, positionName, 'away');
+    const players = (team.playerArray ?? []).filter((p) => p.positionId === positionId);
+    // a player's own sprite can differ from the position's, so the icon is needed as soon as one of them has no sheet
+    return players.length === 0 || players.some((player) => {
+      const positionName = positionNameOf(player, team);
+      const refs = spriteRefsOf(player, team);
+      return !bundledWalkSheetFor(team.race, positionName, 'home', refs) && !bundledWalkSheetFor(team.race, positionName, 'away', refs);
+    });
   }
 
   /** The walker Strength factor for a player id (1 when unknown) — see walkerStrengthScaleFor. */

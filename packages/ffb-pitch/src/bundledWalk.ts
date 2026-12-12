@@ -1,4 +1,5 @@
 import manifest from '../assets/walk/manifest.json';
+import spriteIdRoles from './spriteIdRoles.json';
 import type { BundledWalkEntry } from './walkers';
 
 const bundledAssetUrls = import.meta.glob<string>('../assets/walk/*/*.png', {
@@ -97,10 +98,52 @@ export function isBundledStarRole(positionName: string | undefined): boolean {
   return !!positionName && (BUNDLED_ROLES.get(STAR_RACE)?.has(normalize(positionName)) ?? false);
 }
 
+export interface BundledWalkRole { race: string; role: string }
+
+/** FUMBBL sprite ID -> the sheets that draw it, "race/role", the default first (scripts/generate-sprite-id-roles.mjs).
+ *  Nearly every ID has one sheet; the few with more are the same figure under two position or roster names. */
+const SPRITE_ID_ROLES = new Map<string, BundledWalkRole[]>();
+for (const [id, sheets] of Object.entries(spriteIdRoles as Record<string, string[]>)) {
+  const roles = sheets.map((sheet) => {
+    const slash = sheet.indexOf('/');
+    return { race: sheet.slice(0, slash), role: sheet.slice(slash + 1) };
+  }).filter(({ race, role }) => BUNDLED_ROLES.get(race)?.has(role));
+  if (roles.length > 0) SPRITE_ID_ROLES.set(id, roles);
+}
+
+/** The sprite ID of a wire `urlIconSet`: "i/436324.png", "i/436324" or that path on a fumbbl.com host. Named
+ *  references ("iconsets/human_lineman.png") and other hosts have none. */
+export function fumbblSpriteId(ref: string | null | undefined): string | undefined {
+  return /^(?:(?:https?:)?\/\/(?:[\w-]+\.)*fumbbl\.com\/|\/)?i\/(\d+)(?:\.\w+)?(?:[?#].*)?$/i.exec(String(ref ?? '').trim())?.[1];
+}
+
+/** The bundled sheet for a roster position. The sprite the roster's author picked decides (owner 12-12): a custom roster
+ *  draws right whatever it and its positions are called. Roster + position name answer for a sprite we do not know, and
+ *  choose between the sheets of a sprite that has several.
+ *  `spriteRefs` = the wire `urlIconSet` values, most specific first (the player's own, then the position's). */
 export function resolveBundledWalkRole(
   race: string,
   positionName: string | undefined,
-): { race: string; role: string } | undefined {
+  spriteRefs: Iterable<string | null | undefined> = [],
+): BundledWalkRole | undefined {
+  for (const ref of spriteRefs) {
+    const id = fumbblSpriteId(ref);
+    const roles = id ? SPRITE_ID_ROLES.get(id) : undefined;
+    if (!roles) continue;
+    if (roles.length > 1) {
+      const named = resolveBundledWalkRoleByName(race, positionName);
+      const match = named && roles.find((role) => role.race === named.race && role.role === named.role);
+      if (match) return { ...match };
+    }
+    return { ...roles[0]! };
+  }
+  return resolveBundledWalkRoleByName(race, positionName);
+}
+
+export function resolveBundledWalkRoleByName(
+  race: string,
+  positionName: string | undefined,
+): BundledWalkRole | undefined {
   if (!positionName) return undefined;
   const name = normalize(positionName);
   // exact roster name first; else the ruleset-tag-stripped race (owner 09-07: "BB2025 Lizardmen" -> lizardmen) —
@@ -126,7 +169,7 @@ export function resolveBundledWalkRole(
   // "Werebear (Were)", "Rat Ogre (Clan Moulder (WOBBL))") — draw that roster's sheet for the position.
   const borrowed = splitTrailingParen(positionName);
   if (borrowed) {
-    const target = resolveBundledWalkRole(borrowed.inner, borrowed.head);
+    const target = resolveBundledWalkRoleByName(borrowed.inner, borrowed.head);
     if (target) return target;
   }
   // star players: the hiring roster does not carry the sheet, the 'stars' pseudo-race does
@@ -185,8 +228,13 @@ const entries: BundledWalkEntry[] = manifest.sheets.map((sheet) => {
  *  (never the whole 66-star set), each star once even when both teams could hire him.
  *  Owner 11-17: callers pass EVERY position name; star names still select star sheets, and each name also loads
  *  exactly the sheet resolveBundledWalkRole picks for it on either roster (a league-tagged roster's plain art, a
- *  borrowed "Position (Roster)" player's sheet) so every token that resolves has its texture. */
-export function bundledWalkEntriesForRaces(races: Iterable<string>, positionNames: Iterable<string> = []): BundledWalkEntry[] {
+ *  borrowed "Position (Roster)" player's sheet) so every token that resolves has its texture.
+ *  Owner 12-12: `positions` carry the sprite references as well, each with its own roster's race. */
+export function bundledWalkEntriesForRaces(
+  races: Iterable<string>,
+  positionNames: Iterable<string> = [],
+  positions: Iterable<{ race: string; name?: string; spriteRefs: readonly (string | null | undefined)[] }> = [],
+): BundledWalkEntry[] {
   const raceList = [...races];
   const names = [...positionNames];
   const wanted = new Set(raceList.map((race) => rosterRaceKey(race)).concat(raceList.map((race) => normalize(race))));
@@ -198,6 +246,10 @@ export function bundledWalkEntriesForRaces(races: Iterable<string>, positionName
       const target = resolveBundledWalkRole(race, name);
       if (target) targets.add(`${target.race}|${target.role}`);
     }
+  }
+  for (const { race, name, spriteRefs } of positions) {
+    const target = resolveBundledWalkRole(race, name, spriteRefs);
+    if (target) targets.add(`${target.race}|${target.role}`);
   }
   return entries.filter((entry) => targets.has(`${entry.race}|${entry.role}`)
     || (entry.race === STAR_RACE ? stars.has(entry.role) : wanted.has(entry.race)));
