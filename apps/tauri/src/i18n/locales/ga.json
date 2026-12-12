@@ -3592,6 +3592,7 @@
   "store.text.plannedRunStillWalking": "Tá an rith pleanáilte fós ar siúl: roghnaigh arís nuair a chríochnaíonn sé.",
   "store.text.planCanceledServerSilent": "Plean cealaithe. Níor fhreagair an freastalaí.",
   "store.text.nameLeadsTheWay": "Treoraíonn {name} an bealach - coinníodh athchaitheamh foirne!",
+  "store.text.nowhereToHitAndRun": "{name} has nowhere to hit and run to!",
   "store.text.nameUsesBreakTackle": "Úsáideann {name} Bris Tacáil!",
   "store.text.nameUsesStab": "Úsáideann {name} Sá!",
   "store.text.p0CanTFollow": "Ní féidir le {p0} leanúint — Fréamhaithe",

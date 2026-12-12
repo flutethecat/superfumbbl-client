@@ -3592,6 +3592,7 @@
   "store.text.plannedRunStillWalking": "Tha an ruith dealbhaichte fhathast a’ dol: tagh a-rithist nuair a thig i gu crìch.",
   "store.text.planCanceledServerSilent": "Plana air a chur dheth. Cha do fhreagair am frithealaiche.",
   "store.text.nameLeadsTheWay": "Tha {name} a’ stiùireadh — chaidh ath-thilgeil sgioba a chumail!",
+  "store.text.nowhereToHitAndRun": "{name} has nowhere to hit and run to!",
   "store.text.nameUsesBreakTackle": "Tha {name} a’ cleachdadh Bris Grèim!",
   "store.text.nameUsesStab": "Tha {name} a’ cleachdadh Sàthadh!",
   "store.text.p0CanTFollow": "Chan urrainn do {p0} leantainn air adhart — Freumhaichte",

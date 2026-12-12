@@ -3592,6 +3592,7 @@
   "store.text.plannedRunStillWalking": "Zaplanowany bieg wciąż trwa: wybierz ponownie, gdy się zakończy.",
   "store.text.planCanceledServerSilent": "Plan anulowany. Serwer nie odpowiedział.",
   "store.text.nameLeadsTheWay": "{name} prowadzi drużynę - przerzut drużynowy zachowany!",
+  "store.text.nowhereToHitAndRun": "{name} nie ma dokąd pójść z Uderz i Uciekaj!",
   "store.text.nameUsesBreakTackle": "{name} używa Przełamania!",
   "store.text.nameUsesStab": "{name} używa Dźgnięcia!",
   "store.text.p0CanTFollow": "{p0} nie może podążyć — zakorzeniony",

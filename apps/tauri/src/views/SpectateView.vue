@@ -4470,6 +4470,37 @@ watch(() => gameStore.state.tentaclesCue?.seq, (seq) => {
 });
 onBeforeUnmount(() => cancelAnimationFrame(tentaclesCueRaf));
 
+// Owner 12-12: "<Player> has nowhere to hit and run to!" - small, under the player it names, by the Loner pill's placement
+// rule; it also clears the Tentacles pill and the "uses Stab!" toast at the same feet. The store owns its lifetime.
+const HIT_AND_RUN_CUE_PANE_SELECTOR = `${TENTACLES_CUE_PANE_SELECTOR}, .tentacles-cue, .action-toast`;
+const hitAndRunCuePos = reactive({ x: 0, y: 0, ready: false });
+const hitAndRunCueEl = ref<HTMLElement | null>(null);
+let hitAndRunCueRaf = 0;
+watch(() => gameStore.state.hitAndRunSplash?.seq, (seq) => {
+  cancelAnimationFrame(hitAndRunCueRaf);
+  hitAndRunCuePos.ready = false;
+  const cue = gameStore.state.hitAndRunSplash;
+  if (!cue || seq == null) return;
+  const follow = () => {
+    if (gameStore.state.hitAndRunSplash?.seq !== seq) { hitAndRunCuePos.ready = false; return; }
+    const p = renderer?.playerScreenPos(cue.playerId);
+    if (p && renderer) {
+      const baseY = p.y + TILE_H * 0.5 * renderer.cameraScale() + LONER_CUE_GAP_PX;
+      const el = hitAndRunCueEl.value;
+      const size = el ? { width: el.offsetWidth, height: el.offsetHeight } : { width: 240, height: 48 };
+      const frame = (el?.offsetParent as HTMLElement | null) ?? pitchHost.value;
+      const viewport = frame ? { width: frame.clientWidth, height: frame.clientHeight, flipBottom: p.y - TILE_H * 1.3 * renderer.cameraScale() - LONER_CUE_GAP_PX } : undefined;
+      const placed = placeLonerCue(p.x, baseY, size, lonerCuePanes(el, HIT_AND_RUN_CUE_PANE_SELECTOR), LONER_CUE_GAP_PX, viewport);
+      hitAndRunCuePos.x = placed.x;
+      hitAndRunCuePos.y = placed.y;
+      hitAndRunCuePos.ready = true;
+    }
+    hitAndRunCueRaf = requestAnimationFrame(follow);
+  };
+  follow();
+});
+onBeforeUnmount(() => cancelAnimationFrame(hitAndRunCueRaf));
+
 // Owner 09-28 (S7 v3): the dice/turnover lifecycle (deferred-show timers, presentation epoch, opponent-hold
 // re-validation, splash-showing feed, occurrence-correlated teardown) lives in a pure controller so the store -> view ->
 // renderer contract is testable without mounting this view. The view only computes the camera/pickup wait and forwards
@@ -11548,12 +11579,13 @@ function cancelViewMatchPresentation() {
   riotousRookiesSplashTimer = negatraitCueTimer = 0;
   stallerSplashTimer = fallOverHideTimer = toastTimer = infoNoticeTimer = 0;
   for (const frame of [negatraitCueRaf, skillToastRaf, koToastRaf, fallOverRaf,
-    rerollSplashTokenRaf, followupRaf, lonerFailedCueRaf, tentaclesCueRaf]) cancelAnimationFrame(frame);
-  negatraitCueRaf = skillToastRaf = koToastRaf = fallOverRaf = rerollSplashTokenRaf = followupRaf = lonerFailedCueRaf = tentaclesCueRaf = 0;
+    rerollSplashTokenRaf, followupRaf, hitAndRunCueRaf, lonerFailedCueRaf, tentaclesCueRaf]) cancelAnimationFrame(frame);
+  negatraitCueRaf = skillToastRaf = koToastRaf = fallOverRaf = rerollSplashTokenRaf = followupRaf = lonerFailedCueRaf = tentaclesCueRaf = hitAndRunCueRaf = 0;
   apoFixUpFollow.cancel();
   apoFixUpAnchor.value = null;
   lonerFailedCuePos.ready = false;
   tentaclesCuePos.ready = false;
+  hitAndRunCuePos.ready = false;
   for (const timer of sendOffTimers) clearTimeout(timer);
   sendOffTimers = [];
   masterChefSplashVisible.value = false;
@@ -20176,6 +20208,13 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
         <div v-if="gameStore.state.tentaclesCue && tentaclesCuePos.ready" :key="'tentacles-' + gameStore.state.tentaclesCue.seq"
           ref="tentaclesCueEl" class="tentacles-cue" :data-tone="gameStore.state.tentaclesCue.held ? 'held' : 'escaped'" data-testid="tentacles-cue"
           :style="{ left: tentaclesCuePos.x + 'px', top: tentaclesCuePos.y + 'px' }">{{ gameStore.state.tentaclesCue.text }}</div>
+        <!-- Owner 12-12: "<Player> has nowhere to hit and run to!", small and under that player, in his team's colours. -->
+        <div v-if="gameStore.state.hitAndRunSplash && hitAndRunCuePos.ready" :key="'hnr-' + gameStore.state.hitAndRunSplash.seq"
+          ref="hitAndRunCueEl" class="hit-and-run-cue" :data-side="gameStore.state.hitAndRunSplash.side" data-testid="hit-and-run-splash"
+          :style="{ left: hitAndRunCuePos.x + 'px', top: hitAndRunCuePos.y + 'px' }">
+          <img v-if="skillIconUrl('Hit and Run', effectiveIconStyle)" class="hit-and-run-cue-icon" :src="skillIconUrl('Hit and Run', effectiveIconStyle) ?? ''" alt="" />
+          <span class="hit-and-run-cue-text">{{ gameStore.state.hitAndRunSplash.text }}</span>
+        </div>
 
         <!-- #58 SYNCHRONOUS_MULTI_BLOCK: a ring on every selectable (dice-decorated) block target + a bright SELECTED
              ring on the 1-2 chosen. pointer-events:none so the click passes to the token (onPlayerClick → toggle). -->
@@ -23934,6 +23973,31 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
   box-shadow: 0 6px 20px #000b, 0 0 16px color-mix(in srgb, var(--tentacles-tone) 35%, transparent);
   animation: loner-failed-cue-in var(--p-3000) ease-in-out forwards;
 }
+.hit-and-run-cue {
+  position: absolute;
+  z-index: 40;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  padding: 3px 10px 3px 5px;
+  border-radius: 8px;
+  font-family: var(--font-display);
+  font-size: max(var(--ui-min-primary-text-size, 16px), 0.85rem);
+  font-weight: 700;
+  line-height: 1.1;
+  pointer-events: none;
+  color: #fff;
+  text-shadow: 0 2px 5px #000d;
+  background: linear-gradient(120deg, #7a0c0cf2, #300f0fe8);
+  border: 2px solid #e03030cc;
+  box-shadow: 0 4px 14px #000b;
+  animation: loner-failed-cue-in var(--p-2000) ease-in-out forwards;
+}
+.hit-and-run-cue-icon { width: 34px; height: 34px; flex: none; object-fit: contain; image-rendering: pixelated; } /* owner 12-12: the skill, at a glance */
+.hit-and-run-cue-text { max-width: 12.5rem; text-align: left; text-wrap: balance; } /* two short lines, so it stays small */
+.hit-and-run-cue[data-side='home'] { background: linear-gradient(120deg, #0c1e7af2, #0a1030e8); border-color: #3a5be0cc; }
 .tentacles-cue[data-tone="held"] { --tentacles-tone: var(--ui-success); }
 .tentacles-cue[data-tone="escaped"] { --tentacles-tone: var(--ui-danger); }
 @keyframes loner-failed-cue-in {

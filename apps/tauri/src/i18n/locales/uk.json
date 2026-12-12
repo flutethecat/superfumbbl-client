@@ -3592,6 +3592,7 @@
   "store.text.plannedRunStillWalking": "Запланований забіг ще виконується: оберіть знову, коли він закінчиться.",
   "store.text.planCanceledServerSilent": "План скасовано. Сервер не відповів.",
   "store.text.nameLeadsTheWay": "{name} веде за собою — командне перекидання збережено!",
+  "store.text.nowhereToHitAndRun": "{name}: для «Удар і втеча» немає вільної клітинки!",
   "store.text.nameUsesBreakTackle": "{name} використовує Прорив!",
   "store.text.nameUsesStab": "{name} використовує Удар ножем!",
   "store.text.p0CanTFollow": "{p0} не може піти слідом — Укорінений",

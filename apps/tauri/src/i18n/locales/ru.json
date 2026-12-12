@@ -3592,6 +3592,7 @@
   "store.text.plannedRunStillWalking": "Запланированный забег ещё выполняется: выберите снова, когда он закончится.",
   "store.text.planCanceledServerSilent": "План отменён. Сервер не ответил.",
   "store.text.nameLeadsTheWay": "{name} ведёт за собой — командный переброс сохранён!",
+  "store.text.nowhereToHitAndRun": "{name}: для «Ударил и убежал» нет свободной клетки!",
   "store.text.nameUsesBreakTackle": "{name} использует Прорыв!",
   "store.text.nameUsesStab": "{name} использует Удар ножом!",
   "store.text.p0CanTFollow": "{p0} не может последовать за целью — укоренён",

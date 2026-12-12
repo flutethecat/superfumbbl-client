@@ -3592,6 +3592,7 @@
   "store.text.plannedRunStillWalking": "Mae’r rhediad a gynlluniwyd yn dal i fynd: dewiswch eto pan ddaw i ben.",
   "store.text.planCanceledServerSilent": "Canslwyd y cynllun. Ni ymatebodd y gweinydd.",
   "store.text.nameLeadsTheWay": "Mae {name} yn arwain y ffordd - cadwyd yr ail-dafliad tîm!",
+  "store.text.nowhereToHitAndRun": "{name} has nowhere to hit and run to!",
   "store.text.nameUsesBreakTackle": "Mae {name} yn defnyddio Torri Tacl!",
   "store.text.nameUsesStab": "Mae {name} yn defnyddio Trywanu!",
   "store.text.p0CanTFollow": "Ni all {p0} ddilyn ymlaen — wedi’i wreiddio",

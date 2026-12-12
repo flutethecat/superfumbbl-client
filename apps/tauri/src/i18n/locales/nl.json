@@ -3592,6 +3592,7 @@
   "store.text.plannedRunStillWalking": "De geplande loop wordt nog uitgevoerd: kies opnieuw zodra die klaar is.",
   "store.text.planCanceledServerSilent": "Plan geannuleerd. De server reageerde niet.",
   "store.text.nameLeadsTheWay": "{name} gaat voorop - teamherworp behouden!",
+  "store.text.nowhereToHitAndRun": "{name} kan nergens heen met Raak en Ren!",
   "store.text.nameUsesBreakTackle": "{name} gebruikt Tackle Doorbreken!",
   "store.text.nameUsesStab": "{name} gebruikt Steken!",
   "store.text.p0CanTFollow": "{p0} kan niet doorstoten — Wortel Schieten",

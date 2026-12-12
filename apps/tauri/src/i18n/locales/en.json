@@ -3621,6 +3621,7 @@
   "store.text.plannedRunStillWalking": "The planned run is still being walked: choose again once it ends.",
   "store.text.planCanceledServerSilent": "Plan canceled. The server did not respond.",
   "store.text.nameLeadsTheWay": "{name} leads the way - team reroll kept!",
+  "store.text.nowhereToHitAndRun": "{name} has nowhere to hit and run to!",
   "store.text.nameUsesBreakTackle": "{name} uses Break Tackle!",
   "store.text.nameUsesStab": "{name} uses Stab!",
   "store.text.p0CanTFollow": "{p0} can't follow up — Rooted",

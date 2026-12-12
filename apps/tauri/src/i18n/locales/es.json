@@ -3592,6 +3592,7 @@
   "store.text.plannedRunStillWalking": "La carrera planificada aún se está realizando: vuelve a elegir cuando termine.",
   "store.text.planCanceledServerSilent": "Plan cancelado. El servidor no respondió.",
   "store.text.nameLeadsTheWay": "¡{name} abre el camino: repetición de equipo conservada!",
+  "store.text.nowhereToHitAndRun": "¡{name} no tiene adónde ir con Golpear y Correr!",
   "store.text.nameUsesBreakTackle": "¡{name} usa Romper Placaje!",
   "store.text.nameUsesStab": "¡{name} usa Apuñalar!",
   "store.text.p0CanTFollow": "{p0} no puede seguir: Enraizado",

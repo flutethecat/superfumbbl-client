@@ -33,6 +33,7 @@ import { inducementDisplayName, useInducementPrompt } from './useInducementPromp
 import { freeReserveWireCoordinate } from './reserveSlot';
 import { PASTRIES_INDUCEMENT, pastriesOfferOf, pastriesStep, type PastriesOffer, type PastriesOutcome, type PastriesPendingDecline } from './pastriesSplash';
 import { waitingSeatRole } from './inducementsPhase';
+import { hitAndRunBefore, hitAndRunStep, type HitAndRunBefore, type HitAndRunPending } from './hitAndRunSplash';
 import { gettingEvenSplashes, gettingEvenSplashKey } from './gettingEvenSplash';
 import { swarmingSplashes, swarmingSplashKey, type SwarmingSplash } from './swarmingSplash';
 import { hmpScatterMarksFrom, type HmpScatterMarks } from './hmpScatterTrail';
@@ -1579,6 +1580,9 @@ const legacyState = reactive({
   swarmingSplash: null as { side: 'home' | 'away'; team: string; amount: number; text: string; img: string | null; seq: number } | null,
   /** Owner g1957941 (1.0.296): the Getting Even result splash on every seat ("<Player> learns to hate <Trait>"), the Pastries
    *  toast's surface and timing. Server-derived (gettingEvenSplash.ts). `seq` never repeats. */
+  /** Owner 12-12: "<Player> has nowhere to hit and run to!" - small, under that player, in its own slot
+   *  (hitAndRunSplash.ts). `seq` never repeats. */
+  hitAndRunSplash: null as { side: 'home' | 'away'; text: string; playerId: string; seq: number } | null,
   gettingEvenSplash: null as { side: 'home' | 'away'; outcome: 'success' | 'failed'; title: string; text: string; playerId: string; seq: number } | null,
 });
 const spectatorHudCache = new WeakMap<SpectatorPublishedPosition, Partial<typeof legacyState>>();
@@ -1662,7 +1666,7 @@ const spectatorTransientKeys = new Set<PropertyKey>([
   'rockThrow', 'turnover', 'turnStart', 'turnToast', 'weatherCine', 'kickoffCine', 'fanFactorCine',
   'kickoffVictimSplash', 'masterChefSplash', 'riotousRookiesSplash', 'prayerAnnounce',
   'dodgySnackAnnouncement', 'dodgySnackCine', 'injurySplash', 'injuryPills', 'injuryPuff', 'injuryTokenHolds',
-  'apothecaryAnim', 'apothecaryAutoReturn', 'apothecaryFixUp', 'pastriesSplash', 'gettingEvenSplash', 'swarmingSplash', 'sendOff', 'sendOffResult', 'vampireBite', 'fallOver',
+  'apothecaryAnim', 'apothecaryAutoReturn', 'apothecaryFixUp', 'pastriesSplash', 'gettingEvenSplash', 'hitAndRunSplash', 'swarmingSplash', 'sendOff', 'sendOffResult', 'vampireBite', 'fallOver',
   'grabUse', 'pushArrows', 'deferMove', 'followupFlash', 'followupIndicator', 'bncScatter',
   'passBallHold', 'kickoffArcNeedsDecisionDwell', 'ttmRailResetSeq', 'ttmRailTerminal',
   'negatraitCue', 'addPlayerPuff', 'coinToss', 'inducementReveal',
@@ -3166,7 +3170,7 @@ function clearApothecaryFixUps(): void {
   apothecaryFixUpInjuryWaitSince = null;
   apothecaryFixUpQueue = [];
   pendingApothecaryFixUps.clear();
-  clearPastriesSplash(); clearGettingEvenSplash(); clearSwarmingSplash(); // owner 10-26: every reset that drops the fix-up toasts drops the Pastries splash too
+  clearPastriesSplash(); clearGettingEvenSplash(); clearHitAndRunSplash(); clearSwarmingSplash(); // owner 10-26: every reset that drops the fix-up toasts drops the Pastries splash too
   apothecaryChoicesOpen.clear();
   injuryAnchorsByPlayer.clear();
   state.apothecaryFixUp = null;
@@ -3549,6 +3553,72 @@ function surfaceGettingEvenSplash(reports: readonly Record<string, unknown>[], g
     if (gettingEvenSplashQueue.length < GETTING_EVEN_SPLASH_QUEUE_CAP) gettingEvenSplashQueue.push({ ...splash, gameId });
   }
   pumpGettingEvenSplash();
+}
+/** Owner 12-12: a block or Stab by a Hit and Run player that ends with no legal square says so on every seat, under
+ *  that player, for as long as the Team Captain splash. The server sends nothing when it passes the move over; hitAndRunSplash.ts repeats its
+ *  test. The line waits for the chosen block die and the defender's injury pill (bounded by a cap), then shows. Nothing
+ *  waits on it. Once per occurrence; never during catch-up. */
+const HIT_AND_RUN_SPLASH_SEEN_CAP = 64;
+const HIT_AND_RUN_SPLASH_WAIT_MAX_MS = 6000;
+const hitAndRunPending: Record<'live' | 'review', HitAndRunPending> = { live: null, review: null };
+const hitAndRunSplashSeen = new Set<string>();
+let hitAndRunSplashTimer: ReturnType<typeof setTimeout> | null = null;
+let hitAndRunSplashSeq = 0;
+function clearHitAndRunSplash(): void {
+  hitAndRunPending.live = null;
+  hitAndRunPending.review = null;
+  if (hitAndRunSplashTimer) cancelGameTimeout(hitAndRunSplashTimer);
+  hitAndRunSplashTimer = null;
+  state.hitAndRunSplash = null;
+}
+function surfaceHitAndRunSplash(lane: 'live' | 'review', before: HitAndRunBefore | null, reports: readonly Record<string, unknown>[], g: GameJson | null, commandNr: number | null): void {
+  const { nowhere, pending } = hitAndRunStep(before, hitAndRunPending[lane], reports, g);
+  hitAndRunPending[lane] = pending;
+  if (!nowhere || !g || ballCarrierInScoringEndzone(g)) return; // a touchdown ends the turn: the move was never the question
+  const gameId = String((g as { gameId?: unknown }).gameId ?? 'unknown');
+  const key = [gameId, g.half, g.turnDataHome?.turnNr, g.turnDataAway?.turnNr, commandNr ?? 'unknown', nowhere.playerId].join(':');
+  if (hitAndRunSplashSeen.has(key)) return;
+  // A frame passed over (fast-forward, a seek) or drained after the socket closed was never shown: it stays unseen. The
+  // review of a finished game has no socket, and shows it.
+  const silent = (): boolean => playback.catchingUp || (lane === 'live' && !offerTransportAlive)
+    || String((game.value as { gameId?: unknown } | null)?.gameId ?? 'unknown') !== gameId;
+  if (silent()) return;
+  hitAndRunSplashSeen.add(key);
+  while (hitAndRunSplashSeen.size > HIT_AND_RUN_SPLASH_SEEN_CAP) hitAndRunSplashSeen.delete(hitAndRunSplashSeen.values().next().value!);
+  const side: 'home' | 'away' = g.teamAway?.playerArray?.some((p) => p.playerId === nowhere.playerId) ? 'away' : 'home';
+  const text = $t('store.text.nowhereToHitAndRun', { name: playerName(g, nowhere.playerId) || nowhere.playerId });
+  const armedAt = Date.now();
+  let readBeat = false;
+  if (hitAndRunSplashTimer) cancelGameTimeout(hitAndRunSplashTimer); // the newest block's line replaces an older one
+  state.hitAndRunSplash = null;
+  const show = (): void => {
+    hitAndRunSplashTimer = null;
+    if (silent()) return;
+    // The result first: the follow-up, the armour dice still to appear, and the defender's injury pill.
+    const resultPending = pendingFollowup !== null || armourAfterFollow !== null || armourRevealScheduled > 0 || armourPublishPending > 0;
+    const pillMs = pastriesSplashPillWaitMs(nowhere.defenderId);
+    const waitMs = Math.max(opponentBlockChoiceRevealUntil - Date.now(), pillMs, resultPending ? PASTRIES_SPLASH_PILL_POLL_MS : 0);
+    if (resultPending || state.armorDice || state.followupIndicator) readBeat = true;
+    if (waitMs > 0 && Date.now() - armedAt < HIT_AND_RUN_SPLASH_WAIT_MAX_MS) {
+      hitAndRunSplashTimer = scheduleGameTimeout(show, Math.min(waitMs, PASTRIES_SPLASH_PILL_POLL_MS));
+      return;
+    }
+    if (readBeat) { // dice or a follow-up have just landed: one beat to read them
+      readBeat = false;
+      hitAndRunSplashTimer = scheduleGameTimeout(raise, presentationMs(TEAM_CAPTAIN_AFTER_RESULT_MS));
+      return;
+    }
+    raise();
+  };
+  const raise = (): void => {
+    hitAndRunSplashTimer = null;
+    if (silent()) return;
+    state.hitAndRunSplash = { side, text, playerId: nowhere.playerId, seq: ++hitAndRunSplashSeq };
+    hitAndRunSplashTimer = scheduleGameTimeout(() => { state.hitAndRunSplash = null; hitAndRunSplashTimer = null; },
+      Math.max(450, presentationMs(REROLL_SPLASH_HOLD_MS)));
+  };
+  // This frame's follow-up, dice and pill are set up after this call: look once they are.
+  hitAndRunSplashTimer = scheduleGameTimeout(show, 0);
 }
 /** Owner 10-30 (BB2025 Swarming): each `swarmingPlayersRoll` report (kicking team's pass, then the receiving team's)
  *  shows the kick-off-event-styled Swarming splash on every seat, on the kick-off card's channel and dwell: play mode
@@ -6776,10 +6846,13 @@ async function pauseSpectatorView(): Promise<void> {
   let transitionKickRevealKey: string | null = null;
   /** Owner 10-26: the Pastries offer open in the position BEFORE this transition (its closing frame may be a decline). */
   let transitionPastriesBefore: PastriesOffer | null = null;
+  let transitionHitAndRunBefore: HitAndRunBefore | null = null; // owner 12-12
   const transport = new LiveSpectateTransport(history, {
     publish: (position, snap) => {
       const previous = spectatorPublication.position.value?.checkpoint ?? spectatorDisplayedCheckpoint;
       transitionPastriesBefore = !snap && previous ? pastriesOfferOf(previous.model) : null;
+      transitionHitAndRunBefore = !snap && previous ? hitAndRunBefore(previous.model) : null;
+      if (snap || !previous) clearHitAndRunSplash(); // a jump to another position drops an older block's message
       if (snap || !previous) pastriesPendingDecline.review = null; // a seek / snapshot ends a pending decline
       const coordinates = new Map<string, readonly number[] | null>(!snap && previous
         ? previous.model.fieldModel.playerDataArray.map((player) => [player.playerId,
@@ -7664,6 +7737,8 @@ async function pauseSpectatorView(): Promise<void> {
       // Owner 10-09: the fix-up splash is fire-and-forget - the review pipeline does not wait on it.
       surfaceApothecaryFixUps(reports, position.model, commandNr);
       surfacePastriesSplash('review', transitionPastriesBefore, reports, position.model, commandNr); // owner 10-26: fire-and-forget too
+      surfaceHitAndRunSplash('review', transitionHitAndRunBefore, reports, position.model, commandNr); // owner 12-12
+      transitionHitAndRunBefore = null;
       surfaceGettingEvenSplash(reports, position.model, commandNr); // owner g1957941: Getting Even result splash, every seat
       transitionPastriesBefore = null;
       if (sendOffOutcome === null) {
@@ -8108,7 +8183,7 @@ function clearCatchupTransients(): void {
   rerollStageTimers = [];
   if (state.rerollResultPending) state.rerollResultPending = null;
   state.opponentReviewingDice = false; state.opponentChoicePending = null; state.opponentChoicePendingPlayerId = null; state.stallerDetected = null; lastStallerCommandNr = null;
-  clearRerollSplash(); clearTeamCaptainSplash(); clearLonerFailedCue(); clearTentaclesCue(); clearPastriesSplash(); clearGettingEvenSplash(); clearSwarmingSplash(); state.reRollPrompt = null; state.skillChoice = null;
+  clearRerollSplash(); clearTeamCaptainSplash(); clearLonerFailedCue(); clearTentaclesCue(); clearPastriesSplash(); clearGettingEvenSplash(); clearHitAndRunSplash(); clearSwarmingSplash(); state.reRollPrompt = null; state.skillChoice = null;
   for (let i = pregameCineQueue.length - 1; i >= 0; i--) {
     if (pregameCineQueue[i]?.kind === 'prayer') pregameCineQueue.splice(i, 1);
   }
@@ -9577,7 +9652,7 @@ function teardownPassiveSurfacesOnTransportClose(): void {
   state.waitingForMatch = null; // connection ended — drop the waiting modal
   state.onTheBallWaiting = null; state.chargeWaiting = null; state.touchbackWaiting = null; state.kickoffWaiting = null; state.keywordWaiting = null; state.solidDefenceWaiting = null; state.swarmingWaiting = null; state.quickSnapWaiting = null; state.pickMeUpWaiting = null; state.pushWaiting = null; state.reRollWaiting = null; state.useInducementWaiting = null;
   clearSendOffWaiting();
-  clearGettingEvenSplash(); clearSwarmingSplash(); // Sol r1: no toast timer / queued splash outlives the socket
+  clearGettingEvenSplash(); clearHitAndRunSplash(); clearSwarmingSplash(); // Sol r1: no toast timer / queued splash outlives the socket
   swarmingAmountByTeam.clear(); clearPlayerCountLatches(); // Sol r1 P2-2: a latched Swarming amount (or pick count) never outlives the socket
 }
 function resetPresentation(): void {
@@ -10976,6 +11051,7 @@ function applyFrameContents(frame: QueuedFrame) {
   const movementIntentAtFrameStart = state.movementIntent;
   turnoverArmedInFrame = false;
   const dialogAtFrameStart = game.value.dialogParameter as Record<string, unknown> | null | undefined;
+  const hitAndRunAtFrameStart = hitAndRunBefore(game.value); // owner 12-12
   const pastriesOfferAtFrameStart = pastriesOfferOf(game.value); // owner 10-26: the frame that closes it may be a decline
   // The choice frame normally clears the block dialog before presentation can render the selected die.
   // Preserve the passive surface that was visible immediately before this authoritative frame.
@@ -12015,6 +12091,8 @@ function applyFrameContents(frame: QueuedFrame) {
   );
   // Owner 10-26: the Pastries outcome splash (used / declined) - fire-and-forget, every seat.
   surfacePastriesSplash('live', pastriesOfferAtFrameStart, reports, game.value,
+    Number.isFinite(Number((cmd as { commandNr?: unknown }).commandNr)) ? Number((cmd as { commandNr?: unknown }).commandNr) : null);
+  surfaceHitAndRunSplash('live', hitAndRunAtFrameStart, reports, game.value,
     Number.isFinite(Number((cmd as { commandNr?: unknown }).commandNr)) ? Number((cmd as { commandNr?: unknown }).commandNr) : null);
   surfaceGettingEvenSplash(reports, game.value, // owner g1957941: Getting Even result splash, every seat
     Number.isFinite(Number((cmd as { commandNr?: unknown }).commandNr)) ? Number((cmd as { commandNr?: unknown }).commandNr) : null);
@@ -14468,7 +14546,7 @@ function pumpPlayback() {
   if (playback.timer || playback.queue.length === 0) return;
   // Fast-forward join/switch backlog with presentation suppressed so historical holds cannot delay live state.
   if (playback.queue.length > CATCHUP_FRAMES) {
-    if (!playback.catchingUp) { playback.catchingUp = true; setSoundsSuppressed(true); dropDeferredPassiveSkillCard(); clearTeamCaptainSplash(); clearLonerFailedCue(); clearTentaclesCue(); clearPastriesSplash(); clearGettingEvenSplash(); clearSwarmingSplash(); } // Astra 10-20 (P2-3)
+    if (!playback.catchingUp) { playback.catchingUp = true; setSoundsSuppressed(true); dropDeferredPassiveSkillCard(); clearTeamCaptainSplash(); clearLonerFailedCue(); clearTentaclesCue(); clearPastriesSplash(); clearGettingEvenSplash(); clearHitAndRunSplash(); clearSwarmingSplash(); } // Astra 10-20 (P2-3)
     releaseSpectatorBlockCardHold(spectatorBlockCardHold, true); // owner 10-22: catch-up never waits on a walk for the block card
     retireLandingRerollHoldForCatchup(); // Astra round 2: a historical landing-reroll hold never outlives the fast-forward
     playback.timer = scheduleGameTimeout(() => {
@@ -15825,7 +15903,7 @@ function resetPlayback() {
   state.fumblerooskie = null; // #236: report identity never survives a fresh game/reconnect
   prevTimeoutEnforced = false; endTurnInFlight = false; endTurnInFlightTurnKey = null; endTurnInFlightMode = null; ownRegularEndTurnAcked = false; // #14b (TB-1/TB-5): fresh game/reconnect — re-arm timeout truth and never carry an END_TURN ack window across sessions
   visibleCasualtyRollProjection = createCasualtyRollProjection(); visibleInjuryOutcomeProjection = createInjuryOutcomeProjection();
-  apothecaryAutoReturnSeen.clear(); pastriesSplashSeen.clear(); pendingApothecaryFixUps.clear(); pendingApothecaryResult = null; clearApothecaryResult();
+  apothecaryAutoReturnSeen.clear(); pastriesSplashSeen.clear(); hitAndRunSplashSeen.clear(); pendingApothecaryFixUps.clear(); pendingApothecaryResult = null; clearApothecaryResult();
   clearPastriesRollEvidence(); // FFB 3.6.0: the Pastries re-offer boundary counts per game / snapshot
   // #243 + auto-return: fresh game/reconnect — drop captured casualty context and occurrence keys.
   resetEndGameSettle(); // owner 2026-07-08 (queue 1): fresh game — endGame pacing re-arms
@@ -15896,13 +15974,13 @@ function clearCinematics(hardGameBoundary = false) {
   clearApothecaryCardLinger();
   pendingApothecaryResult = null;
   clearApothecaryResult();
-  if (hardGameBoundary) { apothecaryAutoReturnSeen.clear(); pastriesSplashSeen.clear(); pendingApothecaryFixUps.clear(); }
+  if (hardGameBoundary) { apothecaryAutoReturnSeen.clear(); pastriesSplashSeen.clear(); hitAndRunSplashSeen.clear(); pendingApothecaryFixUps.clear(); }
   state.apothecaryAnim = null; state.crowdSurf = null; state.rockThrow = null; state.turnover = null;
   clearInjuryPills(); state.injuryPuff = null;
   clearRockImpactGate();
   state.grabUse = null; // #79: fresh game — drop any stale grab-icon signal
   state.blitzTokens = null; visibleBlitzProjection = null; // #94: fresh game — drop blitz-token capture
-  state.turnStart = null; clearRerollSplash(); clearTeamCaptainSplash(); clearLonerFailedCue(); clearTentaclesCue(); clearPastriesSplash(); clearGettingEvenSplash(); clearSwarmingSplash(); rerollableRollByPlayer.clear(); clearApothecaryFixUps();
+  state.turnStart = null; clearRerollSplash(); clearTeamCaptainSplash(); clearLonerFailedCue(); clearTentaclesCue(); clearPastriesSplash(); clearGettingEvenSplash(); clearHitAndRunSplash(); clearSwarmingSplash(); rerollableRollByPlayer.clear(); clearApothecaryFixUps();
   for (const t of rerollStageTimers) cancelGameTimeout(t); rerollStageTimers = []; rerollRailFloorUntil = 0; // owner 2026-07-08: drop staged fail→reroll beats
   actionDiceShownWaiters.clear();
   state.rerollResultPending = null;
@@ -19988,7 +20066,7 @@ export function installApothecaryTestHarness(
   pendingApothecaryResult = null;
   visibleCasualtyRollProjection = createCasualtyRollProjection();
   visibleInjuryOutcomeProjection = createInjuryOutcomeProjection();
-  apothecaryAutoReturnSeen.clear(); pastriesSplashSeen.clear(); gettingEvenSplashSeen.clear(); clearPastriesRollEvidence();
+  apothecaryAutoReturnSeen.clear(); pastriesSplashSeen.clear(); gettingEvenSplashSeen.clear(); hitAndRunSplashSeen.clear(); clearPastriesRollEvidence();
   playback.catchingUp = false;
   game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
   game.value.turnMode = 'regular';
@@ -20086,7 +20164,7 @@ export function installApothecaryTestHarness(
       automatedApothecaryMemo = null;
       clearApothecaryResult();
       clearRerollSplash();
-      clearTeamCaptainSplash(); clearLonerFailedCue(); clearTentaclesCue(); clearPastriesSplash(); clearGettingEvenSplash(); clearSwarmingSplash();
+      clearTeamCaptainSplash(); clearLonerFailedCue(); clearTentaclesCue(); clearPastriesSplash(); clearGettingEvenSplash(); clearHitAndRunSplash(); clearSwarmingSplash();
       injuryQueue.length = 0; injuryPlaying = false; injuryPresentingSet.clear(); clearInjuryPills(); // owner 10-20
       state.riotousRookiesSplash = priorRiotous;
       state.turnStart = priorTurnStart;
@@ -20109,7 +20187,7 @@ export function installApothecaryTestHarness(
       state.apothecaryAutoReturn = priorAutoReturn;
       visibleCasualtyRollProjection = priorCasualtyRollProjection;
       visibleInjuryOutcomeProjection = priorOriginalOutcomes;
-      apothecaryAutoReturnSeen.clear(); pastriesSplashSeen.clear(); gettingEvenSplashSeen.clear();
+      apothecaryAutoReturnSeen.clear(); pastriesSplashSeen.clear(); gettingEvenSplashSeen.clear(); hitAndRunSplashSeen.clear();
       for (const key of priorAutoReturnSeen) apothecaryAutoReturnSeen.add(key);
       apothecaryAutoReturnSeq = priorAutoReturnSeq;
       playback.catchingUp = priorCatchingUp;
@@ -32028,7 +32106,7 @@ function installReplayBundle(bundle: ReplayBundle, preflighted?: PreflightedRepl
       // caps stacking, so no separate throttle is needed here.
       const muteAtThisSpeed = replay.speed >= 4;
       playback.catchingUp = true;
-      clearTeamCaptainSplash(); clearLonerFailedCue(); clearTentaclesCue(); clearPastriesSplash(); clearGettingEvenSplash(); clearSwarmingSplash(); // Astra 10-20 (P2-3): a seek / fast-forward drops a pending captain splash
+      clearTeamCaptainSplash(); clearLonerFailedCue(); clearTentaclesCue(); clearPastriesSplash(); clearGettingEvenSplash(); clearHitAndRunSplash(); clearSwarmingSplash(); // Astra 10-20 (P2-3): a seek / fast-forward drops a pending captain splash
       if (!wasCatchingUp && muteAtThisSpeed) setSoundsSuppressed(true);
       try {
         if (command.netCommandId === NetCommandId.SERVER_MODEL_SYNC) {
@@ -32092,7 +32170,7 @@ function installReplayBundle(bundle: ReplayBundle, preflighted?: PreflightedRepl
       updateFieldFlip(seed);
       const wasCatchingUp = playback.catchingUp;
       playback.catchingUp = true;
-      clearTeamCaptainSplash(); clearLonerFailedCue(); clearTentaclesCue(); clearPastriesSplash(); clearGettingEvenSplash(); clearSwarmingSplash(); // Astra 10-20 (P2-3)
+      clearTeamCaptainSplash(); clearLonerFailedCue(); clearTentaclesCue(); clearPastriesSplash(); clearGettingEvenSplash(); clearHitAndRunSplash(); clearSwarmingSplash(); // Astra 10-20 (P2-3)
       if (!wasCatchingUp) setSoundsSuppressed(true);
       try {
         commands.forEach((command, index) => {
@@ -34051,7 +34129,7 @@ export const gameStore = {
       state.onTheBallWaiting = null; state.chargeWaiting = null; state.touchbackWaiting = null; state.kickoffWaiting = null; state.keywordWaiting = null; state.solidDefenceWaiting = null; state.swarmingWaiting = null; state.quickSnapWaiting = null; state.pickMeUpWaiting = null; state.pushWaiting = null; state.reRollWaiting = null; state.useInducementWaiting = null;
       retireSpectatorNotices(); // the published HUD value shadows the writes above while the frozen board stands
       clearSendOffWaiting();
-      clearGettingEvenSplash(); clearSwarmingSplash(); // Sol r1: no toast timer / queued splash outlives the socket
+      clearGettingEvenSplash(); clearHitAndRunSplash(); clearSwarmingSplash(); // Sol r1: no toast timer / queued splash outlives the socket
       swarmingAmountByTeam.clear(); clearPlayerCountLatches(); // Sol r1 P2-2: a latched Swarming amount (or pick count) never outlives the socket
       // SERVER_STATUS owns the useful rejection. Its normal code-1000 close is
       // transport cleanup, not a second error and must not overwrite that status.

@@ -3592,6 +3592,7 @@
   "store.text.plannedRunStillWalking": "La course prévue est encore en cours : choisissez à nouveau une fois qu’elle est terminée.",
   "store.text.planCanceledServerSilent": "Plan annulé. Le serveur n’a pas répondu.",
   "store.text.nameLeadsTheWay": "{name} ouvre la voie - relance d’équipe conservée !",
+  "store.text.nowhereToHitAndRun": "{name} n’a nulle part où aller avec Frappe et fuis !",
   "store.text.nameUsesBreakTackle": "{name} utilise Rupture de plaquage !",
   "store.text.nameUsesStab": "{name} utilise Poignard !",
   "store.text.p0CanTFollow": "{p0} ne peut pas suivre — Enraciné",

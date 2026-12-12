@@ -3483,6 +3483,7 @@
   "store.text.plannedRunStillWalking": "计划的跑动仍在进行：结束后再选择。",
   "store.text.planCanceledServerSilent": "规划已取消。服务器没有响应。",
   "store.text.nameLeadsTheWay": "{name} 带头前进 - 保留了球队重掷！",
+  "store.text.nowhereToHitAndRun": "{name} has nowhere to hit and run to!",
   "store.text.nameUsesBreakTackle": "{name} 使用了突破擒抱！",
   "store.text.nameUsesStab": "{name} 使用了戳刺！",
   "store.text.p0CanTFollow": "{p0} 无法跟进 — 已扎根",

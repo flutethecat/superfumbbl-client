@@ -3592,6 +3592,7 @@
   "store.text.plannedRunStillWalking": "Планираното бягане още се изпълнява: изберете отново, когато приключи.",
   "store.text.planCanceledServerSilent": "Планът е отменен. Сървърът не отговори.",
   "store.text.nameLeadsTheWay": "{name} води пътя — отборното презахвърляне е запазено!",
+  "store.text.nowhereToHitAndRun": "{name} няма къде да отиде с „Удар и бягство“!",
   "store.text.nameUsesBreakTackle": "{name} използва Разбиване на захвата!",
   "store.text.nameUsesStab": "{name} използва Намушкване!",
   "store.text.p0CanTFollow": "{p0} не може да последва — вкоренен",

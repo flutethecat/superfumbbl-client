@@ -3592,6 +3592,7 @@
   "store.text.plannedRunStillWalking": "Der geplante Lauf wird noch ausgeführt: Wähle erneut, sobald er endet.",
   "store.text.planCanceledServerSilent": "Plan abgebrochen. Der Server hat nicht geantwortet.",
   "store.text.nameLeadsTheWay": "{name} geht voran – Team-Reroll bleibt erhalten!",
+  "store.text.nowhereToHitAndRun": "{name} hat kein Feld für Treffen und Weglaufen!",
   "store.text.nameUsesBreakTackle": "{name} nutzt Tackle durchbrechen!",
   "store.text.nameUsesStab": "{name} nutzt Erstechen!",
   "store.text.p0CanTFollow": "{p0} kann nicht nachrücken – festgewurzelt",

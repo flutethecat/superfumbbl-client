@@ -3592,6 +3592,7 @@
   "store.text.plannedRunStillWalking": "La corsa pianificata è ancora in corso: scegli di nuovo quando termina.",
   "store.text.planCanceledServerSilent": "Piano annullato. Il server non ha risposto.",
   "store.text.nameLeadsTheWay": "{name} guida la squadra - reroll di squadra mantenuto!",
+  "store.text.nowhereToHitAndRun": "{name} non ha nessuna casella per Colpisci e scappa!",
   "store.text.nameUsesBreakTackle": "{name} usa Rompi placcaggio!",
   "store.text.nameUsesStab": "{name} usa Pugnalata!",
   "store.text.p0CanTFollow": "{p0} non può seguire — Radicato",

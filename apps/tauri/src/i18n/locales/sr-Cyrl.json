@@ -3592,6 +3592,7 @@
   "store.text.plannedRunStillWalking": "Планирано трчање још траје: изаберите поново кад се заврши.",
   "store.text.planCanceledServerSilent": "План је отказан. Сервер није одговорио.",
   "store.text.nameLeadsTheWay": "{name} предводи — тимско поновно бацање је сачувано!",
+  "store.text.nowhereToHitAndRun": "{name} has nowhere to hit and run to!",
   "store.text.nameUsesBreakTackle": "{name} користи Пробијање!",
   "store.text.nameUsesStab": "{name} користи Убод!",
   "store.text.p0CanTFollow": "{p0} не може да следи — укорењен",
