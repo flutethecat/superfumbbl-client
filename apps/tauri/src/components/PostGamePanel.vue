@@ -20,12 +20,20 @@ import { luckChart } from '../game/luckChart';
 import { gameStatRows } from '../game/gameStatRows';
 import type { SkillIconStyle } from '@fumbbl40k/ffb-pitch';
 import {
-  PG_CHART_BASE, PG_CHART_H, PG_CHART_TOP, PG_CHART_W, PG_GAUGE_AREA, PG_GAUGE_CURVE, mvpAwardEntries, mvpCardFor, mvpConcededSides, pgDiceCoverage, pgDiceSide, pgGaugeAria, pgGaugeReading, pgGaugeTitle, pgGaugeX, pgHasMarker, pgOddsSentence, pgPlayerDetail, pgTeamBreaks,
+  PG_CHART_BASE, PG_CHART_H, PG_CHART_TOP, PG_CHART_W, PG_GAUGE_CURVE, mvpAwardEntries, mvpCardFor, mvpConcededSides, pgDiceCoverage, pgDiceSide, pgGaugeAria, pgGaugeReading, pgGaugeTitle, pgGaugeX, pgHasMarker, pgOddsSentence, pgPlayerDetail, pgTeamBreaks,
   pgActionRolls, postGamePublic, type PgLikelihoodRow, type PgMvpCard, type PostGameSnapshot, type Side,
 } from '../game/postGameProjection';
 import { ACTION_ROLL_GROUP_LABEL, actionRollName } from '../game/actionRollNames';
 import { $t, terms } from '../i18n';
 import { rightSideTeam, sideSlots } from '../game/viewSides';
+import CoachStatsPanel from '../views/console/play/CoachStatsPanel.vue';
+import { PAD_FOCUS_PRIORITY, vPadFocus } from '../game/cardFocus';
+import { gameStore } from '../game/store';
+import { coachHistory, ensureCoachHistoryLoaded } from '../game/coachGameHistory';
+import { sanitizeStatsV2 } from '../game/coachGameHistory';
+import { filterByCoach, filterByServer } from '../game/coachStats';
+import { flipStatsV2 } from '../game/statsPanel';
+import { forkFeaturesEnabled } from '../game/forkAccess';
 
 export type MvpRoll = { phase: 'awaiting' | 'cycling' | 'landed' | 'none'; display: string };
 
@@ -88,12 +96,72 @@ watch(postGamePhase, (next, prev) => {
 // fun facts bottom right. A header selector picks whose distributions fill the left column.
 const diceModalOpen = ref(false);
 const diceSide = ref<Side>('home');
-/** Owner 11-05: a third header tab shows BOTH teams side by side - Likelihood on top, distributions below (home blue,
- *  away red). Owner 12-02: the right-side team (pgSlots) is the right column. Fun facts stay in the one-team view. */
-const diceBoth = ref(false);
 const selectedRosterTeam = ref<Side>(props.defaultRosterSide);
+// Owner 12-10 (spec-statistics-panel Q10): the Dice button opens the ONE Statistics panel on This game (you and your
+// opponents side by side); its Team detail opens this pane for one team. The Home / Away / Both switch is gone.
+const statsOpen = ref(false);
+/** the coach's own side; a spectator or a replay reads the home team as "you" */
+const statsMySide = computed<Side>(() => props.localSide ?? 'home');
+const statsThisGame = computed(() => {
+  const block = sanitizeStatsV2(props.snapshot.statsV2);
+  const mine = statsMySide.value === 'home' ? game.value.teamHome : game.value.teamAway;
+  const theirs = statsMySide.value === 'home' ? game.value.teamAway : game.value.teamHome;
+  return { record: block && statsMySide.value === 'away' ? flipStatsV2(block) : block, you: mine.teamName, them: theirs.teamName };
+});
+/** Neon 12-11: the coach who played this game is the game's own coach on that side (a Super FUMBBL game is played as
+ *  the fork coach, not the FUMBBL login), as the history record names him (coachGameRecord) */
+const statsCoach = computed(() => String((statsMySide.value === 'home' ? game.value.teamHome : game.value.teamAway)?.coach ?? '').trim());
+/** the history ranges only for a coach who played this game: their own games (FUMBBL only without fork features) */
+const statsHistory = computed(() => props.localSide != null && props.snapshot.seat === 'play' && !!statsCoach.value);
+// Neon 12-11: a direct launch into a game has not loaded the history yet
+watch(statsOpen, (open) => { if (open && statsHistory.value) void ensureCoachHistoryLoaded(); });
+const statsGames = computed(() => {
+  if (!statsHistory.value) return [];
+  const own = filterByCoach(coachHistory.games, statsCoach.value);
+  return forkFeaturesEnabled() ? own : filterByServer(own, 'fumbbl');
+});
+/** Sol r4: the team detail opens over the Statistics panel and owns the keyboard and the pad while it is up; closing it
+ *  hands focus back to the button that opened it. */
+let detailOpener: 'you' | 'them' | null = null;
+const diceCard = ref<HTMLElement | null>(null);
+function openTeamDetail(which: 'you' | 'them'): void {
+  detailOpener = which;
+  diceSide.value = which === 'you' ? statsMySide.value : statsMySide.value === 'home' ? 'away' : 'home';
+  diceModalOpen.value = true;
+  void nextTick(() => diceCard.value?.querySelector<HTMLElement>('.pg-dice-close')?.focus());
+}
+function closeDiceModal(): void {
+  diceModalOpen.value = false;
+  const opener = detailOpener;
+  detailOpener = null;
+  if (opener && statsOpen.value) void nextTick(() => document.querySelector<HTMLElement>(`[data-detail="${opener}"]`)?.focus());
+}
+function onDiceModalKeydown(event: KeyboardEvent): void {
+  event.stopPropagation(); // the game view behind never takes a key meant for this pane
+  if (event.key === 'Escape') { if (!event.defaultPrevented) { event.preventDefault(); closeDiceModal(); } return; } // a subpane's own Escape closes only it
+  // Sol r5: a Tab a control already routed (the row "i" into its popover's name chips, a subpane's own trap) stays routed
+  if (event.key !== 'Tab' || event.defaultPrevented || !diceCard.value) return;
+  const stops = Array.from(diceCard.value.querySelectorAll<HTMLElement>('button:not(:disabled):not([tabindex="-1"]), [tabindex="0"]'));
+  if (!stops.length) return;
+  const first = stops[0]!, last = stops[stops.length - 1]!;
+  const at = document.activeElement as HTMLElement | null;
+  // Neon r2: the dialog itself holds focus after a click on its plain content: Tab goes in, never out
+  if (event.shiftKey && (at === first || at === diceCard.value || !diceCard.value.contains(at))) { event.preventDefault(); last.focus(); }
+  else if (!event.shiftKey && (at === last || at === diceCard.value || !diceCard.value.contains(at))) { event.preventDefault(); first.focus(); }
+}
+const diceCardPad = { cancel: closeDiceModal, priority: PAD_FOCUS_PRIORITY.confirmation };
+// Sol r5: an open subpane is a pad scope of its own above the detail, so the D-pad stays in it and B closes only it
+const luckPanePad = { cancel: () => closeLuckChart(), priority: PAD_FOCUS_PRIORITY.confirmation + 1 };
+const actionRollsBody = ref<HTMLElement | null>(null);
+/** Sol r6: the rows reach the controller - the body is a pad stop, the right stick scrolls it, LB / RB page it */
+const pageActionRolls = (dir: 1 | -1) => { const b = actionRollsBody.value; if (b) b.scrollTop += dir * Math.max(40, b.clientHeight - 40); };
+const actionRollsPad = { cancel: () => closeActionRolls(), priority: PAD_FOCUS_PRIORITY.confirmation + 1,
+  scroll: () => actionRollsBody.value, keys: { LB: () => pageActionRolls(-1), RB: () => pageActionRolls(1) } };
+/** Sol r5: the coach's own game in the app: the first open in a session backfills from the wire logs, as the coach card does */
+const inShell = typeof window !== 'undefined' && ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
+const statsBackfill = computed(() => (statsHistory.value && inShell ? () => gameStore.state.wireLogFile : null));
 watch(() => props.snapshot.key, () => {
-  postGamePhase.value = 'mvp'; diceModalOpen.value = false; diceSide.value = 'home'; diceBoth.value = false;
+  postGamePhase.value = 'mvp'; diceModalOpen.value = false; statsOpen.value = false; diceSide.value = 'home';
   selectedRosterTeam.value = props.defaultRosterSide;
 });
 watch(() => props.defaultRosterSide, (s) => { selectedRosterTeam.value = s; });
@@ -102,11 +170,11 @@ function onBlockFaceImageError(value: number): void {
   const art = blockDieFaceArt(value);
   if (art?.pack) markBlockDiePackFaceFailed(art.url);
 }
-watch(() => props.showStats, (on) => { if (!on) diceModalOpen.value = false; }); // owner 09-17: the Dice pane closes with the end screen
+watch(() => props.showStats, (on) => { if (!on) { diceModalOpen.value = false; statsOpen.value = false; } }); // owner 09-17: the Dice pane closes with the end screen
 /** Review 11-25: whether the Dice pane is up, so the host can keep a pad scope on the exit bar from acting behind it. */
 const emit = defineEmits<{ diceOpen: [open: boolean] }>();
-watch(() => diceModalOpen.value && props.showStats, (open) => emit('diceOpen', open));
-onBeforeUnmount(() => { if (diceModalOpen.value) emit('diceOpen', false); });
+watch(() => (diceModalOpen.value || statsOpen.value) && props.showStats, (open) => emit('diceOpen', open));
+onBeforeUnmount(() => { if (diceModalOpen.value || statsOpen.value) emit('diceOpen', false); });
 
 /** Owner 09-14: a CONCESSION hands the winner two MVPs and every one shows. Owner 10-12: ONE CARD PER AWARD, not per
  *  player ("display that MVP twice ... no need to dedupe"): a player the server awarded twice gets two identical cards,
@@ -138,10 +206,8 @@ const pgDice = computed(() => ({
 }));
 const pgDiceNote = computed(() => pgDiceCoverage(props.snapshot));
 const pgDiceSelected = computed(() => (diceSide.value === 'home' ? pgDice.value.home : pgDice.value.away));
-/** The columns the pane draws: the selected team, or both (owner 12-02: the right-side team on the right). */
-const diceCols = computed(() => (diceBoth.value
-  ? [pgSlots.value.left, pgSlots.value.right].map((side) => ({ side, data: side === 'home' ? pgDice.value.home : pgDice.value.away }))
-  : [{ side: diceSide.value, data: pgDiceSelected.value }]));
+/** The column the pane draws: one team (owner 12-10: the two teams side by side live in the Statistics panel). */
+const diceCols = computed(() => [{ side: diceSide.value, data: pgDiceSelected.value }]);
 const dedFansMod = (mod: number) => (mod > 0 ? '+' + mod : String(mod));
 
 // Owner 10-10: the numbers behind each Likelihood row moved off the row into a popover on an "i" beside the row title.
@@ -302,7 +368,7 @@ function listenForDiceTipDismiss(on: boolean): void {
   }
 }
 watch(() => diceTip.key !== null, listenForDiceTipDismiss, { flush: 'sync' });
-watch([diceModalOpen, diceSide, diceBoth, () => props.showStats], closeDiceTip);
+watch([diceModalOpen, diceSide, () => props.showStats], closeDiceTip);
 
 // Owner 10-16: the LUCK CHART - a "By turn" button (owner 10-22: on the Luck row, under its label) opens a subpane inside
 // the dice pane plotting each team's net luck per team turn (dashed) and its running average (solid) - game/luckChart.ts.
@@ -315,8 +381,7 @@ const luckChartData = computed(() => {
   const half = Number(game.value.half) || 0;
   return luckChart(props.snapshot.tallies.home ? pgTeamBreaks(props.snapshot.tallies.home) : null, props.snapshot.tallies.away ? pgTeamBreaks(props.snapshot.tallies.away) : null,
     half >= 1 ? { half, turnHome: td('home'), turnAway: td('away') } : null,
-    { home: pg.value.home.coach || game.value.teamHome.teamName, away: pg.value.away.coach || game.value.teamAway.teamName },
-    { home: props.snapshot.tallies.home?.cutShort?.log ?? [], away: props.snapshot.tallies.away?.cutShort?.log ?? [] });
+    { home: pg.value.home.coach || game.value.teamHome.teamName, away: pg.value.away.coach || game.value.teamAway.teamName });
 });
 const luckHoverSlot = computed(() => (luckHover.value == null ? null : luckChartData.value.slots[luckHover.value] ?? null));
 function openLuckChart(): void {
@@ -359,7 +424,7 @@ function onLuckPaneKeydown(event: KeyboardEvent): void {
 function onSubpaneOpenerKeydown(event: KeyboardEvent): void {
   if (event.key === 'Enter' || event.key === ' ') event.stopPropagation();
 }
-watch([diceModalOpen, diceSide, diceBoth, () => props.showStats], () => closeLuckChart(false));
+watch([diceModalOpen, diceSide, () => props.showStats], () => closeLuckChart(false));
 
 // Owner 11-19: the ACTION ROLLS subpane - an "Action rolls" button in the Action dice chart's heading opens, in the Luck
 // chart's place, every action roll kind but dodges (postGameProjection pgActionRolls), one row per kind, for the team(s)
@@ -392,7 +457,7 @@ function onActionRollsKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape') { event.preventDefault(); closeActionRolls(); return; }
   trapSubpaneTab(event, actionRollsPaneEl.value);
 }
-watch([diceModalOpen, diceSide, diceBoth, () => props.showStats], () => closeActionRolls(false));
+watch([diceModalOpen, diceSide, () => props.showStats], () => closeActionRolls(false));
 watch(luckChartOpen, (on) => { if (on) closeActionRolls(false); });
 onBeforeUnmount(() => { closeDiceTip(); listenForDiceTipDismiss(false); });
 
@@ -428,10 +493,11 @@ onBeforeUnmount(() => { closeDiceHelp(); });
 // Sol r2 P1 (input trail): the subpanes that own their keys (luck chart, action rolls, dice help) stop the bug-report
 // trail's keystroke count, via the same shared flag the game view publishes (game/inputTrail.ts).
 // Sol r3 LOW: the main Dice Statistics dialog too.
-watchEffect(() => setGameOverlayOwner('postgame', diceModalOpen.value || luckChartOpen.value || actionRollsOpen.value || diceHelpOpen.value));
+watchEffect(() => setGameOverlayOwner('postgame', statsOpen.value || diceModalOpen.value || luckChartOpen.value || actionRollsOpen.value || diceHelpOpen.value)); // Neon 12-11: the panel too
 onBeforeUnmount(() => setGameOverlayOwner('postgame', false));
 
-defineExpose({ openDice: () => { diceModalOpen.value = true; } });
+// Neon 12-11: the walkthrough's Dice step opens the team detail as its button does (focus in it, Escape closes only it)
+defineExpose({ openDice: () => openTeamDetail('you') });
 </script>
 
 <template>
@@ -487,7 +553,7 @@ defineExpose({ openDice: () => { diceModalOpen.value = true; } });
           <button :data-active="postGamePhase === 'mvp'" @click="postGamePhase = 'mvp'">{{ $t('cards.postGamePanel.mvp') }}</button>
           <button :data-active="postGamePhase === 'stats'" @click="postGamePhase = 'stats'">{{ $t('cards.postGamePanel.statistics') }}</button>
           <button :data-active="postGamePhase === 'roster'" @click="postGamePhase = 'roster'">{{ $t('cards.postGamePanel.roster') }}</button>
-          <button :data-active="diceModalOpen" @click="diceModalOpen = true">{{ $t('cards.postGamePanel.dice') }}</button>
+          <button :data-active="statsOpen || diceModalOpen" data-testid="pg-open-stats" @click="statsOpen = true">{{ $t('cards.postGamePanel.dice') }}</button>
         </nav>
       </header>
 
@@ -586,22 +652,16 @@ defineExpose({ openDice: () => { diceModalOpen.value = true; } });
     <!-- Owner 11-04: the pane takes the selected in-game style wherever the panel shows - in the game view AND in the
          Play / Replay blades' Details popups (their bodies carry the same root class) - so it carries the class itself. -->
     <Teleport to="body">
-      <div v-if="diceModalOpen && showStats" class="pg-dice-modal" :class="lmGameRootClass(settings)" role="dialog" aria-modal="true" :aria-label="$t('cards.postGamePanel.pgDiceModal.diceStatistics')" @click.self="diceModalOpen = false">
-        <div class="pg-dice-card pg-bevel">
+      <div v-if="diceModalOpen && showStats" class="pg-dice-modal" :data-over-stats="statsOpen || undefined" :class="lmGameRootClass(settings)" role="dialog" aria-modal="true" :aria-label="$t('cards.postGamePanel.pgDiceModal.diceStatistics')" @click.self="closeDiceModal">
+        <div ref="diceCard" v-pad-focus="diceCardPad" class="pg-dice-card pg-bevel" tabindex="-1" @keydown="onDiceModalKeydown">
           <header class="pg-dice-head">
             <span class="pg-dice-heading">
               <span class="pg-title pg-title-sub">{{ $t('cards.postGamePanel.pgDiceModal.dice') }}</span>
               <!-- Owner 10-10: a spectated game says what its dice cover - the whole game (replay data imported), or what is missing. -->
               <span v-if="pgDiceNote" class="pg-dice-coverage" :data-coverage="pgDiceNote.kind" role="note">{{ pgDiceNote.text }}</span>
             </span>
-            <!-- Owner 09-17 (r3): a coach selector in the header picks whose distributions fill the left column. -->
-            <div class="pg-dice-switch" role="tablist" :aria-label="$t('cards.postGamePanel.pgDiceModal.diceDistributionCoach')">
-              <button v-for="side in [pgDice[pgSlots.left], pgDice[pgSlots.right]]" :key="side.team" type="button" role="tab" :data-side="side === pgDice.home ? 'home' : 'away'" :aria-selected="!diceBoth && diceSide === (side === pgDice.home ? 'home' : 'away')" @click="diceSide = side === pgDice.home ? 'home' : 'away'; diceBoth = false">
-                <img v-if="side.logo" :src="side.logo" alt="" /><span>{{ side.team }}</span>
-              </button>
-              <!-- Owner 11-05: both teams side by side -->
-              <button type="button" role="tab" data-side="both" :aria-selected="diceBoth" :aria-label="$t('cards.postGamePanel.pgDiceModal.bothTeamsLabel')" @click="diceBoth = true"><span>{{ $t('cards.postGamePanel.pgDiceModal.bothTeams') }}</span></button>
-            </div>
+            <!-- Owner 12-10: one team at a time (the Statistics panel's Team detail picks which); no Home / Away / Both switch. -->
+            <span class="pg-dice-team" data-testid="pg-dice-team" :data-side="diceSide"><img v-if="pgDiceSelected.logo" :src="pgDiceSelected.logo" alt="" /><span>{{ pgDiceSelected.team }}</span></span>
             <span class="pg-dice-actions">
               <!-- Owner 10-15: an "i" in the top-right corner folds out how the expected figures are worked out. -->
               <span class="pg-dice-help">
@@ -611,11 +671,11 @@ defineExpose({ openDice: () => { diceModalOpen.value = true; } });
                   <p v-for="line in DICE_EXPECTED_HELP" :key="line.key" :data-help="line.key">{{ line.text }}</p>
                 </div>
               </span>
-              <button type="button" class="pg-dice-close" :aria-label="$t('cards.postGamePanel.pgDiceModal.closeDiceStatistics')" @click="diceModalOpen = false">✕</button>
+              <button type="button" class="pg-dice-close" :aria-label="$t('cards.postGamePanel.pgDiceModal.closeDiceStatistics')" @click="closeDiceModal">✕</button>
             </span>
           </header>
           <!-- Owner 10-16: the Luck chart subpane (game/luckChart.ts). -->
-          <div v-if="luckChartOpen" ref="luckPaneEl" class="pg-luck-pane" role="dialog" aria-modal="true" :aria-label="$t('cards.postGamePanel.pgDiceModal.luckByTurn')" @keydown="onLuckPaneKeydown">
+          <div v-if="luckChartOpen" ref="luckPaneEl" v-pad-focus="luckPanePad" class="pg-luck-pane" role="dialog" aria-modal="true" :aria-label="$t('cards.postGamePanel.pgDiceModal.luckByTurn')" @keydown="onLuckPaneKeydown">
             <header class="pg-luck-head">
               <b class="pg-luck-title">{{ $t('cards.postGamePanel.pgDiceModal.luckByTurn') }}</b>
               <span class="pg-luck-legend">
@@ -632,10 +692,10 @@ defineExpose({ openDice: () => { diceModalOpen.value = true; } });
                 <line v-for="x in luckChartData.dividers" :key="x" class="pg-luck-divider" :x1="x" :x2="x" :y1="luckChartData.plot.top" :y2="luckChartData.plot.bottom" />
                 <text v-for="slot in luckChartData.slots" :key="`${slot.half}-${slot.slot}`" class="pg-luck-xtick" :x="slot.x" :y="luckChartData.height - 8" text-anchor="middle">{{ slot.label }}</text>
                 <polyline v-for="line in luckChartData.series" :key="line.side + line.kind" class="pg-luck-line" :data-side="line.side" :data-kind="line.kind" :points="line.points" fill="none" />
-                <rect v-for="(slot, i) in luckChartData.slots" :key="`col-${slot.half}-${slot.slot}`" class="pg-luck-col" :data-hover="luckHover === i" tabindex="0"
+                <rect v-for="(slot, i) in luckChartData.slots" :key="`col-${slot.half}-${slot.slot}`" class="pg-luck-col" :data-hover="luckHover === i" tabindex="0" data-pad-focus
                   :x="slot.left" :y="luckChartData.plot.top" :width="slot.width" :height="luckChartData.plot.bottom - luckChartData.plot.top"
                   :aria-label="slot.half === 3 ? $t('cards.postGamePanel.slotOvertime', { turn: slot.label, n: slot.lines.length }) : $t('cards.postGamePanel.slotHalf', { half: slot.half, turn: slot.label, n: slot.lines.length })"
-                  @mouseenter="luckHover = i" @mouseleave="luckHover = null" @focus="luckHover = i" @blur="luckHover = null" />
+                  @mouseenter="luckHover = i" @mouseleave="luckHover = null" @focus="luckHover = i" @blur="luckHover = null" @click="luckHover = i" />
               </svg>
               <p v-if="luckChartData.empty" class="pg-luck-empty">{{ $t('cards.postGamePanel.pgDiceModal.noBreaksYet') }}</p>
               <div v-if="luckHoverSlot" class="pg-luck-tip" role="tooltip">
@@ -647,13 +707,13 @@ defineExpose({ openDice: () => { diceModalOpen.value = true; } });
           </div>
           <!-- Owner 11-19: the Action rolls subpane (postGameProjection pgActionRolls): every action roll kind but dodges, one row
                per kind, "passed / rolls passed · expected x.x" per team shown; Both = home and away side by side. -->
-          <div v-if="actionRollsOpen" ref="actionRollsPaneEl" class="pg-luck-pane pg-arolls-pane" role="dialog" aria-modal="true" :aria-label="$t('coachStats.actionRolls.title')" @keydown="onActionRollsKeydown">
+          <div v-if="actionRollsOpen" ref="actionRollsPaneEl" v-pad-focus="actionRollsPad" class="pg-luck-pane pg-arolls-pane" role="dialog" aria-modal="true" :aria-label="$t('coachStats.actionRolls.title')" @keydown="onActionRollsKeydown">
             <header class="pg-luck-head">
               <b class="pg-luck-title">{{ $t('coachStats.actionRolls.title') }}</b>
               <button type="button" class="pg-luck-close pg-arolls-close" :aria-label="$t('coachStats.actionRolls.close')" @click="closeActionRolls()">✕</button>
             </header>
             <p v-if="actionRolls.empty" class="pg-arolls-empty">{{ $t('cards.postGamePanel.pgDiceModal.noActionRollsYet') }}</p>
-            <div v-else class="pg-arolls-body" tabindex="0" role="region" :aria-label="$t('coachStats.actionRolls.title')">
+            <div v-else ref="actionRollsBody" class="pg-arolls-body" tabindex="0" data-pad-focus role="region" :aria-label="$t('coachStats.actionRolls.title')">
               <table class="pg-arolls-table" :data-cols="actionRolls.sides.length">
                 <thead>
                   <tr>
@@ -689,7 +749,7 @@ defineExpose({ openDice: () => { diceModalOpen.value = true; } });
               </table>
             </div>
           </div>
-          <div class="pg-dice-grid" :data-view="diceBoth ? 'both' : 'side'">
+          <div class="pg-dice-grid" data-view="side">
             <section class="pg-dice-left">
               <h3>{{ $t('cards.postGamePanel.pgDiceModal.diceDistribution') }}</h3>
               <!-- Owner 11-05: one grid row per chart and one cell per team shown, so both teams' charts line up. -->
@@ -698,7 +758,7 @@ defineExpose({ openDice: () => { diceModalOpen.value = true; } });
                 <!-- Sol r1 (owner 11-05 Both view): Dodges by target is its own grid row, so a team without it leaves an
                      empty cell and the Dodge dice charts stay side by side. -->
                 <template v-if="chartRow.key === 'dodge' && diceCols.some((c) => c.data.dodgeTargets)">
-                <div v-for="col in diceCols" :key="'dt-' + col.side" class="pg-dice-col pg-dodge-cell" :data-side="col.side" :role="diceBoth ? 'group' : undefined" :aria-label="diceBoth ? col.data.team : undefined">
+                <div v-for="col in diceCols" :key="'dt-' + col.side" class="pg-dice-col pg-dodge-cell" :data-side="col.side">
                   <template v-for="side in [col.data]" :key="col.side">
                   <div v-if="side.dodgeTargets" class="pg-dice-block pg-dodge-block">
                     <!-- Owner 10-01 (S67): dodges BY TARGET, above the Dodge dice faces. Bottom to top: green = passed without a
@@ -726,7 +786,7 @@ defineExpose({ openDice: () => { diceModalOpen.value = true; } });
                   </template>
                 </div>
                 </template>
-                <div v-for="col in diceCols" :key="col.side" class="pg-dice-col" :data-side="col.side" :role="diceBoth ? 'group' : undefined" :aria-label="diceBoth ? col.data.team : undefined">
+                <div v-for="col in diceCols" :key="col.side" class="pg-dice-col" :data-side="col.side">
                   <template v-for="side in [col.data]" :key="col.side">
                   <div v-for="row in side.charts.slice(ri, ri + 1)" :key="row.key" class="pg-dice-block">
                     <!-- Owner 11-19: the Action dice heading carries the "Action rolls" button (the subpane above); the Armour
@@ -761,7 +821,7 @@ defineExpose({ openDice: () => { diceModalOpen.value = true; } });
                 <h3>{{ $t('cards.postGamePanel.pgDiceModal.likelihood') }}</h3>
                 <div class="pg-dice-cols pg-dice-cols-single" :data-cols="diceCols.length" :style="{ '--pg-like-rows': diceCols[0]!.data.likelihoods.length }">
                   <!-- Sol r3: in Both each column is a named group (the team), so a screen reader knows whose results it reads -->
-                  <div v-for="col in diceCols" :key="col.side" class="pg-dice-col pg-dice-col-single" :data-side="col.side" :role="diceBoth ? 'group' : undefined" :aria-label="diceBoth ? col.data.team : undefined">
+                  <div v-for="col in diceCols" :key="col.side" class="pg-dice-col pg-dice-col-single" :data-side="col.side">
                     <div v-for="side in [col.data]" :key="col.side" class="pg-dice-block">
                       <!-- Owner 10-09: each row measures RESULTS against their fair chance (armour broken, rolls passed, what the
                            block dice offered); a game cached before that reads "not measured". Owner 10-10: the plain numbers
@@ -770,7 +830,7 @@ defineExpose({ openDice: () => { diceModalOpen.value = true; } });
                         <template v-for="g in [pgGaugeReading(row)]" :key="row.key">
                         <span class="pg-dice-gauge-head" :data-chart="row.key === 'luck' && row.like.measured">
                           <span class="pg-dice-gauge-label">{{ row.label }}</span>
-                          <button v-if="!diceBoth" type="button" class="pg-dice-info" :aria-label="$t('cards.postGamePanel.pgDiceModal.labelDetails', { label: row.label })"
+                          <button type="button" class="pg-dice-info" :aria-label="$t('cards.postGamePanel.pgDiceModal.labelDetails', { label: row.label })"
                             :aria-expanded="diceTip.key === row.key" :aria-describedby="diceTip.key === row.key ? diceTipId(row.key) : undefined"
                             :data-open="diceTip.key === row.key" :data-pinned="diceTip.key === row.key && diceTip.pinned"
                             @pointerenter="onDiceInfoEnter(row.key, $event)" @pointerleave="onDiceInfoLeave(row.key)"
@@ -778,13 +838,12 @@ defineExpose({ openDice: () => { diceModalOpen.value = true; } });
                             @click="onDiceInfoClick(row.key, $event)"><span aria-hidden="true">i</span></button>
                           <!-- Owner 10-22: the Luck chart's button sits on the row, under the word "Luck" (it was the last line of the
                                popover). After the "i" in the DOM, so Tab reads the row's title, its details, then "By turn". -->
-                          <button v-if="!diceBoth && row.key === 'luck' && row.like.measured" type="button" class="pg-luck-chart-btn" :aria-label="$t('cards.postGamePanel.pgDiceModal.luckByTurn')" @keydown="onSubpaneOpenerKeydown" @click="openLuckChart">{{ $t('cards.postGamePanel.pgDiceModal.byTurn') }}</button>
+                          <button v-if="row.key === 'luck' && row.like.measured" type="button" class="pg-luck-chart-btn" :aria-label="$t('cards.postGamePanel.pgDiceModal.luckByTurn')" @keydown="onSubpaneOpenerKeydown" @click="openLuckChart">{{ $t('cards.postGamePanel.pgDiceModal.byTurn') }}</button>
                         </span>
                         <!-- Owner 11-05: the percentile rides the marker as a small tag; the "1 in N" sits in a small box in the
                              gauge's top-right corner; each gauge is its own small box; the right-hand column is a word. -->
                         <span class="pg-dice-gauge-box">
                         <svg class="pg-dice-gauge" viewBox="0 0 200 44" role="img" :aria-label="pgGaugeAria(row, g, row.sentence ?? pgOddsSentence(row.like))">
-                          <path v-if="diceBoth" :d="PG_GAUGE_AREA" class="pg-dice-area" />
                           <path :d="PG_GAUGE_CURVE" class="pg-dice-curve" />
                           <line x1="100" y1="6" x2="100" y2="40" class="pg-dice-mean" />
                           <line v-if="pgHasMarker(row.like)" :x1="pgGaugeX(row.like.zShown)" y1="4" :x2="pgGaugeX(row.like.zShown)" y2="42" class="pg-dice-marker" />
@@ -801,7 +860,7 @@ defineExpose({ openDice: () => { diceModalOpen.value = true; } });
                   </div>
                 </div>
               </section>
-              <section v-if="!diceBoth" class="pg-dice-right-bottom">
+              <section class="pg-dice-right-bottom">
                 <h3>{{ $t('cards.postGamePanel.pgDiceModal.funFacts') }}</h3>
                 <div class="pg-dice-cols pg-dice-cols-single">
                   <div v-for="side in [pgDiceSelected]" :key="side.team" class="pg-dice-col pg-dice-col-single" :data-side="diceSide">
@@ -821,7 +880,7 @@ defineExpose({ openDice: () => { diceModalOpen.value = true; } });
         </div>
       </div>
       <!-- Owner 10-10: the open row's numbers. A sibling of the pane (not inside its scrolling block), fixed to the viewport. -->
-      <div v-if="diceModalOpen && showStats && diceTipRow" :id="diceTipId(diceTipRow.key)" ref="diceTipEl" class="skill-tip pg-dice-tip" :class="lmGameRootClass(settings)" role="tooltip"
+      <div v-if="diceModalOpen && showStats && diceTipRow" :id="diceTipId(diceTipRow.key)" ref="diceTipEl" class="skill-tip pg-dice-tip" :class="lmGameRootClass(settings)" role="tooltip" @keydown.stop
         :data-row="diceTipRow.key" :data-below="diceTip.below" :style="{ left: diceTip.left + 'px', top: diceTip.top + 'px', maxHeight: diceTip.maxHeight != null ? diceTip.maxHeight + 'px' : undefined, overflowY: diceTip.maxHeight != null ? 'auto' : undefined }"
         @pointerenter="onDiceTipPointerEnter" @pointerleave="onDiceTipPointerLeave">
         <b class="skill-tip-name">{{ diceTipRow.label }}</b>
@@ -830,6 +889,9 @@ defineExpose({ openDice: () => { diceModalOpen.value = true; } });
         <span v-for="(stat, i) in diceTipRow.stats" :key="i" class="pg-dice-tip-line"><span v-if="stat.label" class="pg-dice-tip-label">{{ stat.label }}: </span><span v-if="stat.parts" class="pg-dice-tip-value"><template v-for="(part, j) in stat.parts" :key="j"><template v-if="typeof part === 'string'">{{ part }}</template><template v-else><button type="button" class="pg-dice-tip-name" :title="pgPlayerDetail(game, part.playerId)" :aria-expanded="diceTipName === `${i}:${j}`" :data-open="diceTipName === `${i}:${j}`" @click.stop="toggleDiceTipName(`${i}:${j}`)" @keydown="onDiceTipChipKeydown">{{ part.name }}</button><span v-if="diceTipName === `${i}:${j}`" class="pg-dice-tip-name-detail"> ({{ pgPlayerDetail(game, part.playerId) }})</span></template></template></span><span v-else class="pg-dice-tip-value">{{ stat.value }}</span></span>
       </div>
     </Teleport>
+    <!-- Owner 12-10: the Statistics panel (This game + the coach's history); its Team detail opens the pane above over it -->
+    <CoachStatsPanel v-if="statsOpen && showStats" :games="statsGames" :name="statsHistory ? statsCoach : ''" :this-game="statsThisGame"
+      initial-range="game" :history="statsHistory" :backfill="statsBackfill" in-game @close="statsOpen = false" @team-detail="openTeamDetail" />
   </div>
 </template>
 
@@ -1228,8 +1290,13 @@ defineExpose({ openDice: () => { diceModalOpen.value = true; } });
 .pg-stat-cell.pg-h { text-align: center; } /* owner 09-17: numbers centred under the crests */
 .pg-stat-cell.pg-a { text-align: center; }
 /* Owner 09-17: the DICE tab */
+/* Owner 12-10: the team detail opens over the Statistics panel (.cs-overlay, z 210) */
+.pg-dice-modal[data-over-stats] { z-index: 215; }
+.pg-dice-team { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; }
+.pg-dice-team img { width: 28px; height: 28px; object-fit: contain; }
 .pg-dice-modal { position: fixed; inset: 0; z-index: 210; display: flex; align-items: center; justify-content: center; padding: 3vh 3vw; background: #05070cc8; backdrop-filter: blur(2px); }
 /* Owner 09-19: the pane fills ~94% x 91% of the viewport and its type scales with it — every size inside is in em off the card's viewport-driven font-size. */
+.pg-dice-card:focus { outline: none; }
 .pg-dice-card { position: relative; width: 94vw; height: 91vh; font-size: clamp(14px, 0.95vw, 24px); display: flex; flex-direction: column; background: var(--ui-surface-2); border: 1px solid var(--ui-border); border-radius: 10px; box-shadow: 0 20px 60px #000c; color: var(--ui-text); overflow: hidden; }
 .pg-dice-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 16px; border-bottom: 1px solid var(--ui-border); }
 .pg-dice-close { border: 1px solid var(--ui-border); background: var(--ui-surface); color: var(--ui-text); border-radius: 6px; width: 1.8em; height: 1.8em; font-size: 1em; cursor: pointer; }
@@ -1260,9 +1327,6 @@ defineExpose({ openDice: () => { diceModalOpen.value = true; } });
 .pg-dice-cols.pg-dice-cols-charts { grid-template-columns: 1fr; gap: 0 1.5em; }
 /* Owner 11-05: the Both view - Likelihood on top, the distributions below (home blue, away red; owner 12-02: the right-side team on the right). */
 
-.pg-dice-grid[data-view='both'] { grid-template-columns: minmax(0, 1fr); grid-template-rows: max-content max-content; overflow-y: auto; } /* Sol r4: one scrolling stack, so the distributions are always reachable below Likelihood on a small window */
-.pg-dice-grid[data-view='both'] > .pg-dice-left, .pg-dice-grid[data-view='both'] > .pg-dice-right, .pg-dice-grid[data-view='both'] .pg-dice-right-top { overflow: visible; min-height: auto; }
-.pg-dice-grid[data-view='both'] > .pg-dice-right { order: -1; display: block; }
 /* Owner 11-12: the Both view's team colouring on every dice panel in every view - each team's panels carry its tint,
    and the distributions column opens with the same 3px team rule as Likelihood (it replaces the first chart's grey divider). */
 .pg-dice-grid .pg-dice-col[data-side='home'] { background: color-mix(in srgb, #3d7cff 9%, transparent); }
@@ -1270,13 +1334,6 @@ defineExpose({ openDice: () => { diceModalOpen.value = true; } });
 .pg-dice-cols-charts[data-cols='1'] > .pg-dice-col:first-child, .pg-dice-cols-charts[data-cols='2'] > .pg-dice-col:nth-child(-n+2) { border-top: 3px solid #3d7cff; }
 .pg-dice-cols-charts[data-cols='1'] > .pg-dice-col[data-side='away']:first-child, .pg-dice-cols-charts[data-cols='2'] > .pg-dice-col[data-side='away']:nth-child(-n+2) { border-top-color: #f2363c; }
 .pg-dice-cols-charts[data-cols='1'] > .pg-dice-col:first-child > .pg-dice-block:first-child, .pg-dice-cols-charts[data-cols='2'] > .pg-dice-col:nth-child(-n+2) > .pg-dice-block:first-child { border-top: 0; }
-.pg-dice-grid[data-view='both'] .pg-dice-gauge { height: clamp(36px, 4.6vh, 80px); }
-.pg-dice-grid[data-view='both'] .pg-dice-gauge-label { font-size: 1.05em; white-space: normal; overflow-wrap: anywhere; }
-.pg-dice-grid[data-view='both'] .pg-dice-col-single .pg-dice-gauge-value b { font-size: clamp(0.85em, 1.1vw, 1.15em); } /* small windows: the half-width columns need smaller words */
-.pg-dice-grid[data-view='both'] .pg-dice-odds { font-size: 0.66em; }
-.pg-dice-grid[data-view='both'] .pg-dice-chart { height: clamp(110px, 17vh, 240px); }
-.pg-dice-area { fill: #3d7cff; opacity: 0.22; stroke: none; }
-.pg-dice-col[data-side='away'] .pg-dice-area { fill: #f2363c; }
 /* Owner 11-05: small text on the gauge - the "1 in N" in the top corner, the percentile tag on the marker */
 .pg-dice-tag { fill: var(--ui-text); font-weight: 700; font-variant-numeric: tabular-nums; paint-order: stroke; stroke: var(--ui-surface-2); stroke-width: 2px; stroke-linejoin: round; }
 .pg-dice-odds, .pg-dice-tag { font-family: var(--font-body, 'Helvetica Neue', Arial, sans-serif); letter-spacing: 0; text-transform: none; }
@@ -1285,11 +1342,6 @@ defineExpose({ openDice: () => { diceModalOpen.value = true; } });
 .pg-dice-gauge-box .pg-dice-gauge { display: block; width: 100%; }
 .pg-dice-odds { position: absolute; top: 3px; right: 4px; padding: 1px 6px; border: 1px solid var(--ui-border); border-radius: 4px; background: var(--ui-surface-2); color: var(--ui-text); font-size: 0.72em; font-weight: 700; line-height: 1.25; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .pg-dice-gauge-row:nth-child(even) { background: color-mix(in srgb, var(--ui-text) 5%, transparent); } /* plain face: the display lettering does not read this small */
-.pg-dice-grid[data-view='both'] .pg-dice-cols-single[data-cols='2'] { grid-template-rows: repeat(var(--pg-like-rows, 7), auto); } /* Sol r2: both teams' rows share one row track each (subgrid), so a wrapped word on one side never shifts the other side's gauges */
-.pg-dice-grid[data-view='both'] .pg-dice-cols-single[data-cols='2'] > .pg-dice-col,
-.pg-dice-grid[data-view='both'] .pg-dice-cols-single[data-cols='2'] > .pg-dice-col > .pg-dice-block { display: grid; grid-row: 1 / -1; grid-template-rows: subgrid; }
-.pg-dice-grid[data-view='both'] .pg-dice-col-single .pg-dice-gauge-row { grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.6fr) minmax(0, 1.3fr); }
-.pg-dice-tag { font-size: 8px; }
 .pg-dice-cols-charts .pg-dice-col { display: flex; flex-direction: column; }
 /* Owner 10-09: five rows, each with its numbers under the gauge - the block may take most of the column, then scrolls; the fun facts keep the rest. */
 .pg-dice-right { min-height: 0; display: grid; grid-template-rows: fit-content(72%) minmax(0, 1fr); gap: 12px; }

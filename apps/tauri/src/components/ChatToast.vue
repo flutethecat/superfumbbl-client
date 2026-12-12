@@ -2,6 +2,10 @@
 import { computed } from 'vue';
 import type { ChatToastRole } from '../game/chatAuthor';
 import ChatEmojiText from './ChatEmojiText.vue';
+import { chatTranslator } from '../game/chatTranslateSession';
+import { chatTranslateLanguageName } from '../game/chatTranslate';
+import { settings } from '../game/settings';
+import { localeRef } from '../i18n/state';
 import { $t } from '../i18n';
 
 const props = withDefaults(defineProps<{
@@ -9,10 +13,14 @@ const props = withDefaults(defineProps<{
   text: string;
   role?: ChatToastRole;
   textSize?: number;
+  /** Owner 12-10 (chat auto-translate): the line's request text, null = not translated. Owner 12-11: once the relay
+   *  answers, the translation is the toast's main text and the original sits below it in italics. */
+  translateText?: string | null;
 }>(), {
   sender: '',
   role: 'neutral',
   textSize: 17,
+  translateText: null,
 });
 
 defineEmits<{ open: [] }>();
@@ -21,9 +29,24 @@ const toastTextSize = computed(() => {
   const value = Number(props.textSize);
   return Number.isFinite(value) ? Math.round(Math.min(28, Math.max(12, value)) * 10) / 10 : 17;
 });
+const translation = computed(() => chatTranslator.get(props.translateText));
+const translatedTitle = computed(() => {
+  const lang = translation.value?.lang;
+  return lang
+    ? $t('chat.translation.fromLanguage', { language: chatTranslateLanguageName(lang, localeRef.value) })
+    : $t('chat.translation.fromUnknown');
+});
+/** Owner 12-11: a small italic "Translated from X" in the toast's top-right corner whenever it shows a translation. */
+const translatedBadge = computed(() => {
+  const lang = translation.value?.lang;
+  return lang
+    ? $t('chat.translation.label', { language: chatTranslateLanguageName(lang, localeRef.value) })
+    : $t('chat.translation.labelUnknown');
+});
 const accessibleLabel = computed(() => {
   const sender = props.sender.trim() || 'Chat';
-  return `${sender}: ${props.text}`;
+  const translated = translation.value?.text; // read aloud first, the original after it
+  return translated ? `${sender} (${translatedBadge.value}): ${translated} (${props.text})` : `${sender}: ${props.text}`;
 });
 </script>
 
@@ -31,8 +54,13 @@ const accessibleLabel = computed(() => {
   <button type="button" class="chat-toast" :class="`chat-toast--${role}`" :data-author-role="role"
     :data-text-size="toastTextSize" :style="{ '--chat-toast-text-size': `${toastTextSize}px` }"
     :aria-label="accessibleLabel" :title="$t('hud.chatToast.openChat')" @click="$emit('open')">
-    <span class="chat-toast-sender">{{ sender || $t('hud.chatToast.chat') }}</span>
-    <span class="chat-toast-text"><ChatEmojiText :text="text" /></span>
+    <span v-if="translation" class="chat-toast-head"><span class="chat-toast-sender">{{ sender || $t('hud.chatToast.chat') }}</span><span class="chat-toast-badge" data-chat-translation-badge aria-hidden="true">{{ translatedBadge }}</span></span>
+    <span v-else class="chat-toast-sender">{{ sender || $t('hud.chatToast.chat') }}</span>
+    <template v-if="translation">
+      <span class="chat-toast-text" data-chat-translation :lang="settings.chatTranslateTarget || undefined" :title="translatedTitle">{{ translation.text }}</span>
+      <span class="chat-toast-original" data-chat-original :lang="translation.lang || undefined"><ChatEmojiText :text="text" /></span>
+    </template>
+    <span v-else class="chat-toast-text"><ChatEmojiText :text="text" /></span>
   </button>
 </template>
 
@@ -146,4 +174,43 @@ button.chat-toast[data-author-role][data-author-role] {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
 }
+/* owner 12-11: the "Translated from X" note, top right on the sender line */
+.chat-toast-head {
+  display: flex;
+  align-self: stretch; /* the toast is a column flex box; a button may not stretch its rows (Neon r8) */
+  width: 100%;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.8em;
+}
+.chat-toast-head .chat-toast-sender { flex: 1 1 auto; min-width: 0; }
+.chat-toast-badge {
+  flex: 0 0 auto; /* the name gives way first; the note wraps only past 55% (Neon r8) */
+  max-width: 55%;
+  font-size: max(var(--ui-min-text-size, 12px), 0.7em);
+  font-style: italic;
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 1.3;
+  text-align: right; /* full strength: small italic text needs the toast's full contrast (Sol r14) */
+  text-shadow: none;
+  overflow-wrap: anywhere;
+}
+/* owner 12-11: a translated toast shows the original below the translation, in italics, muted */
+.chat-toast-original {
+  display: -webkit-box;
+  overflow: hidden;
+  margin-top: 0.2em;
+  font-style: italic;
+  opacity: 0.7;
+  font-size: max(var(--ui-min-text-size, 12px), 0.9em);
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+:global(html.sf-high-contrast .chat-toast-original) { opacity: 1; }
+/* emoji stay upright in the italic original (Neon r5) */
+.chat-toast-original :deep(.chat-emoji) { font-style: normal; }
 </style>

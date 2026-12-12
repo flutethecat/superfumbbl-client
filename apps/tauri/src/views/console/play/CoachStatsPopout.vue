@@ -16,11 +16,12 @@ import { lmRootClass } from '../../../game/lmTheme';
 import { motionReduced } from '../../../game/accessibilityModes';
 import { PAD_FOCUS_PRIORITY, padFocusedControl, vPadFocus } from '../../../game/cardFocus';
 
-const props = defineProps<{ title: string; closeLabel: string; testid: string }>();
+const props = defineProps<{ title: string; closeLabel: string; testid: string; /** Neon 12-11: as its panel: the game style in a game */ inGame?: boolean }>();
 const emit = defineEmits<{ close: [] }>();
 
-const modern = computed(() => settings.uiStyle === 'modern');
-const lmClass = computed(() => lmRootClass(settings.uiStyle));
+const styleNow = computed(() => (props.inGame ? settings.uiGameStyle : settings.uiStyle));
+const modern = computed(() => styleNow.value === 'modern');
+const lmClass = computed(() => lmRootClass(styleNow.value));
 const reduced = computed(() => motionReduced());
 const root = ref<HTMLElement | null>(null);
 const body = ref<HTMLElement | null>(null);
@@ -29,14 +30,16 @@ const titleId = computed(() => `${props.testid}-title`);
 
 function close(): void { emit('close'); }
 function onKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); return; }
+  event.stopPropagation(); // Sol r5: a modal - the game view behind never takes its keys (Enter would open chat)
+  if (event.key === 'Escape') { event.preventDefault(); close(); return; }
   if (event.key !== 'Tab' || !root.value) return;
   const stops = Array.from(root.value.querySelectorAll<HTMLElement>('button:not(:disabled), [tabindex="0"]'));
   if (!stops.length) return;
   const first = stops[0]!, last = stops[stops.length - 1]!;
   const at = document.activeElement as HTMLElement | null;
-  if (event.shiftKey && (at === first || !root.value.contains(at))) { event.preventDefault(); last.focus(); }
-  else if (!event.shiftKey && (at === last || !root.value.contains(at))) { event.preventDefault(); first.focus(); }
+  // Neon r2: the dialog itself holds focus after a click on its plain content: Tab goes in, never out
+  if (event.shiftKey && (at === first || at === root.value || !root.value.contains(at))) { event.preventDefault(); last.focus(); }
+  else if (!event.shiftKey && (at === last || at === root.value || !root.value.contains(at))) { event.preventDefault(); first.focus(); }
 }
 onMounted(() => { void nextTick(() => closeBtn.value?.focus()); });
 
@@ -65,7 +68,7 @@ const padOptions = computed(() => ({
 <template>
   <Teleport to="body">
     <div class="cs-overlay csp-overlay" :class="lmClass" :data-motion="reduced ? 'reduced' : 'full'" @click.self="close">
-      <section ref="root" v-pad-focus="padOptions" data-no-window-x class="csp-panel" :class="{ 'lm-panel': modern }" role="dialog" aria-modal="true"
+      <section ref="root" v-pad-focus="padOptions" data-no-window-x class="csp-panel" tabindex="-1" :class="{ 'lm-panel': modern }" role="dialog" aria-modal="true"
         :aria-labelledby="titleId" :data-testid="testid" @keydown="onKeydown">
         <header class="csp-head" :class="{ 'hm-band': modern }">
           <h2 :id="titleId">{{ title }}</h2>
@@ -78,6 +81,7 @@ const padOptions = computed(() => ({
 </template>
 
 <style scoped>
+.csp-panel:focus { outline: none; }
 /* Owner 11-04: the panel's larger scale (CoachStatsPanel: type +20%, 1.2rem), a little narrower than the panel under it;
    at 1280 x 720 it is 1178 x 634 with its body scrolling inside. */
 .csp-overlay { position: fixed; inset: 0; z-index: 215; display: flex; align-items: center; justify-content: center; padding: 3vh 16px; background: #05070c99; }

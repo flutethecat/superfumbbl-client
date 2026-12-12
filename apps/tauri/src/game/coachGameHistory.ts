@@ -13,7 +13,7 @@
  * Storage: `coach-history.json` in the app data directory (src-tauri/src/coach_history.rs). Every append is ONE locked
  * read -> dedupe -> merge -> cap -> atomic write in the shell, so two windows never lose each other's games. In the web
  * preview / dev, or with a shell that predates these commands, localStorage stands in with one key per game (a write
- * never replaces another window's games). Capped to the latest 200 games; a version field. A corrupt store is quarantined before anything
+ * never replaces another window's games). Capped to the latest COACH_HISTORY_CAP (1,000) games; a version field. A corrupt store is quarantined before anything
  * replaces it; storage that cannot be read keeps the session's games in memory only. Never a throw, never a wait on the
  * end screen.
  *
@@ -28,14 +28,17 @@
 import { reactive } from 'vue';
 import type { GameJson } from '@fumbbl40k/ffb-protocol';
 import type { DiceTally } from './diceStats';
-import type { Likelihood } from './diceLuck';
+import type { Likelihood, LuckBucket } from './diceLuck';
 import { teamStatTotals } from './gameStatRows';
 import { coachNameKey } from './fumbblCoachProfile';
 import { STORED_KIND_MAX_COUNT, validKinds } from './diceLuck';
 import { pgLikelihoodRows } from './postGameProjection';
+import { DODGE_BANDS, KNOCKDOWN_CAUSES, MISSING_CAUSES, STATS_V2_VERSION } from './statsV2';
+import type { StatsV2Record } from './statsFold';
 
 export const COACH_HISTORY_VERSION = 1;
-export const COACH_HISTORY_CAP = 200;
+/** Owner 12-10 (spec-statistics-panel Q15): 1,000 games (a record with statsV2 is a few KB). */
+export const COACH_HISTORY_CAP = 1000;
 /** The localStorage fallback (web / dev, or an older shell without the history commands): one key per game, this
  *  prefix + `<serverId>|<gameId>`. */
 export const COACH_HISTORY_KEY_PREFIX = 'superFumbbl.coachHistory.v1.';
@@ -96,6 +99,10 @@ export interface CoachGameRecord {
   luck: Record<CoachLuckKey, CoachLuckFigure>;
   /** The Armour row's counters: the team's armour rolls against the opponent, broken, and the fair expectation. */
   armourBreaks: { actual: number; rolls: number; expected: number } | null;
+  /** Owner 12-10 (Statistics panel): OPTIONAL - the per-game statistics from the one fold (statsFold.ts), versioned.
+   *  Records written before it (or whose game could not be folded) have none: those parts read "not recorded" until a
+   *  wire-log backfill or a replay sync adds it. */
+  statsV2?: StatsV2Record;
 }
 
 /** One roll kind's luck bucket as stored: the measured trials (n, x6 in sixths, the fair-distribution kinds), the rolls
@@ -241,7 +248,9 @@ const isActionKind = (v: unknown): boolean => isObj(v) && isNum(v.n) && isNum(v.
 export function sanitizeCoachRecord(r: CoachGameRecord): CoachGameRecord {
   const raw = r as unknown as Record<string, unknown>;
   const out: Record<string, unknown> = { ...raw };
-  delete out.stats; delete out.actionKinds; delete out.opponentCr; delete out.koRecovery; delete out.synced;
+  delete out.stats; delete out.actionKinds; delete out.opponentCr; delete out.koRecovery; delete out.synced; delete out.statsV2;
+  const statsV2 = sanitizeStatsV2(raw.statsV2);
+  if (statsV2) out.statsV2 = statsV2;
   if (raw.synced === 'details' || raw.synced === 'replay') out.synced = raw.synced;
   if (isObj(raw.koRecovery)) {
     const ko = Object.fromEntries(Object.entries(raw.koRecovery).filter(([side, k]) => (side === 'for' || side === 'against') && isActionKind(k)));
@@ -258,6 +267,75 @@ export function sanitizeCoachRecord(r: CoachGameRecord): CoachGameRecord {
   if (isNum(raw.opponentCr)) out.opponentCr = raw.opponentCr;
   return out as unknown as CoachGameRecord;
 }
+
+/** Owner 12-10: a stored statsV2 block as the fold writes it (version, both sides' buckets, the turn rows), REBUILT from
+ *  its known fields (Sol r1 #10): counts are whole numbers in range, buckets as the writer makes them, and nothing
+ *  else is kept. Null = not a valid block: it is dropped from the record; the record itself stays. */
+const STATS_V2_MAX_COUNT = 100_000;
+const v2Count = (v: unknown): number | null => (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= STATS_V2_MAX_COUNT ? v : null);
+class Invalid extends Error {}
+const need = <T>(v: T | null | undefined): T => { if (v == null) throw new Invalid(); return v; };
+function cleanCounter(v: unknown): Record<string, number> {
+  if (v === undefined) return {};
+  if (!isObj(v) || Object.keys(v).length > 16) throw new Invalid();
+  // display counters: counts and expected values ("5.8 expected"), so any finite amount in range
+  return Object.fromEntries(Object.entries(v).map(([k, x]) => {
+    if (k.length > 32 || !isNum(x) || x < 0 || x > STATS_V2_MAX_COUNT) throw new Invalid();
+    return [k, x];
+  }));
+}
+/** `signed`: a score that can go below zero (Sol r5: the Block row scores a skull -6), bounded by 6 per trial either way */
+function cleanBucket(v: unknown, signed = false): LuckBucket {
+  if (!isObj(v) || !validKinds(v.kinds, STORED_KIND_MAX_COUNT)) throw new Invalid();
+  const kinds = { ...(v.kinds as Record<string, number>) };
+  const n = need(v2Count(v.n));
+  if (Object.values(kinds).reduce((a, c) => a + c, 0) !== n) throw new Invalid();
+  const x6 = signed ? (Number.isInteger(v.x6) && Math.abs(v.x6 as number) <= 6 * n ? (v.x6 as number) : null) : v2Count(v.x6);
+  return { n, x6: need(x6), unmeasured: need(v2Count(v.unmeasured)), kinds, c: cleanCounter(v.c) };
+}
+const cleanCounts = <K extends string>(v: unknown, keys: readonly K[]): Record<K, number> => {
+  if (!isObj(v)) throw new Invalid();
+  return Object.fromEntries(keys.map((k) => [k, need(v2Count(v[k]))])) as Record<K, number>;
+};
+const cleanList = (v: unknown, length: number): number[] => { if (!Array.isArray(v) || v.length !== length) throw new Invalid(); return v.map((x) => need(v2Count(x))); };
+const cleanPair = (v: unknown): [number, number] => cleanList(v, 2) as [number, number];
+const luck = (x: unknown): number => { if (!isNum(x) || Math.abs(x) > 1_000) throw new Invalid(); return x; };
+const cleanRollRow = (v: unknown) => { if (!isObj(v)) throw new Invalid(); return { b: cleanBucket(v.b), rr: need(v2Count(v.rr)) }; };
+function cleanSide(v: unknown): StatsV2Record['sides'][number] {
+  if (!isObj(v) || !isObj(v.dodge)) throw new Invalid();
+  const dodge = v.dodge;
+  return {
+    dodge: Object.fromEntries(DODGE_BANDS.map((b) => [b, cleanRollRow(dodge[b])])) as StatsV2Record['sides'][number]['dodge'],
+    rush: cleanRollRow(v.rush), blockKd: cleanBucket(v.blockKd), blockBad: cleanBucket(v.blockBad), armour: cleanBucket(v.armour),
+    ko: cleanBucket(v.ko), cas: cleanBucket(v.cas),
+    // optional (Sol r4): absent on records kept before them
+    ...(v.block !== undefined ? { block: cleanBucket(v.block, true) } : {}), ...(v.injury !== undefined ? { injury: cleanBucket(v.injury, true) } : {}),
+    blocksGiven: need(v2Count(v.blocksGiven)), blocksReceived: need(v2Count(v.blocksReceived)),
+    knockdowns: cleanCounts(v.knockdowns, KNOCKDOWN_CAUSES), injured: cleanCounts(v.injured, ['stun', 'ko', 'cas'] as const),
+    missing: cleanCounts(v.missing, MISSING_CAUSES),
+    pitch: cleanList(v.pitch, 12), injuryRaw: cleanList(v.injuryRaw, 13),
+    turns: need(v2Count(v.turns)), shortTurns: need(v2Count(v.shortTurns)), down2Turns: need(v2Count(v.down2Turns)),
+  };
+}
+function cleanTurn(v: unknown): StatsV2Record['turns'][number] {
+  if (!isObj(v) || (v.s !== 0 && v.s !== 1) || typeof v.to !== 'boolean' || !Array.isArray(v.lk) || v.lk.length !== 2) throw new Invalid();
+  return { h: need(v2Count(v.h)), t: need(v2Count(v.t)), s: v.s, on: cleanPair(v.on), blk: cleanPair(v.blk), kd: cleanPair(v.kd),
+    ko: cleanPair(v.ko), cas: cleanPair(v.cas), to: v.to, lk: [luck(v.lk[0]), luck(v.lk[1])] };
+}
+export function sanitizeStatsV2(v: unknown): StatsV2Record | null {
+  try {
+    if (!isObj(v) || v.v !== STATS_V2_VERSION || (v.source !== 'live' && v.source !== 'wire' && v.source !== 'replay') || typeof v.complete !== 'boolean') return null;
+    if (!Array.isArray(v.sides) || v.sides.length !== 2 || !Array.isArray(v.turns) || v.turns.length > 200 || !isObj(v.toss)) return null;
+    const { won, receive } = v.toss;
+    if ((won !== null && won !== 0 && won !== 1) || (receive !== null && typeof receive !== 'boolean')) return null;
+    return { v: STATS_V2_VERSION, source: v.source, complete: v.complete, sides: [cleanSide(v.sides[0]), cleanSide(v.sides[1])],
+      turns: v.turns.map(cleanTurn), toss: { won, receive }, kickoffs: need(v2Count(v.kickoffs)), received: cleanPair(v.received) };
+  } catch (error) {
+    if (error instanceof Invalid) return null;
+    throw error;
+  }
+}
+export function isStatsV2Record(v: unknown): v is StatsV2Record { return sanitizeStatsV2(v) != null; }
 
 /** The text as a history: its valid records and how many it holds that are not; null = not a history at all. */
 export function readCoachHistory(raw: string): { games: CoachGameRecord[]; invalid: number } | null {
@@ -313,7 +391,15 @@ export interface CoachHistoryBackend {
   /** Sol r1 P3: sets ONLY `opponentCr` on the stored record of (serverId, gameId) when that record exists, names this
    *  opponent and has none yet; nothing else changes. Resolves whether it patched. */
   patchOpponentCr?(found: CoachOpponentCr): Promise<boolean>;
+  /** Owner 12-10: sets `statsV2` on the stored records of (serverId, gameId) whose coach is the patch's - only where
+   *  none is held, or always with `replace`. Resolves the history text after it (null = this store cannot patch). */
+  patchStatsV2?(patches: readonly CoachStatsV2Patch[], replace: boolean): Promise<{ written: number; text: string } | null>;
+  /** Sol r2 #8: how many games this store keeps (a shell from before 12-10 still keeps 200). Absent = COACH_HISTORY_CAP. */
+  cap?(): Promise<number>;
 }
+
+/** Owner 12-10: one game's statsV2 block from a wire-log backfill, for the record of that server, game and coach. */
+export interface CoachStatsV2Patch { serverId: string; gameId: string; coach: string; statsV2: StatsV2Record }
 
 export type CoachHistoryStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>;
 
@@ -321,7 +407,7 @@ export type CoachHistoryStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeI
  * The web / dev fallback, and the store of an app patch on a shell without the history commands: ONE localStorage key
  * per game (Sol r2 P1), `superFumbbl.coachHistory.v1.<serverId>|<gameId>` holding that record's JSON. Writing a game
  * sets only its own key, so two windows can never overwrite each other's games; reading scans the prefix. The cap
- * removes the oldest VALID keys beyond 200 (a race there can only drop old games). A key that does not hold a valid
+ * removes the oldest VALID keys beyond COACH_HISTORY_CAP (a race there can only drop old games). A key that does not hold a valid
  * record is left exactly where it is and skipped: it never hides or blocks the valid ones (Sol r2 P3).
  */
 export function localStorageCoachHistoryBackend(storage: CoachHistoryStorage | null = typeof localStorage !== 'undefined' ? localStorage : null): CoachHistoryBackend & {
@@ -381,6 +467,25 @@ export function localStorageCoachHistoryBackend(storage: CoachHistoryStorage | n
         return true;
       } catch (error) { throw new CoachHistoryUnavailable(`write failed: ${String(error)}`); }
     },
+    async patchStatsV2(patches, replace) {
+      const s = need();
+      let written = 0;
+      try {
+        for (const patch of patches) {
+          const key = COACH_HISTORY_KEY_PREFIX + historyKey(patch);
+          let value: unknown = null;
+          try { value = JSON.parse(s.getItem(key) ?? 'null'); } catch { continue; }
+          if (!isCoachGameRecord(value) || coachNameKey(value.coach) !== coachNameKey(patch.coach)) continue;
+          // Sol r2 #7 / #5: a block that is not valid counts as none (it can be repaired); a complete block is never
+          // replaced by a partial one
+          const held = sanitizeStatsV2((value as { statsV2?: unknown }).statsV2);
+          if (held && (!replace || (held.complete && !patch.statsV2.complete))) continue;
+          s.setItem(key, JSON.stringify({ ...(value as object), statsV2: patch.statsV2 }));
+          written += 1;
+        }
+      } catch (error) { throw new CoachHistoryUnavailable(`write failed: ${String(error)}`); }
+      return { written, text: historyText(scan().map((e) => e.record)) };
+    },
     entries() { try { return scan(); } catch { return null; } },
     remove(keys) { for (const key of keys) storage?.removeItem(key); },
   };
@@ -407,6 +512,7 @@ const isShellHistoryError = (error: unknown): boolean => String((error as { mess
  */
 export function shellCoachHistoryBackend(fallback: ReturnType<typeof localStorageCoachHistoryBackend> = localStorageCoachHistoryBackend()): CoachHistoryBackend {
   let olderShell = false;
+  let shellCap: Promise<number> | null = null;
   const viaShell = async <T>(run: () => Promise<T>, onFallback: () => Promise<T>): Promise<T> => {
     if (olderShell) return onFallback();
     try { return await run(); } catch (error) {
@@ -442,6 +548,23 @@ export function shellCoachHistoryBackend(fallback: ReturnType<typeof localStorag
     append: (records) => viaShell(() => shellAppend(records), () => fallback.append(records)),
     // Sol r1 P3: the shell's locked patch; a shell from before the command patches nothing on disk (the session copy
     // still shows the CR) and never counts as "no history commands" for load / append
+    // owner 12-10: a shell from before the command cannot patch (null): the backfill then says it needs an update
+    patchStatsV2: async (patches, replace) => {
+      if (olderShell) return fallback.patchStatsV2!(patches, replace);
+      try {
+        return await invokeShell<{ written: number; text: string }>('coach_history_patch_stats_v2', { patches: JSON.stringify(patches), replace });
+      } catch (error) {
+        if (isShellHistoryError(error)) throw new CoachHistoryUnavailable(String((error as { message?: unknown })?.message ?? error));
+        return null;
+      }
+    },
+    // a shell that has the 12-10 patch command keeps COACH_HISTORY_CAP; one without it keeps the 200 it was built with
+    cap: () => {
+      if (olderShell) return Promise.resolve(COACH_HISTORY_CAP);
+      shellCap ??= invokeShell('coach_history_patch_stats_v2', { patches: '[]', replace: false })
+        .then(() => COACH_HISTORY_CAP, (error) => (isShellHistoryError(error) ? COACH_HISTORY_CAP : PRE_STATS_SHELL_CAP));
+      return shellCap;
+    },
     patchOpponentCr: async (found) => {
       if (olderShell) return (await fallback.patchOpponentCr?.(found)) === true;
       try {
@@ -452,6 +575,13 @@ export function shellCoachHistoryBackend(fallback: ReturnType<typeof localStorag
       }
     },
   };
+}
+
+/** The history cap of a shell built before 12-10 (coach_history.rs COACH_HISTORY_CAP then). */
+export const PRE_STATS_SHELL_CAP = 200;
+/** Sol r2 #8: how many games the history store this session writes to keeps. */
+export function coachHistoryCap(): Promise<number> {
+  return store().cap?.().catch(() => PRE_STATS_SHELL_CAP) ?? Promise.resolve(COACH_HISTORY_CAP);
 }
 
 const inTauri = (): boolean => typeof window !== 'undefined' && ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
@@ -571,4 +701,28 @@ export function appendCoachGameOutcome(record: CoachGameRecord): Promise<CoachAp
  *  the store unavailable the game is still shown this session (memory only). The live end-of-game path's API. */
 export function appendCoachGame(record: CoachGameRecord): Promise<boolean> {
   return appendCoachGameOutcome(record).then((outcome) => outcome === 'written');
+}
+
+/**
+ * Owner 12-10 (Statistics panel backfill): sets the statsV2 block of games the history already holds, through the
+ * store's own locked patch, then shows the stored history. Every block is checked first (a malformed one is not sent).
+ * Resolves how many records changed, or null when the store cannot patch (an older shell, no persistence).
+ */
+export function patchCoachStatsV2(patches: readonly CoachStatsV2Patch[], replace = false): Promise<number | null> {
+  const valid = patches.flatMap((p) => {
+    const statsV2 = sanitizeStatsV2(p.statsV2);
+    return statsV2 && isStr(p.serverId) && isStr(p.gameId) && isStr(p.coach) ? [{ ...p, statsV2 }] : [];
+  });
+  if (!valid.length) return Promise.resolve(0);
+  return ensureCoachHistoryLoaded().then(() => (chain = chain.then(async () => {
+    if (!coachHistory.persisting) return null;
+    const patch = store().patchStatsV2;
+    if (!patch) return null;
+    try {
+      const result = await patch(valid, replace);
+      if (!result) return null;
+      showStored(result.text);
+      return result.written;
+    } catch (error) { goMemoryOnly(error); return null; }
+  })) as Promise<number | null>);
 }

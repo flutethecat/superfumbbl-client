@@ -127,6 +127,16 @@
 .sf-lm.cs-overlay .cs-filter-btn[aria-pressed="true"] { color: var(--ui-text-on-primary); background: var(--ui-primary); border-color: var(--ui-primary); }
 .sf-lm.cs-overlay :is(.cs-empty, .cs-foot) { color: var(--ui-muted); }
 .sf-lm.cs-overlay .cs-foot { border-top: 2px solid var(--sf-panel-line); }
+/* Owner 12-10: the Statistics panel's pane tabs, filters and sections (StatsSections.vue) in the Modern style */
+.sf-lm.cs-overlay .cs-tabs { border-bottom: 2px solid var(--sf-panel-line); }
+.sf-lm.cs-overlay .cs-tab { font: 13px/1.2 var(--sf-band-font); text-transform: uppercase; letter-spacing: .1em; color: var(--ui-muted); }
+.sf-lm.cs-overlay .cs-tab[aria-selected="true"] { color: var(--ui-heading); border-bottom-color: var(--ui-primary); }
+.sf-lm.cs-overlay .cs-select select { border: 1px solid var(--sf-panel-line); color: var(--ui-text); background: var(--ui-surface-1, var(--ui-surface-2)); }
+.sf-lm.cs-overlay .cs-coverage { color: var(--ui-muted); opacity: 1; }
+.sf-lm.cs-overlay .ss-section h3 { font: 18px/1.15 var(--sf-band-title-font); color: var(--ui-heading); }
+.sf-lm.cs-overlay .ss-series-btn[aria-pressed="true"] { color: var(--ui-text-on-primary); background: var(--ui-primary); border-color: var(--ui-primary); }
+.sf-lm.cs-overlay .ss-tile, .sf-lm.cs-overlay .ss-link { border-color: var(--sf-panel-line); background: var(--ui-surface-1, transparent); }
+.sf-lm.cs-overlay .ss-tile-label { font: 11px/1.4 var(--sf-band-font); letter-spacing: .12em; color: var(--ui-muted); opacity: 1; }
 
 /* ---- the Details popup inside a Modern blade: the blade's own popup (scoped .details-*) in panel dress */
 .sf-lm .details-card.lm-panel { color: var(--ui-text); background: linear-gradient(var(--sf-panel-top), var(--sf-panel-bottom)), var(--ui-surface); border: 2px solid var(--sf-panel-line); border-radius: 2px; }

@@ -34,8 +34,23 @@
  * Owner 11-12: the footer's "Sync FUMBBL games" button (game/coachStatsSync.ts) adds the logged-in coach's last 30
  * FUMBBL games to the history, on a press only, once a day per coach, with "Syncing 7 of 30" progress and a Cancel.
  * Shown only on Official FUMBBL and only when this panel shows the logged-in coach. It is the panel's only request.
+ *
+ * Owner 12-10 (spec-statistics-panel-2026-12-10, Q1-Q15): this is now the ONE Statistics panel ("Coach statistics").
+ * The end-of-game Dice button opens it on This game; the coach card opens it on Last 10. A range selector (This game /
+ * Last 10 / Last 25 / All) and filters (your team, your race, opponent race) head three panes: Statistics (you and your
+ * opponents side by side: tiles, the luck chain, dice luck, game flow, kick-off, by turn, actions - StatsSections.vue),
+ * Team detail (one team at a time: the end-of-game dice view for This game, the dice luck windows over the history)
+ * and Coach record (races, matchups, opponent coaches, per game). The Action rolls pop-out is now the Actions section.
+ * The first open in a session backfills statistics from the wire logs this client wrote, with a progress line, and the
+ * footer's "Rebuild from logs" runs it again (game/statsBackfill.ts).
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import StatsSections from './StatsSections.vue';
+import {
+  filterChoices, gamesInRange, HISTORY_RANGES, NO_FILTERS, statsView, type StatsFilters, type StatsRange,
+} from '../../../game/statsPanel';
+import type { StatsV2Record } from '../../../game/statsFold';
+import { ensureStatsBackfill, rebuildStatsFromLogs, shellStatsBackfillDeps, statsBackfill } from '../../../game/statsBackfill';
 import { settings } from '../../../game/settings';
 import { lmRootClass } from '../../../game/lmTheme';
 import { motionReduced } from '../../../game/accessibilityModes';
@@ -44,19 +59,35 @@ import { COACH_LUCK_KEYS, type CoachGameRecord, type CoachLuckKey, type CoachSta
 import { COACH_SYNC_GAMES, cancelCoachStatsSync, coachSyncState, coachSyncVisible, readCoachSyncAvailability } from '../../../game/coachStatsSync';
 import { coachSyncStorage, syncFumbblCoachGames } from '../../../game/coachStatsSyncRuntime';
 import {
-  ACTION_ROLL_GROUPS, actionBreakdown, crBands, koRecoveries, diceWindows, filterByServer, historySince, matchups, opponentCoaches, perGameStats, raceRecords, recordText, signedLuck,
+  actionBreakdown, crBands, koRecoveries, diceWindows, filterByServer, historySince, matchups, opponentCoaches, perGameStats, raceRecords, recordText, signedLuck,
   type CoachServerFilter, type LuckSummary,
 } from '../../../game/coachStats';
 import { t } from '../../../i18n';
 import CoachStatsPopout from './CoachStatsPopout.vue';
-import { ACTION_ROLL_GROUP_LABEL, actionRollName } from '../../../game/actionRollNames';
 import { forkFeaturesEnabled } from '../../../game/forkAccess';
 
-const props = defineProps<{ games: readonly CoachGameRecord[]; name: string }>();
-const emit = defineEmits<{ close: [] }>();
+/** One game's statistics for the This game range: the block read from the coach's side ("you" first) and the names of
+ *  the two columns (the team names). A spectator reads the home team as "you". */
+export interface ThisGameStats { record: StatsV2Record | null; you: string; them: string }
 
-const modern = computed(() => settings.uiStyle === 'modern');
-const lmClass = computed(() => lmRootClass(settings.uiStyle));
+const props = withDefaults(defineProps<{
+  games: readonly CoachGameRecord[];
+  name: string;
+  /** the game just played or watched (from the end-of-game panel), or null (the coach card) */
+  thisGame?: ThisGameStats | null;
+  initialRange?: StatsRange;
+  /** the history ranges and the Coach record pane (false for a spectator's end-of-game view) */
+  history?: boolean;
+  /** the log folder this client writes (the shell); off in the web build and in tests */
+  backfill?: (() => string) | null;
+  /** opened from the game view: follows the in-game interface style (Settings > Interface style, in game) */
+  inGame?: boolean;
+}>(), { thisGame: null, initialRange: 'last10', history: true, backfill: null, inGame: false });
+const emit = defineEmits<{ close: []; teamDetail: [side: 'you' | 'them'] }>();
+
+const styleNow = computed(() => (props.inGame ? settings.uiGameStyle : settings.uiStyle));
+const modern = computed(() => styleNow.value === 'modern');
+const lmClass = computed(() => lmRootClass(styleNow.value));
 const reduced = computed(() => motionReduced());
 const filter = ref<CoachServerFilter>('all');
 const FILTERS: CoachServerFilter[] = ['all', 'fumbbl', 'super'];
@@ -64,11 +95,78 @@ const FILTER_LABEL: Record<CoachServerFilter, string> = { all: 'coachStats.filte
 // Owner 11-04: the server filter (and its Super FUMBBL label) shows only with fork features; the card already hands a
 // public run its FUMBBL games only.
 const showServerFilter = computed(() => forkFeaturesEnabled());
-const shown = computed(() => (showServerFilter.value ? filterByServer(props.games, filter.value) : props.games));
-const races = computed(() => raceRecords(shown.value));
-const vs = computed(() => matchups(shown.value));
-const coaches = computed(() => opponentCoaches(shown.value));
-const avg = computed(() => perGameStats(shown.value));
+/** Owner 12-10: without fork features the panel itself keeps FUMBBL games only, whatever its caller passed - every
+ *  figure, count, empty state and the footer read this list, never `props.games` */
+const ownGames = computed(() => (showServerFilter.value ? props.games : filterByServer(props.games, 'fumbbl')));
+const serverShown = computed(() => (showServerFilter.value ? filterByServer(ownGames.value, filter.value) : ownGames.value));
+
+// ---- owner 12-10: range, filters, panes ----
+const RANGES = computed<StatsRange[]>(() => [...(props.thisGame ? ['game' as const] : []), ...(props.history ? HISTORY_RANGES : [])]);
+const range = ref<StatsRange>(RANGES.value.includes(props.initialRange) ? props.initialRange : RANGES.value[0] ?? 'last10');
+const RANGE_LABEL: Record<StatsRange, string> = { game: 'stats.range.game', last10: 'stats.range.last10', last25: 'stats.range.last25', all: 'stats.range.all' };
+const isGame = computed(() => range.value === 'game');
+const filters = ref<StatsFilters>({ ...NO_FILTERS });
+const choices = computed(() => filterChoices(serverShown.value));
+const filtersActive = computed(() => !!(filters.value.team || filters.value.race || filters.value.oppRace));
+function clearFilters(): void { filters.value = { ...NO_FILTERS }; }
+// Neon 12-11: a choice the server filter no longer offers is dropped (a blank select still filtering everything out)
+watch(choices, (c) => {
+  const f = filters.value;
+  if (f.team && !c.teams.includes(f.team)) f.team = '';
+  if (f.race && !c.races.includes(f.race)) f.race = '';
+  if (f.oppRace && !c.oppRaces.includes(f.oppRace)) f.oppRace = '';
+});
+/** the history games the Coach record pane and the dice windows read: the server filter, then the three filters */
+const shown = computed(() => gamesInRange(serverShown.value, 'all', filters.value));
+/** the range's games (newest first) */
+const rangeGames = computed(() => (isGame.value ? [] : gamesInRange(serverShown.value, range.value as Exclude<StatsRange, 'game'>, filters.value)));
+const view = computed(() => statsView(isGame.value ? [props.thisGame?.record ?? null] : rangeGames.value.map((g) => g.statsV2 ?? null)));
+const columns = computed(() => (isGame.value && props.thisGame ? { you: props.thisGame.you, them: props.thisGame.them } : { you: t('stats.col.you'), them: t('stats.col.them') }));
+const rangeActions = computed(() => (isGame.value ? null : actionBreakdown(rangeGames.value, null)));
+const coverageText = computed(() => {
+  const c = view.value.coverage;
+  if (isGame.value) return c.recorded ? (c.partial ? t('stats.coverage.gamePartial') : '') : t('stats.coverage.gameNone');
+  const parts = [t('stats.coverage.games', { n: c.games })];
+  if (c.games && c.recorded < c.games) parts.push(t('stats.coverage.missing', { n: c.games - c.recorded }));
+  if (c.partial) parts.push(t('stats.coverage.partial', { n: c.partial }));
+  return parts.join(' · ');
+});
+type Pane = 'stats' | 'detail' | 'record';
+const PANES = computed<Pane[]>(() => (props.history ? ['stats', 'detail', 'record'] : ['stats', 'detail']));
+const PANE_LABEL: Record<Pane, string> = { stats: 'stats.pane.stats', detail: 'stats.pane.detail', record: 'stats.pane.record' };
+const pane = ref<Pane>('stats');
+/** The pane tabs: arrow keys move along them (the WAI tabs pattern), Home / End the ends. */
+function onTabKeydown(event: KeyboardEvent): void {
+  const list = PANES.value, at = list.indexOf(pane.value);
+  const next = event.key === 'ArrowRight' ? (at + 1) % list.length : event.key === 'ArrowLeft' ? (at - 1 + list.length) % list.length
+    : event.key === 'Home' ? 0 : event.key === 'End' ? list.length - 1 : -1;
+  if (next < 0) return;
+  event.preventDefault();
+  pane.value = list[next]!;
+  void nextTick(() => root.value?.querySelector<HTMLElement>(`[data-pane-tab="${pane.value}"]`)?.focus());
+}
+
+// ---- owner 12-10 (Q14): the wire-log backfill, once a session, and "Rebuild from logs" ----
+const backfillDeps = computed(() => (props.backfill && props.history ? shellStatsBackfillDeps(props.backfill) : null));
+onMounted(() => { if (backfillDeps.value) void ensureStatsBackfill(backfillDeps.value); });
+const backfillBusy = computed(() => statsBackfill.phase === 'listing' || statsBackfill.phase === 'folding');
+const backfillText = computed(() => {
+  const b = statsBackfill;
+  if (!backfillDeps.value) return '';
+  if (b.phase === 'listing') return t('stats.backfill.listing');
+  if (b.phase === 'folding') return t('stats.backfill.progress', { i: b.index, n: b.total });
+  if (b.phase === 'unsupported') return t('stats.backfill.unsupported');
+  if (b.phase === 'failed') return t('stats.backfill.failed');
+  if (b.phase === 'done' && (b.added || b.failed)) return b.failed ? t('stats.backfill.doneSkipped', { n: b.added, failed: b.failed }) : t('stats.backfill.done', { n: b.added });
+  return '';
+});
+function rebuild(): void { if (backfillDeps.value && !backfillBusy.value) void rebuildStatsFromLogs(backfillDeps.value); }
+/** Sol r4: the Coach record reads the selected range (This game shows the whole filtered history: one game is no record) */
+const recordGames = computed(() => (isGame.value ? shown.value : rangeGames.value));
+const races = computed(() => raceRecords(recordGames.value));
+const vs = computed(() => matchups(recordGames.value));
+const coaches = computed(() => opponentCoaches(recordGames.value));
+const avg = computed(() => perGameStats(recordGames.value));
 /** Owner 11-04: the end screen's own Statistics labels, plus Dodges. */
 const STAT_LABEL: Record<CoachStatKey, string> = {
   touchdowns: 'cards.postGame.postgameStats.touchdowns', casualties: 'cards.postGame.postgameStats.casualties',
@@ -77,17 +175,8 @@ const STAT_LABEL: Record<CoachStatKey, string> = {
 };
 const windows = computed(() => diceWindows(shown.value));
 
-// ---- owner 11-04: the Action roll breakdown pop-out ----
-const detailsOpen = ref(false);
 const DETAIL_WINDOWS: (number | null)[] = [10, 25, null];
-const detailWindow = ref<number | null>(null);
-const actionRows = computed(() => actionBreakdown(shown.value, detailWindow.value));
-const actionGroups = computed(() => ACTION_ROLL_GROUPS.map((group) => ({ group, rows: actionRows.value.filter((r) => r.group === group) })).filter((g) => g.rows.length));
-// The kinds' names and group headings are shared with the end-of-game Dice pane (game/actionRollNames.ts).
-const GROUP_LABEL = ACTION_ROLL_GROUP_LABEL;
-const rollName = actionRollName;
 const actionVerdict = (v: 'lucky' | 'even' | 'unlucky' | null) => (v === 'lucky' ? t('pg.luck.lucky') : v === 'unlucky' ? t('pg.luck.unlucky') : t('coachStats.luck.even'));
-function openDetails(): void { detailsOpen.value = true; }
 
 // ---- owner 11-04: the Extra stats pop-out (win rate vs coach rating, and later sections) ----
 const extraOpen = ref(false);
@@ -109,14 +198,10 @@ function closeExtra(): void {
   extraOpen.value = false;
   void nextTick(() => extraBtn.value?.focus());
 }
-function closeDetails(): void {
-  detailsOpen.value = false;
-  void nextTick(() => root.value?.querySelector<HTMLElement>('[data-testid="coach-stats-action-details"]')?.focus());
-}
-const since = computed(() => historySince(props.games));
+const since = computed(() => historySince(ownGames.value));
 const sinceText = computed(() => (since.value == null ? '' : new Date(since.value).toLocaleDateString()));
 /** Owner 11-12: how many of the shown games the sync added (the footer says so; they were not played in this client). */
-const syncedCount = computed(() => props.games.filter((g) => g.synced).length);
+const syncedCount = computed(() => ownGames.value.filter((g) => g.synced).length);
 
 // ---- owner 11-12: Sync FUMBBL games ----
 const syncVisible = computed(() => coachSyncVisible({ serverTarget: settings.activeServerTarget, loggedInCoach: settings.coach, shownCoach: props.name }));
@@ -171,7 +256,7 @@ watch(syncRunning, (running) => {
   const held = !!leaving && (active === leaving || (running && (!active || active === document.body)));
   if (!held) return;
   void nextTick(() => {
-    if (detailsOpen.value || extraOpen.value) return;
+    if (extraOpen.value) return;
     if (running) { cancelBtn.value?.focus(); return; }
     const target = syncBtn.value && !syncBtn.value.disabled ? syncBtn.value : extraBtn.value ?? closeBtn.value;
     target?.focus();
@@ -191,14 +276,17 @@ const root = ref<HTMLElement | null>(null);
 const closeBtn = ref<HTMLButtonElement | null>(null);
 function close(): void { emit('close'); }
 function onKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); return; }
+  event.stopPropagation(); // Sol r4: a modal - the game view behind (chat focus on Enter, camera on arrows) never takes its keys
+  if (event.key === 'Escape') { event.preventDefault(); close(); return; }
   if (event.key !== 'Tab' || !root.value) return;
-  const stops = Array.from(root.value.querySelectorAll<HTMLElement>('button:not(:disabled), [tabindex="0"]'));
+  // Sol r4: real Tab stops only - an unselected tab (tabindex -1) is reached with the arrow keys, not Tab
+  const stops = Array.from(root.value.querySelectorAll<HTMLElement>('button:not(:disabled):not([tabindex="-1"]), select:not(:disabled), [tabindex="0"]'));
   if (!stops.length) return;
   const first = stops[0]!, last = stops[stops.length - 1]!;
   const at = document.activeElement as HTMLElement | null;
-  if (event.shiftKey && (at === first || !root.value.contains(at))) { event.preventDefault(); last.focus(); }
-  else if (!event.shiftKey && (at === last || !root.value.contains(at))) { event.preventDefault(); first.focus(); }
+  // Neon r2: the dialog itself holds focus after a click on its plain content: Tab goes in, never out
+  if (event.shiftKey && (at === first || at === root.value || !root.value.contains(at))) { event.preventDefault(); last.focus(); }
+  else if (!event.shiftKey && (at === last || at === root.value || !root.value.contains(at))) { event.preventDefault(); first.focus(); }
 }
 onMounted(() => { void nextTick(() => closeBtn.value?.focus()); });
 /** Controller (Sol r3): the body scrolls with the right stick (cardFocus `scroll`) and a page at a time with LB / RB, so
@@ -213,7 +301,8 @@ function canScroll(el: HTMLElement, dir: 'Up' | 'Down'): boolean {
 function scrollTarget(dir: 'Up' | 'Down'): HTMLElement | null {
   const panel = root.value;
   for (const at of [padFocusedControl(), typeof document !== 'undefined' ? document.activeElement : null]) {
-    const box = at instanceof HTMLElement ? at.closest<HTMLElement>('.cs-scroll') : null;
+    // Neon 12-11: the Statistics pane's own scroll boxes (By turn number) too
+    const box = at instanceof HTMLElement ? at.closest<HTMLElement>('.cs-scroll, .ss-scroll') : null;
     if (box && panel?.contains(box)) return canScroll(box, dir) ? box : body.value;
   }
   return body.value;
@@ -246,79 +335,71 @@ const padHint = computed(() => padFocusControllerMode());
 <template>
   <Teleport to="body">
     <div class="cs-overlay" :class="lmClass" :data-motion="reduced ? 'reduced' : 'full'" data-testid="coach-stats-overlay" @click.self="close">
-      <section ref="root" v-pad-focus="padOptions" data-no-window-x class="cs-panel" :class="{ 'lm-panel': modern }" role="dialog" aria-modal="true"
-        aria-labelledby="coach-stats-title" data-testid="coach-stats-panel" @keydown="onKeydown">
+      <section ref="root" v-pad-focus="padOptions" data-no-window-x class="cs-panel" tabindex="-1" :class="{ 'lm-panel': modern }" role="dialog" aria-modal="true"
+        aria-labelledby="coach-stats-title" data-testid="coach-stats-panel" :data-range="range" :data-pane="pane" @keydown="onKeydown">
         <header class="cs-head" :class="{ 'hm-band': modern }">
           <h2 id="coach-stats-title">{{ t('coachStats.panel.title') }}</h2>
           <span class="cs-name">{{ name }}</span>
           <button ref="closeBtn" type="button" class="cs-close" :class="{ 'sf-btn small': modern }" data-pad-cancel :aria-label="t('coachStats.panel.close')" @click="close">&#x2715;</button>
         </header>
 
-        <div ref="body" class="cs-body" data-testid="coach-stats-body">
-          <div v-if="showServerFilter" class="cs-filter" role="group" :aria-label="t('coachStats.filter.label')">
+        <!-- owner 12-10: range, filters, panes -->
+        <div class="cs-bar">
+          <div v-if="RANGES.length > 1" class="cs-filter cs-range" role="group" :aria-label="t('stats.range.label')">
+            <button v-for="r in RANGES" :key="r" type="button" class="cs-filter-btn" :class="{ 'sf-btn small': modern }" :aria-pressed="range === r" :data-range="r"
+              @click="range = r">{{ t(RANGE_LABEL[r]) }}</button>
+          </div>
+          <div v-if="showServerFilter && !isGame" class="cs-filter" role="group" :aria-label="t('coachStats.filter.label')">
             <span class="cs-k">{{ t('coachStats.filter.label') }}</span>
             <button v-for="f in FILTERS" :key="f" type="button" class="cs-filter-btn" :class="{ 'sf-btn small': modern }" :aria-pressed="filter === f" :data-filter="f"
               @click="filter = f">{{ t(FILTER_LABEL[f]) }}</button>
           </div>
+          <div v-if="!isGame && ownGames.length" class="cs-selects" data-testid="coach-stats-filters">
+            <label class="cs-select"><span class="cs-k">{{ t('stats.filter.team') }}</span>
+              <select v-model="filters.team" data-select="team"><option value="">{{ t('stats.filter.any') }}</option><option v-for="v in choices.teams" :key="v" :value="v">{{ v }}</option></select></label>
+            <label class="cs-select"><span class="cs-k">{{ t('stats.filter.race') }}</span>
+              <select v-model="filters.race" data-select="race"><option value="">{{ t('stats.filter.any') }}</option><option v-for="v in choices.races" :key="v" :value="v">{{ v }}</option></select></label>
+            <label class="cs-select"><span class="cs-k">{{ t('stats.filter.oppRace') }}</span>
+              <select v-model="filters.oppRace" data-select="oppRace"><option value="">{{ t('stats.filter.any') }}</option><option v-for="v in choices.oppRaces" :key="v" :value="v">{{ v }}</option></select></label>
+            <button v-if="filtersActive" type="button" class="cs-filter-btn" :class="{ 'sf-btn small': modern }" data-testid="coach-stats-clear-filters" @click="clearFilters">{{ t('stats.filter.clear') }}</button>
+          </div>
+          <p v-if="coverageText && (isGame || ownGames.length)" class="cs-coverage" role="note" data-testid="coach-stats-coverage">{{ coverageText }}</p>
+        </div>
+        <div class="cs-tabs" role="tablist" :aria-label="t('stats.pane.label')">
+          <button v-for="p in PANES" :key="p" type="button" role="tab" class="cs-tab" :data-pane-tab="p" :aria-selected="pane === p" :tabindex="pane === p ? 0 : -1"
+            :aria-controls="'cs-pane-' + p" :id="'cs-tab-' + p" @click="pane = p" @keydown="onTabKeydown">{{ t(PANE_LABEL[p]) }}</button>
+        </div>
 
-          <p v-if="!games.length" class="cs-empty" data-testid="coach-stats-empty">{{ t('coachStats.empty') }}</p>
-          <p v-else-if="!shown.length" class="cs-empty" data-testid="coach-stats-empty">{{ t('coachStats.noGamesOnServer') }}</p>
-          <div v-else class="cs-grid">
-            <section class="cs-section" data-section="races" aria-labelledby="cs-races-h">
-              <h3 id="cs-races-h">{{ t('coachStats.races.title') }}</h3>
-              <div class="cs-scroll" tabindex="0" data-pad-focus role="region" aria-labelledby="cs-races-h" data-scroll="races" @keydown="onBoxKeydown">
-              <table class="cs-table" :class="{ 'sf-table': modern }">
-                <thead><tr><th scope="col">{{ t('coachStats.races.race') }}</th><th scope="col">{{ t('coachStats.races.games') }}</th><th scope="col">{{ t('coachStats.races.record') }}</th><th scope="col">{{ t('coachStats.races.winPct') }}</th></tr></thead>
-                <tbody>
-                  <tr v-for="r in races" :key="r.race"><th scope="row">{{ r.race }}</th><td>{{ r.games }}</td><td>{{ recordText(r) }}</td><td>{{ t('coachStats.winPct', { pct: r.winPct }) }}</td></tr>
-                </tbody>
-              </table>
+        <div ref="body" class="cs-body" data-testid="coach-stats-body" role="tabpanel" :id="'cs-pane-' + pane" :aria-labelledby="'cs-tab-' + pane">
+          <!-- Statistics: you and your opponents side by side -->
+          <template v-if="pane === 'stats'">
+            <p v-if="!isGame && !ownGames.length" class="cs-empty" data-testid="coach-stats-empty">{{ t('coachStats.empty') }}</p>
+            <p v-else-if="!isGame && !rangeGames.length" class="cs-empty" data-testid="coach-stats-empty">{{ filtersActive ? t('stats.filter.none') : t('coachStats.noGamesOnServer') }}</p>
+            <template v-else>
+              <!-- Neon 12-11: on This game the coverage line above already says so -->
+              <p v-if="!view.coverage.recorded && !isGame" class="cs-empty" data-testid="coach-stats-no-detail">{{ t('stats.coverage.none') }}</p>
+              <StatsSections v-if="view.coverage.recorded || rangeActions" :view="view" :actions="rangeActions" :names="columns" :modern="modern" />
+            </template>
+          </template>
+
+          <!-- Team detail: one team at a time -->
+          <template v-else-if="pane === 'detail'">
+            <div v-if="isGame && thisGame" class="cs-detail-game" data-testid="coach-stats-team-detail">
+              <p class="cs-note">{{ t('stats.detail.gameNote') }}</p>
+              <div class="cs-filter">
+                <button type="button" class="cs-filter-btn" :class="{ 'sf-btn small': modern }" data-detail="you" @click="emit('teamDetail', 'you')">{{ t('stats.detail.open', { team: thisGame.you }) }}</button>
+                <button type="button" class="cs-filter-btn" :class="{ 'sf-btn small': modern }" data-detail="them" @click="emit('teamDetail', 'them')">{{ t('stats.detail.open', { team: thisGame.them }) }}</button>
               </div>
-            </section>
-
-            <section class="cs-section" data-section="matchups" aria-labelledby="cs-vs-h">
-              <h3 id="cs-vs-h">{{ t('coachStats.matchups.title') }}</h3>
-              <div class="cs-scroll" tabindex="0" data-pad-focus role="region" aria-labelledby="cs-vs-h" data-scroll="matchups" @keydown="onBoxKeydown">
-              <table class="cs-table" :class="{ 'sf-table': modern }">
-                <thead><tr><th scope="col">{{ t('coachStats.matchups.opponent') }}</th><th scope="col">{{ t('coachStats.races.games') }}</th><th scope="col">{{ t('coachStats.races.record') }}</th><th scope="col">{{ t('coachStats.races.winPct') }}</th></tr></thead>
-                <tbody>
-                  <tr v-for="r in vs" :key="r.race" :data-best="r.best" :data-worst="r.worst">
-                    <th scope="row">{{ r.race }}<span v-if="r.best" class="cs-flag" data-flag="best">{{ t('coachStats.matchups.best') }}</span><span v-if="r.worst" class="cs-flag" data-flag="worst">{{ t('coachStats.matchups.worst') }}</span></th>
-                    <td>{{ r.games }}</td><td>{{ recordText(r) }}</td><td>{{ t('coachStats.winPct', { pct: r.winPct }) }}</td>
-                  </tr>
-                </tbody>
-              </table>
-              </div>
-            </section>
-
-            <section v-if="coaches.length" class="cs-section" data-section="coaches" aria-labelledby="cs-coaches-h">
-              <h3 id="cs-coaches-h">{{ t('coachStats.coaches.title') }}</h3>
-              <div class="cs-scroll" tabindex="0" data-pad-focus role="region" aria-labelledby="cs-coaches-h" data-scroll="coaches" @keydown="onBoxKeydown">
-              <table class="cs-table" :class="{ 'sf-table': modern }">
-                <thead><tr><th scope="col">{{ t('coachStats.coaches.coach') }}</th><th scope="col">{{ t('coachStats.coaches.cr') }}</th><th scope="col">{{ t('coachStats.races.games') }}</th><th scope="col">{{ t('coachStats.races.record') }}</th><th scope="col">{{ t('coachStats.races.winPct') }}</th></tr></thead>
-                <tbody>
-                  <tr v-for="c in coaches" :key="c.coach.toLowerCase()"><th scope="row">{{ c.coach }}</th><td data-cell="cr">{{ c.cr != null ? c.cr : t('coachStats.dice.none') }}</td><td>{{ c.games }}</td><td>{{ recordText(c) }}</td><td>{{ t('coachStats.winPct', { pct: c.winPct }) }}</td></tr>
-                </tbody>
-              </table>
-              </div>
-            </section>
-
-            <section v-if="avg.length" class="cs-section" data-section="per-game" aria-labelledby="cs-pg-h">
-              <h3 id="cs-pg-h">{{ t('coachStats.perGame.title') }}</h3>
-              <dl class="cs-kv">
-                <template v-for="s in avg" :key="s.key"><dt>{{ t(STAT_LABEL[s.key]) }}</dt><dd :data-stat="s.key">{{ t('coachStats.perGame.forAgainst', { for: one(s.for), against: one(s.against) }) }}</dd></template>
-              </dl>
-            </section>
-
-            <section class="cs-section cs-wide" data-section="dice" aria-labelledby="cs-dice-h">
+            </div>
+            <p v-else-if="!ownGames.length" class="cs-empty" data-testid="coach-stats-empty">{{ t('coachStats.empty') }}</p>
+            <p v-else-if="!shown.length" class="cs-empty" data-testid="coach-stats-empty">{{ filtersActive ? t('stats.filter.none') : t('coachStats.noGamesOnServer') }}</p>
+            <section v-else class="cs-section" data-section="dice" aria-labelledby="cs-dice-h">
               <h3 id="cs-dice-h">{{ t('coachStats.dice.title') }}</h3>
               <table class="cs-table" :class="{ 'sf-table': modern }">
                 <thead><tr><th scope="col">{{ t('coachStats.dice.category') }}</th><th v-for="w in windows" :key="String(w.size)" scope="col">{{ windowLabel(w.size) }}</th></tr></thead>
                 <tbody>
                   <tr v-for="key in COACH_LUCK_KEYS" :key="key" :data-row="key">
-                    <th scope="row">{{ t(ROW_LABEL[key]) }}<button v-if="key === 'action'" type="button" class="cs-details"
-                      :class="{ 'sf-btn small': modern }" data-testid="coach-stats-action-details" aria-haspopup="dialog" :aria-expanded="detailsOpen"
-                      :aria-label="t('coachStats.actionRolls.detailsAria')" @click="openDetails">{{ t('coachStats.actionRolls.details') }}</button></th>
+                    <th scope="row">{{ t(ROW_LABEL[key]) }}</th>
                     <td v-for="w in windows" :key="String(w.size)" :data-verdict="w.rows[key].verdict ?? 'none'">
                       <template v-if="w.rows[key].mean != null">{{ t('coachStats.dice.cell', { value: signedLuck(w.rows[key].mean!), verdict: verdictText(w.rows[key]) }) }}</template>
                       <template v-else>{{ t('coachStats.dice.none') }}</template>
@@ -333,15 +414,76 @@ const padHint = computed(() => padFocusControllerMode());
                   </tr>
                 </tbody>
               </table>
+              <p class="cs-note">{{ t('stats.detail.windowsNote') }}</p>
             </section>
-          </div>
+          </template>
+
+          <!-- Coach record -->
+          <template v-else>
+            <p v-if="!ownGames.length" class="cs-empty" data-testid="coach-stats-empty">{{ t('coachStats.empty') }}</p>
+            <p v-else-if="!shown.length" class="cs-empty" data-testid="coach-stats-empty">{{ filtersActive ? t('stats.filter.none') : t('coachStats.noGamesOnServer') }}</p>
+            <!-- Sol r5: one game is no record, so under This game the record covers the history; it says so, with its size -->
+            <p v-if="isGame && shown.length" class="cs-coverage" data-testid="coach-record-sample">{{ t('stats.record.history', { n: recordGames.length }) }}</p>
+            <div v-if="shown.length" class="cs-grid">
+              <section class="cs-section" data-section="races" aria-labelledby="cs-races-h">
+                <h3 id="cs-races-h">{{ t('coachStats.races.title') }}</h3>
+                <div class="cs-scroll" tabindex="0" data-pad-focus role="region" aria-labelledby="cs-races-h" data-scroll="races" @keydown="onBoxKeydown">
+                <table class="cs-table" :class="{ 'sf-table': modern }">
+                  <thead><tr><th scope="col">{{ t('coachStats.races.race') }}</th><th scope="col">{{ t('coachStats.races.games') }}</th><th scope="col">{{ t('coachStats.races.record') }}</th><th scope="col">{{ t('coachStats.races.winPct') }}</th></tr></thead>
+                  <tbody>
+                    <tr v-for="r in races" :key="r.race"><th scope="row">{{ r.race }}</th><td>{{ r.games }}</td><td>{{ recordText(r) }}</td><td>{{ t('coachStats.winPct', { pct: r.winPct }) }}</td></tr>
+                  </tbody>
+                </table>
+                </div>
+              </section>
+
+              <section class="cs-section" data-section="matchups" aria-labelledby="cs-vs-h">
+                <h3 id="cs-vs-h">{{ t('coachStats.matchups.title') }}</h3>
+                <div class="cs-scroll" tabindex="0" data-pad-focus role="region" aria-labelledby="cs-vs-h" data-scroll="matchups" @keydown="onBoxKeydown">
+                <table class="cs-table" :class="{ 'sf-table': modern }">
+                  <thead><tr><th scope="col">{{ t('coachStats.matchups.opponent') }}</th><th scope="col">{{ t('coachStats.races.games') }}</th><th scope="col">{{ t('coachStats.races.record') }}</th><th scope="col">{{ t('coachStats.races.winPct') }}</th></tr></thead>
+                  <tbody>
+                    <tr v-for="r in vs" :key="r.race" :data-best="r.best" :data-worst="r.worst">
+                      <th scope="row">{{ r.race }}<span v-if="r.best" class="cs-flag" data-flag="best">{{ t('coachStats.matchups.best') }}</span><span v-if="r.worst" class="cs-flag" data-flag="worst">{{ t('coachStats.matchups.worst') }}</span></th>
+                      <td>{{ r.games }}</td><td>{{ recordText(r) }}</td><td>{{ t('coachStats.winPct', { pct: r.winPct }) }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+                </div>
+              </section>
+
+              <section v-if="coaches.length" class="cs-section" data-section="coaches" aria-labelledby="cs-coaches-h">
+                <h3 id="cs-coaches-h">{{ t('coachStats.coaches.title') }}</h3>
+                <div class="cs-scroll" tabindex="0" data-pad-focus role="region" aria-labelledby="cs-coaches-h" data-scroll="coaches" @keydown="onBoxKeydown">
+                <table class="cs-table" :class="{ 'sf-table': modern }">
+                  <thead><tr><th scope="col">{{ t('coachStats.coaches.coach') }}</th><th scope="col">{{ t('coachStats.coaches.cr') }}</th><th scope="col">{{ t('coachStats.races.games') }}</th><th scope="col">{{ t('coachStats.races.record') }}</th><th scope="col">{{ t('coachStats.races.winPct') }}</th></tr></thead>
+                  <tbody>
+                    <tr v-for="c in coaches" :key="c.coach.toLowerCase()"><th scope="row">{{ c.coach }}</th><td data-cell="cr">{{ c.cr != null ? c.cr : t('coachStats.dice.none') }}</td><td>{{ c.games }}</td><td>{{ recordText(c) }}</td><td>{{ t('coachStats.winPct', { pct: c.winPct }) }}</td></tr>
+                  </tbody>
+                </table>
+                </div>
+              </section>
+
+              <section v-if="avg.length" class="cs-section" data-section="per-game" aria-labelledby="cs-pg-h">
+                <h3 id="cs-pg-h">{{ t('coachStats.perGame.title') }}</h3>
+                <dl class="cs-kv">
+                  <template v-for="s in avg" :key="s.key"><dt>{{ t(STAT_LABEL[s.key]) }}</dt><dd :data-stat="s.key">{{ t('coachStats.perGame.forAgainst', { for: one(s.for), against: one(s.against) }) }}</dd></template>
+                </dl>
+              </section>
+            </div>
+          </template>
         </div>
 
         <p v-if="padHint" class="cs-pad-hint" data-testid="coach-stats-pad-hint">{{ t('coachStats.panel.padScrollHint') }}</p>
         <footer class="cs-foot">
-          <span v-if="games.length" data-testid="coach-stats-footer">{{ syncedCount
-            ? t('coachStats.footerSynced', { n: games.length, date: sinceText, m: syncedCount })
-            : t('coachStats.footer', { n: games.length, date: sinceText }) }}</span>
+          <span v-if="ownGames.length" data-testid="coach-stats-footer">{{ syncedCount
+            ? t('coachStats.footerSynced', { n: ownGames.length, date: sinceText, m: syncedCount })
+            : t('coachStats.footer', { n: ownGames.length, date: sinceText }) }}</span>
+          <span v-if="backfillDeps" class="cs-sync" data-testid="coach-stats-backfill">
+            <span class="cs-sync-status" role="status" aria-live="polite" data-testid="coach-stats-backfill-status">{{ backfillText }}</span>
+            <button type="button" class="cs-sync-btn" :class="{ 'sf-btn small': modern }" data-testid="coach-stats-rebuild" :disabled="backfillBusy"
+              :title="t('stats.backfill.help')" @click="rebuild">{{ t('stats.backfill.rebuild') }}</button>
+          </span>
           <span v-if="syncVisible" class="cs-sync" data-testid="coach-stats-sync">
             <!-- one live region that stays mounted, so progress and the result are announced (politely) as they change -->
             <span class="cs-sync-status" role="status" aria-live="polite" data-testid="coach-stats-sync-status"><span v-if="syncRunning"
@@ -351,41 +493,13 @@ const padHint = computed(() => padFocusControllerMode());
             <button v-else ref="syncBtn" type="button" class="cs-sync-btn" :class="{ 'sf-btn small': modern }" data-testid="coach-stats-sync-button"
               :disabled="syncBlocked" :title="t('coachStats.sync.help', { n: COACH_SYNC_GAMES })" @click="syncNow">{{ syncButtonText }}</button>
           </span>
-          <button v-if="games.length" ref="extraBtn" type="button" class="cs-extra" :class="{ 'sf-btn small': modern }" data-testid="coach-stats-extra"
+          <button v-if="ownGames.length && history" ref="extraBtn" type="button" class="cs-extra" :class="{ 'sf-btn small': modern }" data-testid="coach-stats-extra"
             aria-haspopup="dialog" :aria-expanded="extraOpen" @click="openExtra">{{ t('coachStats.extra.open') }}</button>
         </footer>
       </section>
     </div>
   </Teleport>
-  <CoachStatsPopout v-if="detailsOpen" :title="t('coachStats.actionRolls.title')" :close-label="t('coachStats.actionRolls.close')"
-    testid="coach-stats-action-rolls" @close="closeDetails">
-    <div class="cs-filter" role="group" :aria-label="t('coachStats.actionRolls.window')">
-      <span class="cs-k">{{ t('coachStats.actionRolls.window') }}</span>
-      <button v-for="w in DETAIL_WINDOWS" :key="String(w)" type="button" class="cs-filter-btn" :class="{ 'sf-btn small': modern }"
-        :aria-pressed="detailWindow === w" :data-window="w ?? 'all'" @click="detailWindow = w">{{ windowLabel(w) }}</button>
-    </div>
-    <p v-if="!actionGroups.length" class="cs-empty" data-testid="coach-stats-action-empty">{{ t('coachStats.actionRolls.empty') }}</p>
-    <div v-else class="cs-scroll cs-scroll-tall" tabindex="0" data-pad-focus role="region" :aria-label="t('coachStats.actionRolls.title')"
-      data-scroll="action-rolls" @keydown="onBoxKeydown">
-      <table class="cs-table" :class="{ 'sf-table': modern }">
-        <thead><tr><th scope="col">{{ t('coachStats.actionRolls.roll') }}</th><th scope="col">{{ t('coachStats.actionRolls.rolls') }}</th>
-          <th scope="col">{{ t('coachStats.actionRolls.passed') }}</th><th scope="col">{{ t('coachStats.actionRolls.luck') }}</th></tr></thead>
-        <template v-for="g in actionGroups" :key="g.group">
-          <tbody :data-group="g.group">
-            <tr class="cs-group-row"><th scope="colgroup" colspan="4">{{ t(GROUP_LABEL[g.group]) }}</th></tr>
-            <tr v-for="r in g.rows" :key="r.kind" :data-kind="r.kind" :data-verdict="r.verdict ?? 'none'">
-              <th scope="row">{{ rollName(r.kind) }}</th>
-              <td>{{ r.n }}<span v-if="r.unmeasured" class="cs-unmeasured"> {{ t('coachStats.actionRolls.unmeasured', { n: r.unmeasured }) }}</span></td>
-              <td>{{ t('coachStats.actionRolls.passedValue', { passed: r.passed, expected: one(r.expected) }) }}</td>
-              <td><template v-if="r.verdict">{{ t('coachStats.dice.cell', { value: signedLuck(r.zShown), verdict: actionVerdict(r.verdict) }) }}</template>
-                <template v-else>{{ t('coachStats.dice.none') }}</template></td>
-            </tr>
-          </tbody>
-        </template>
-      </table>
-    </div>
-  </CoachStatsPopout>
-  <CoachStatsPopout v-if="extraOpen" :title="t('coachStats.extra.title')" :close-label="t('coachStats.extra.close')"
+  <CoachStatsPopout v-if="extraOpen" :in-game="inGame" :title="t('coachStats.extra.title')" :close-label="t('coachStats.extra.close')"
     testid="coach-stats-extra-stats" @close="closeExtra">
     <section class="cs-section" data-section="cr" aria-labelledby="cs-cr-h">
       <h3 id="cs-cr-h">{{ t('coachStats.cr.title') }}</h3>
@@ -428,6 +542,7 @@ const padHint = computed(() => padFocusControllerMode());
 </template>
 
 <style scoped>
+.cs-panel:focus { outline: none; } /* Neon 12-11: focusable only so a click on its plain content keeps the keys in it */
 .cs-overlay { position: fixed; inset: 0; z-index: 210; display: flex; align-items: center; justify-content: center; padding: 3vh 16px; background: #05070cc8; }
 .cs-overlay[data-motion='full'] .cs-panel { animation: cs-in 160ms ease-out; }
 @keyframes cs-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
@@ -479,6 +594,18 @@ const padHint = computed(() => padFocusControllerMode());
 .cs-note { margin: 8px 0 0; font-size: .9em; opacity: .8; }
 .cs-extra-section { margin-top: 22px; }
 .cs-pad-hint { flex: none; margin: 0; padding: 4px 20px 0; font-size: .9rem; opacity: .8; }
+/* Owner 12-10: the range / filter bar and the pane tabs, above the scrolling body */
+.cs-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 22px; padding: 12px 20px 0; }
+.cs-bar .cs-filter { margin-bottom: 0; }
+.cs-selects { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.cs-select { display: inline-flex; align-items: center; gap: 6px; }
+.cs-select select { font: inherit; font-size: .95em; min-height: 32px; max-width: 16em; padding: 0 6px; border-radius: 4px; }
+.cs-coverage { flex: 1 0 100%; margin: 0; font-size: .9em; opacity: .8; }
+.cs-tabs { flex: none; display: flex; gap: 4px; padding: 12px 20px 0; border-bottom: 1px solid color-mix(in srgb, currentColor 22%, transparent); }
+.cs-tab { font: inherit; padding: 8px 16px; border: 0; border-bottom: 3px solid transparent; margin-bottom: -1px; background: none; color: inherit; cursor: pointer; opacity: .78; }
+.cs-tab[aria-selected='true'] { opacity: 1; font-weight: 700; border-bottom-color: var(--ui-primary, #1e5aa8); }
+.cs-tab:focus-visible { outline: 2px solid var(--ui-focus, #ff3b3b); outline-offset: -2px; }
+.cs-detail-game .cs-note { margin: 0 0 12px; }
 
 /* Retro (the Play blade's parchment card): the overlay without .sf-lm */
 .cs-overlay:not(.sf-lm) .cs-panel {
@@ -498,4 +625,7 @@ const padHint = computed(() => padFocusControllerMode());
 .cs-overlay:not(.sf-lm) .cs-table thead th { font-size: .9rem; text-transform: uppercase; letter-spacing: .06em; color: color-mix(in srgb, var(--ui-forest, #1A401C) 72%, transparent); }
 .cs-overlay:not(.sf-lm) .cs-foot, .cs-overlay:not(.sf-lm) .cs-empty, .cs-overlay:not(.sf-lm) .cs-k { color: color-mix(in srgb, var(--ui-forest, #1A401C) 72%, transparent); }
 .cs-overlay:not(.sf-lm) .cs-foot { border-top: 1px solid color-mix(in srgb, var(--ui-forest, #1A401C) 30%, transparent); }
+.cs-overlay:not(.sf-lm) .cs-tab[aria-selected='true'] { border-bottom-color: var(--ui-forest, #1A401C); }
+.cs-overlay:not(.sf-lm) .cs-select select { border: 1px solid var(--ui-forest, #1A401C); color: var(--ui-forest, #1A401C); background: var(--ui-old-lace, #F8F5E7); }
+.cs-overlay:not(.sf-lm) .cs-coverage { color: color-mix(in srgb, var(--ui-forest, #1A401C) 72%, transparent); opacity: 1; }
 </style>

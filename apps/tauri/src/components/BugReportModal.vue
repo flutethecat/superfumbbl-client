@@ -7,7 +7,7 @@
 //
 // Zero game-wire impact: the send is HTTP to config-web, never the game websocket.
 // Credentials: `passwordMd5` only (see bugReport.ts). The clear text never leaves this process.
-import { computed, nextTick, ref, shallowRef, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import { fetch as tauriFetch } from '@tauri-apps/plugin-http';
 import { FORK_EDITION } from '../game/edition';
 import { bugReportBaseUrl, resolveJoinCreds, serializeSettingsForFile, settings } from '../game/settings';
@@ -23,7 +23,7 @@ import {
   type BugReportLogRead,
 } from '../game/bugReport';
 import { captureClientWindowInBrowser, reportCaptureUnsettled, screenshotAttachment, type ReportCaptureResult } from '../game/bugReportScreenshot';
-import type { BugReportHost } from '../game/bugReportHost';
+import { noteBugReportWriting, type BugReportHost } from '../game/bugReportHost';
 import { inputTrailLines } from '../game/inputTrail';
 import { bugReportSettingsSnapshot, collectBugReportEnv } from '../game/bugReportSettings';
 import { bugReportOsDisplayLabel, bugReportOsNow, loadBugReportOs, type BugReportOs, type BugReportOsPhrases } from '../game/bugReportOs';
@@ -179,6 +179,10 @@ function cancelPending() {
   reportCaptureBusyGeneration = 0;
 }
 
+// Owner 12-10 (Statistics panel log retention): no wire log is deleted while a report is open or sending.
+const writingToken = Symbol('bug-report');
+watch(() => props.open || reportBusy.value, (writing) => noteBugReportWriting(writing, writingToken), { immediate: true });
+onBeforeUnmount(() => noteBugReportWriting(false, writingToken));
 watch(() => props.open, (open) => {
   // Owner 10-13: the open report owns the keyboard; focus goes into it (the description) so no button behind it keeps it.
   if (open) { void nextTick(() => focusReportDialogIn(reportDialog.value)); return; }

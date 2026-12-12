@@ -9,6 +9,7 @@
  */
 import type { ChatBubbleRow } from '../game/chatBubbles';
 import ChatEmojiText from './ChatEmojiText.vue';
+import ChatTranslationLine from './ChatTranslationLine.vue';
 
 defineProps<{
   rows: readonly ChatBubbleRow[];
@@ -19,10 +20,13 @@ defineProps<{
   /** Perf (JLeav 1.0.296): per-row keys (same index as rows): the entry's identity, so a capped chat does not shift
    *  every bubble by one. Without them a row is keyed by its index, as before. */
   keys?: readonly (number | string)[];
+  /** Owner 12-10 (chat auto-translate): per-row request text (same index as rows), null = never translated. The
+   *  translation renders below the bubble, outside its frame, and only once the relay answers. */
+  translateTexts?: readonly (string | null)[];
 }>();
 </script>
 
-<template><span v-for="(row, i) in rows" :key="keys?.[i] ?? i" class="chat-bubble" data-kind="talk" :data-side="row.side" :data-tone="row.tone" :data-chained="row.chained ? 'true' : undefined" :style="row.style"><span v-if="(row.name && !row.chained) || (timestamps && times[i])" class="chat-bubble-head"><span v-if="row.name && !row.chained" class="chat-bubble-name">{{ row.name }}</span><span v-if="timestamps && times[i]" class="chat-bubble-time">{{ times[i] }}</span></span><span class="chat-bubble-text"><ChatEmojiText :text="row.rest" /></span></span></template>
+<template><template v-for="(row, i) in rows" :key="keys?.[i] ?? i"><span class="chat-bubble" data-kind="talk" :data-side="row.side" :data-tone="row.tone" :data-chained="row.chained ? 'true' : undefined" :style="row.style"><span v-if="(row.name && !row.chained) || (timestamps && times[i])" class="chat-bubble-head"><span v-if="row.name && !row.chained" class="chat-bubble-name">{{ row.name }}</span><span v-if="timestamps && times[i]" class="chat-bubble-time">{{ times[i] }}</span></span><span class="chat-bubble-text"><ChatEmojiText :text="row.rest" /></span></span><ChatTranslationLine v-if="translateTexts?.[i]" :request-text="translateTexts[i] ?? null" variant="bubble" /></template></template>
 
 <style scoped>
 .chat-bubble {

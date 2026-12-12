@@ -11,7 +11,7 @@ import { permanentInjuryKeys, type PermanentInjuryKey } from './permanentInjurie
 import { DICE_COVERAGE_TEXT, TWO_D6_SHARE, actionFaces, actionLikelihood, allDiceLikelihood, armourLikelihood, blockLikelihood, diceCoverageNote, diceFacts, emptyTally, turnsLikelihood, oneInOdds, twoD6Totals, type DiceCoverage, type DiceCoverageNote, type DiceFact, type DiceTally, type Likelihood, type TurnsAttackRecord } from './diceStats';
 import { normalCdf, normalInv, KIND_MAX_COUNT, LUCK_ODDS_CAP, NOT_MEASURED } from './diceLuck';
 import { emptyBreaks, oneInX, type BreakEntry, type LuckBreaks } from './luckBreaks';
-import type { CutShortEntry } from './turnsCutShort';
+import type { StatsV2Record } from './statsFold';
 import { addedSkillsLast, playerRosterSkills, type RosterSkill } from './skillDisplay';
 import { sppEarnedThisGame } from './logic/sppEarned';
 import { advancementReadiness, advancementsTaken, type AdvancementReadiness } from './postGameAdvancement';
@@ -31,7 +31,7 @@ export interface PostGameSnapshot {
    *  4 (owner 10-15): a KO is valued by its drive and each KO recovery roll is its own trial; re-tallied.
    *  5 (owner 10-16): Steady Footing discounts a fall, and a chain push into the crowd is its own trial; re-tallied.
    *  6 (owner 10-16): the Luck row counts lucky and bad breaks (DiceTally.breaks); re-tallied.
-   *  7 (owner 10-16): the Turns cut short line (DiceTally.cutShort); re-tallied. */
+   *  7 (owner 10-16): a tally field since dropped; a cached snapshot that still carries it is read as is. */
   version: 7;
   /** `${server}|${gameId}` — the Play blade looks a FUMBBL replay id up as `fumbbl|<id>`. */
   key: string;
@@ -48,6 +48,9 @@ export interface PostGameSnapshot {
   defectors: string[] | null;
   /** playerId → renderer portrait data URL, captured at settle time (the renderer is gone by Details time) */
   portraits: Record<string, string>;
+  /** Owner 12-10 (Statistics panel): OPTIONAL - the game's statistics from the one fold, HOME's side first (a pane
+   *  cached before it has none: its "This game" view then says so). */
+  statsV2?: StatsV2Record | null;
 }
 
 export function postGameKey(server: string, gameId: string | number): string { return `${server}|${gameId}`; }
@@ -461,7 +464,7 @@ export function pgHasMarker(like: Likelihood): boolean { return like.measured &&
 
 // Owner 10-09: each Likelihood row states the plain numbers behind it - what happened, and what fair dice expect.
 export interface PgLikelihoodRow {
-  key: 'all' | 'armour' | 'turns' | 'luck' | 'cut' | 'action' | 'block';
+  key: 'all' | 'armour' | 'turns' | 'luck' | 'action' | 'block';
   label: string;
   like: Likelihood;
   /** Owner 10-15 (the Luck row): the figure shown in place of the "1 in N", and its hover text. */
@@ -537,7 +540,6 @@ export function pgLikelihoodRows(t: DiceTally): PgLikelihoodRow[] {
       [{ get label() { return $t('cards.postGame.text.injuries'); }, value: turnsValue }, { get label() { return $t('cards.postGame.text.results'); }, value: removals }, { get label() { return $t('cards.postGame.text.koRecoveries'); }, value: recoveries }, { get label() { return $t('cards.postGame.text.attacks'); }, value: String(n(turns.attacks)) }],
       $t('pg.extra.injury', { turnsValue }))),
     pgLuckRow(t),
-    pgCutShortRow(t),
     pgLikelihoodRow('action', $t('pg.row.action'), actionLike, $t('pg.summary.action', { passed: n(action.passed), n: actionLike.n, expected: exp1(action.expected) }),
       [{ get label() { return $t('cards.postGame.text.passed'); }, value: $t('pg.passedOf', { passed: n(action.passed), n: actionLike.n }) }, { get label() { return $t('cards.postGame.text.expected'); }, value: exp1(action.expected) }],
       $t('pg.extra.action')),
@@ -554,8 +556,8 @@ export function pgLikelihoodRows(t: DiceTally): PgLikelihoodRow[] {
  * - a word on the right, by how many standard deviations the result sits from expected:
  *     under 1 "Just a game of Blood Bowl" · 1-2 "A bit lucky / unlucky" · 2-3 "Nuffle loves / hates you" ·
  *     3 or more "LUCKER DOG!!!!!" / "Comedy Mega Dicing".
- * `sigma` is signed lucky-positive, from the same chance the marker and the "1 in N" use (Luck and Turns cut short have
- * no exact tail: their own standard score). Nothing is invented: it is the row's own Likelihood, re-read.
+ * `sigma` is signed lucky-positive, from the same chance the marker and the "1 in N" use (Luck has
+ * no exact tail: its own standard score). Nothing is invented: it is the row's own Likelihood, re-read.
  */
 export type PgGaugeBand = 'average' | 'bitLucky' | 'bitUnlucky' | 'nuffleLoves' | 'nuffleHates' | 'luckerDog' | 'comedyMegaDicing';
 export interface PgGaugeReading {
@@ -611,15 +613,15 @@ export function pgGaugeWord(band: PgGaugeBand): string {
 }
 /** The gauge's spoken text: the word and the percentile, then the odds sentence (just the sentence with nothing measured). */
 export function pgGaugeAria(row: PgLikelihoodRow, g: PgGaugeReading, spoken: string): string {
-  // Sol r2: Luck and Turns cut short speak counts, not odds - their "1 in N" box is spoken here (the box is aria-hidden)
-  const sentence = (row.key === 'luck' || row.key === 'cut') && g.odds ? $t('pg.gauge.ariaOdds', { sentence: spoken, odds: g.odds }) : spoken;
+  // Sol r2: Luck speaks counts, not odds - its "1 in N" box is spoken here (the box is aria-hidden)
+  const sentence = row.key === 'luck' && g.odds ? $t('pg.gauge.ariaOdds', { sentence: spoken, odds: g.odds }) : spoken;
   return g.percentile
     ? $t('pg.gauge.aria', { label: row.label, word: g.word, pct: $t('pg.gauge.percentileTitle', { p: g.percentile }), sentence })
     : $t('pg.gauge.ariaPlain', { label: row.label, sentence });
 }
-/** The word's hover text: Luck and Turns cut short keep their counts here (they used to be the right-hand figure). */
+/** The word's hover text: Luck keeps its counts here (they used to be the right-hand figure). */
 export function pgGaugeTitle(row: PgLikelihoodRow): string {
-  const counts = row.key === 'luck' || row.key === 'cut' ? row.value : '';
+  const counts = row.key === 'luck' ? row.value : '';
   const rest = row.valueTitle ?? row.detail;
   return counts && rest ? $t('pg.gauge.titleJoin', { a: counts, b: rest }) : counts || rest;
 }
@@ -631,7 +633,7 @@ export function pgGaugeReading(row: PgLikelihoodRow): PgGaugeReading {
   const sigma = row.key === 'turns' && like.zShown !== 0 && Number.isFinite(like.z) ? Math.sign(like.zShown) * Math.abs(like.z) : pgGaugeSigma(like);
   let odds: string | null;
   if (row.key === 'turns') odds = like.average ? null : row.value ?? null; // "1 in N games" (pgInjuryDiceRow)
-  else if (row.key === 'luck' || row.key === 'cut') {
+  else if (row.key === 'luck') {
     const tail = sigma === 0 ? 1 : 1 - normalCdf(Math.abs(sigma));
     odds = tail >= 0.5 ? null : pgOdds({ ...like, tail, average: false });
   } else odds = like.average ? null : pgOdds(like);
@@ -697,34 +699,6 @@ export function pgTeamBreaks(t: DiceTally): LuckBreaks | null {
   out.log.sort((a, b) => a.half - b.half || a.slot - b.slot || Math.abs(a.seq) - Math.abs(b.seq));
   if (t.breaks?.played) out.played = [...t.breaks.played];
   return out;
-}
-/** Owner 10-16: one turnover of the Turns cut short line as a story line: "0.9 of a turn: 3+ dodge failed, Bob, turn 2
- *  (first action, second turn in a row)". */
-export function pgCutShortLine(e: CutShortEntry): string { return pgCutShortParts(e).map((part) => typeof part === 'string' ? part : part.name).join(''); }
-/** Owner 10-17: the same line as tokens (the roller is a name chip). */
-export function pgCutShortParts(e: CutShortEntry): PgStatPart[] {
-  const flag = e.streak ? $t('cards.postGame.cutShort.firstActionStreak') : e.firstAction ? $t('cards.postGame.cutShort.firstAction') : '';
-  return [$t('cards.postGame.text.p0OfATurn', { p0: e.cost.toFixed(1), label: e.label }), { playerId: e.player, name: e.playerName || e.player }, `, ${pgWhen(e)}${flag}`];
-}
-/**
- * Owner 10-16: TURNS CUT SHORT, its own line under Luck (turnsCutShort.ts): the share of each turn the team lost to its
- * turnovers, against the shares expected from every turnover-capable roll. "A (E expected)", the hover the difference;
- * the popover lists the turnovers. One-sided: never credited to the opponent. The gauge marker sits at
- * (A - E) / sqrt(sum of share^2 x p x (1 - p)); no z is printed.
- */
-function pgCutShortRow(t: DiceTally): PgLikelihoodRow {
-  const c = t.cutShort;
-  if (!c) return pgLikelihoodRow('cut', $t('cards.postGame.text.turnsCutShort'), NOT_MEASURED, '', [], '');
-  const z = c.variance > 1e-12 ? (c.actual - c.expected) / Math.sqrt(c.variance) : 0;
-  const like: Likelihood = { measured: true, n: c.rolls, unmeasured: 0, score: c.actual, expected: c.expected, z, tail: 1, average: Math.abs(z) < 0.5, zShown: Math.max(-4, Math.min(4, -z)) };
-  if (c.rolls === 0 && c.log.length === 0) return pgLikelihoodRow('cut', $t('cards.postGame.text.turnsCutShort'), { ...like, n: 0 }, '', [], '');
-  const value = $t('cards.postGame.value.p0P1Expected', { p0: c.actual.toFixed(1), p1: c.expected.toFixed(1) });
-  const diff = $t('cards.postGame.diff.p0TurnsAgainstExpected', { p0: pgSigned(c.actual - c.expected) });
-  return {
-    key: 'cut', get label() { return $t('cards.postGame.text.turnsCutShort'); }, like, value, valueTitle: diff, valueAverage: like.average, sentence: `${value}; ${diff}`, summary: `${value} · ${diff}`, detail: diff,
-    stats: [{ get label() { return $t('cards.postGame.text.turnsCutShort'); }, value: c.actual.toFixed(1) }, { get label() { return $t('cards.postGame.text.expected'); }, value: c.expected.toFixed(1) },
-      ...(c.log.length ? [{ label: '', value: 'Turnovers' }, ...c.log.map((e) => ({ label: '', value: pgCutShortLine(e), parts: pgCutShortParts(e) }))] : [])],
-  };
 }
 /** i18n (Astra r1 #8): the turn phrase as one whole message per half. */
 function pgWhenText(half: number, turn: number): string {

@@ -10,11 +10,8 @@
 // progress up to the team turn under way.
 
 import type { BreakEntry, LuckBreaks } from './luckBreaks';
-import type { CutShortEntry } from './turnsCutShort';
-import { pgBreakLine, pgCutShortLine } from './postGameProjection';
-/** A chart entry: a break (lucky +1 / bad -1, listed once from the lucky side), or a turn cut short (owner 10-16:
- *  minus its cost, one-sided, listed for its own team). */
-type ChartEntry = BreakEntry & { weight?: number; oneSided?: string };
+import { pgBreakLine } from './postGameProjection';
+type ChartEntry = BreakEntry;
 
 export type LuckSide = 'home' | 'away';
 export interface LuckChartSlot {
@@ -52,11 +49,8 @@ const key = (half: number, slot: number) => `${half}|${slot}`;
  * model's turnData), null when unknown (the axis then runs to the last break). `names` label the series.
  */
 export function luckChart(home: LuckBreaks | null, away: LuckBreaks | null, clock: { half: number; turnHome: number; turnAway: number } | null,
-  names: Record<LuckSide, string>, cut: Partial<Record<LuckSide, readonly CutShortEntry[]>> = {}): LuckChart {
-  // owner 10-16: a turn cut short counts against its team's net in that turn (minus its cost)
-  const cutEntries = (side: LuckSide): ChartEntry[] => (cut[side] ?? []).map((e) => ({ seq: e.seq, label: e.label, player: e.player, playerName: e.playerName, half: e.half, slot: e.slot,
-    turn: e.turn, p: 1, lucky: false, col: e.col, after: e.after, weight: e.cost, oneSided: pgCutShortLine(e) }));
-  const logs: Record<LuckSide, ChartEntry[]> = { home: [...(home?.log ?? []), ...cutEntries('home')], away: [...(away?.log ?? []), ...cutEntries('away')] };
+  names: Record<LuckSide, string>): LuckChart {
+  const logs: Record<LuckSide, ChartEntry[]> = { home: [...(home?.log ?? [])], away: [...(away?.log ?? [])] };
   const all = [...logs.home, ...logs.away].filter((e) => e.half >= 1);
   const played = (home?.played?.length ?? 0) >= (away?.played?.length ?? 0) ? home?.played ?? [] : away?.played ?? [];
   // (Astra chart r6: a break before the first played turn - the opening kick-off - needs the played-turn axis too)
@@ -120,10 +114,9 @@ function draw(slots: AxisSlot[], logs: Record<LuckSide, ChartEntry[]>, names: Re
       const ex = xk ? slots.findIndex((s) => s.extra === xk) : -1;
       const i = own ?? (ex >= 0 ? ex : xk ? null : at.get(key(e.half, e.slot)) ?? null);
       if (i == null) continue;
-      slots[i]!.net[side] += (e.lucky ? 1 : -1) * (e.weight ?? 1);
+      slots[i]!.net[side] += (e.lucky ? 1 : -1);
       // each break sits in both logs (lucky in one, bad in the other): list it from the lucky side only
-      if (e.oneSided) slots[i]!.lines.push({ side, text: `${names[side]}: ${e.oneSided}` });
-      else if (e.lucky) slots[i]!.lines.push({ side, text: `${names[side]}: ${pgBreakLine(e)}` });
+      if (e.lucky) slots[i]!.lines.push({ side, text: `${names[side]}: ${pgBreakLine(e)}` });
     }
   }
   const plot = { left: PAD.left, right: LUCK_CHART_W - PAD.right, top: PAD.top, bottom: LUCK_CHART_H - PAD.bottom, zero: 0 };

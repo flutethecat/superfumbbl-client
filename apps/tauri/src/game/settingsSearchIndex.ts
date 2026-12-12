@@ -209,6 +209,7 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   { id: 'ui.chatToasts', tab: 'ui', label: 'settings.ui.chatNotifications.chatToasts', info: 'settings.info.chatToasts', group: 'settings.ui.chatNotifications.chatNotifications', when: ['!settings.chatDisabled'] },
   { id: 'ui.chatToastPosition', tab: 'ui', label: 'settings.ui.chatNotifications.chatToastPosition', info: 'settings.info.chatToastPos', group: 'settings.ui.chatNotifications.chatNotifications', when: ['!settings.chatDisabled && settings.chatToastsEnabled'] },
   { id: 'ui.chatToastTextSize', tab: 'ui', label: 'settings.ui.chatNotifications.chatToastTextSize', info: 'settings.info.chatToastTextSize', group: 'settings.ui.chatNotifications.chatNotifications' },
+  { id: 'ui.chatTranslate', tab: 'ui', label: 'settings.ui.chatNotifications.chatTranslate', info: 'settings.info.chatTranslate', group: 'settings.ui.chatNotifications.chatNotifications', when: ['!settings.chatDisabled'] },
   { id: 'ui.coachPanels', tab: 'ui', label: 'settings.ui.elementOpacity.coachPanels', info: 'settings.info.opacity', group: 'settings.ui.opacity.opacity' },
   { id: 'ui.scoreboard', tab: 'ui', label: 'settings.ui.elementOpacity.scoreboard', info: 'settings.info.opacity', group: 'settings.ui.opacity.opacity' },
   { id: 'ui.quickBar', tab: 'ui', label: 'settings.ui.elementOpacity.quickBar', info: 'settings.info.opacity', group: 'settings.ui.opacity.opacity' },

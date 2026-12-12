@@ -79,7 +79,7 @@ function rowPieces(row: Element): { pieces: Piece[]; text: string } {
         text += t.data;
       } else if (child.nodeType === 1) {
         const e = child as Element;
-        if (e.matches(INVISIBLE_COPY)) continue;
+        if (e.matches(INVISIBLE_COPY) || e.hasAttribute('data-chat-translation')) continue; // search reads the original
         // atoms: a chat emoji reads as its :shortcode:; a die whose artwork failed shows its number through CSS
         // (::after attr(data-value)), so that number is its visible text (Astra 10-16)
         const fallbackDie = e.matches('.d6-face-fallback, .block-die-fallback');
@@ -165,12 +165,18 @@ export function paneRowsHost(container: Element): Element {
   return first && first.hasAttribute('data-pane-rows') ? first : container;
 }
 
+/** The pane's rows: the row block's children, less chat translations (a Bubbles translation is its own element after
+ *  its bubble, outside the frame; search and the row keys count messages, Neon r1). */
+export function paneRows(container: Element): Element[] {
+  return Array.from(paneRowsHost(container).children).filter((el) => !el.hasAttribute('data-chat-translation'));
+}
+
 export function applyPaneSearch(container: Element | null, hitRows: readonly number[], currentRow: number | null, query: string): { all: Range[]; current: Range[] } {
   const reg = highlightRegistry();
   const all: Range[] = [];
   const current: Range[] = [];
   if (container) {
-    const rows = paneRowsHost(container).children;
+    const rows = paneRows(container);
     for (let i = 0; i < rows.length; i++) {
       rows[i]!.removeAttribute('data-search-hit');
       rows[i]!.removeAttribute('data-search-current');
@@ -198,7 +204,7 @@ export function applyPaneSearch(container: Element | null, hitRows: readonly num
  */
 export function revealPaneRow(container: HTMLElement | null, rowIndex: number | null, match?: Range | null): void {
   if (!container || rowIndex == null) return;
-  const row = paneRowsHost(container).children[rowIndex] as HTMLElement | undefined;
+  const row = paneRows(container)[rowIndex] as HTMLElement | undefined;
   if (!row) return;
   const rowRect = row.getBoundingClientRect();
   const box = container.getBoundingClientRect();

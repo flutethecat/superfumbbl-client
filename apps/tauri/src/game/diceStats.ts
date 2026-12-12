@@ -31,8 +31,6 @@ import {
   type AttackOutcomes, type ArmourTier, type ChainPlayer, type ChainResult, type TurnClock,
 } from './turnsLost';
 import { prayerForWireValue } from './prayerCatalog';
-import { createTurnPresentationContext, turnEndIsTurnover, turnoverArmStep, type TurnPresentationContext } from './turnPresentation';
-import { cutCost, emptyCutShort, turnShare, FIRST_ACTION_SHARE, type CutShort } from './turnsCutShort';
 import { breakDelta, emptyBreaks, injuryRollOutcomes, rollOutcomes, type BreakOutcome, type LuckBreaks } from './luckBreaks';
 import { $t, data } from '../i18n';
 
@@ -101,9 +99,6 @@ export interface DiceTally {
    *  only; absent on tallies kept before them (the row reads "not measured"). */
   breaks?: LuckBreaks;
   breaksTurns?: LuckBreaks;
-  /** Owner 10-16: the "Turns cut short" line (turnsCutShort.ts): the acting team's turnovers weighted by the share of
-   *  the turn left. Team tallies only; absent on tallies kept before it (the row reads "not measured"). */
-  cutShort?: CutShort;
 }
 
 /** One trial of the Turns lost row: an attack, or a KO recovery roll credited to the attacker who caused the KO. */
@@ -231,15 +226,6 @@ export interface DiceStats {
    *  crowd injury, a Steady Footing roll): they count no outcome yet. From the face picked; dropped at the next roll,
    *  block or turn end. */
   turnsPending?: number[];
-  /** Owner 10-16 (Turns cut short): the acting team's players on the pitch at the start of its turn (`key` =
-   *  half|team|turnNr), the last turnover-capable roll or block (its share, whether its chance was measured), the
-   *  client's own turnover heuristic and the roll that armed it, and whether each team's previous turn ended in a
-   *  first-action turnover (streaks). */
-  tcsStart?: { key: string; n: number } | null;
-  tcsLast?: TcsHit | null;
-  tcsArm?: TurnPresentationContext;
-  tcsHit?: TcsHit | null;
-  tcsLastFirst?: Record<string, boolean>;
   /** Owner 10-16 (chain pushes): the last block whose expectation carries a chain-push surf - a crowd injury of a player
    *  on `victimTeamId` other than the block's defender is booked against its trial. Dropped at the next block and at
    *  every turn end. */
@@ -248,9 +234,6 @@ export interface DiceStats {
    *  roll names as its outcome (player -> TurnsAttackRecord.id and its team). Dropped at the next roll of any other kind. */
   turnsFooting?: Record<string, { teamId: string; attackId: number }> | null;
 }
-/** Owner 10-16 (Turns cut short): a turnover-capable roll or block of the acting team. */
-/** `player` = the roller's id, `playerName` his name (Astra 10-17: the id drives the name chip's detail). */
-export interface TcsHit { share: number; measured: boolean; label: string; player: string; playerName: string; teamId: string; half: number; slot: number; turn: number; col?: number; after?: number }
 /** Owner 10-16: the chain-push surf trial of a block (see DiceStats.turnsChain). */
 export interface TurnsChain {
   blockDefender: string;
@@ -334,7 +317,7 @@ export function emptyTally(): DiceTally {
   return { d6: [0, 0, 0, 0, 0, 0, 0], block: [0, 0, 0, 0, 0, 0, 0], armour: [], injury: [],
     dodgeFaces: [0, 0, 0, 0, 0, 0, 0], armourFaces: [0, 0, 0, 0, 0, 0, 0], injuryFaces: [0, 0, 0, 0, 0, 0, 0], oneNinth: 0, oneThirtySixth: 0,
     blocks: 0, failedBlocks: 0, dodges: 0, failedDodges: 0, pickups: 0, failedPickups: 0, rushes: 0, failedRushes: 0, d6Seq: [], blockSeq: [], tests: [], turns: [],
-    luck: emptyLuck(), breaks: emptyBreaks(), cutShort: emptyCutShort() };
+    luck: emptyLuck(), breaks: emptyBreaks() };
 }
 
 export function emptyDiceStats(gameId: string | null = null): DiceStats {
@@ -763,6 +746,23 @@ function noteInjuryReportLuck(stats: DiceStats, game: GameJson | null, commandNr
   }
 }
 
+/** Owner 12-10 (Statistics panel): one injury report as an injury-table trial, valued exactly as the Injury row values it
+ *  (the attacker's Mighty Blow, the victim's Thick Skull, Stunty in the modifiers). Null = not measurable (an unvalued
+ *  modifier, a stated result that disagrees with the table, no injury roll shown). For EVERY injury on a player, whoever
+ *  caused it - the panel's suffered / dealt rows count crowd pushes and own-block falls too. */
+export function injuryReportTrial(game: GameJson | null, r: Report): ReturnType<typeof injuryTrial> {
+  const roll = Array.isArray(r.injuryRoll) ? (r.injuryRoll as unknown[]).filter(isD6) : [];
+  const defenderId = typeof r.defenderId === 'string' ? r.defenderId : null;
+  if (!game || roll.length !== 2 || !playerJson(game, defenderId)) return null;
+  const modifiers = Array.isArray(r.injuryModifiers) ? r.injuryModifiers.map((x) => String(x)) : [];
+  const attackerId = typeof r.attackerId === 'string' && playerJson(game, r.attackerId) ? r.attackerId : null;
+  if (modifiers.includes('Mighty Blow') && !attackerId) return null;
+  return injuryTrial({ dice: [roll[0]!, roll[1]!], modifiers, thickSkull: has(game, defenderId, 'Thick Skull'),
+    // Neon 12-11: a crowd push's stunned result is stated as RESERVE (9, InjuryTypeCrowd): it is the stunned level, and
+    // leaving it unmeasured would keep only the crowd pushes that ended in a KO or casualty
+    mightyBlow: attackerId ? mightyBlowValue(game, attackerId) : 1, statedState: (Number(r.injury) & 0xff) === 9 ? 4 : Number(r.injury) & 0xff });
+}
+
 // ---- turns lost (owner 10-15; the definitions and the maths live in turnsLost.ts) ----
 //
 // EXPECTED turns, summed at the ATTACK over every attack a team makes on its opponent (owner 10-15: "indicative of the
@@ -1135,7 +1135,6 @@ function noteBlockTurns(stats: DiceStats, game: GameJson | null, attacker: strin
   atRoll: { defenderTacklezones: boolean; blitz: boolean; sameFrame: boolean } | null, pitch: DiceStats['turnField'] = null, crowdReadable = true, chosenFace: number | null = null): void {
   const a = teamOf(game, attacker), d = teamOf(game, defender);
   stats.turnsPending = [];
-  stats.tcsLast = null;
   if (!game || !attacker || !defender || !a || !d || a.teamId === d.teamId) return;
   const links = (stats.turnsLinks ??= {});
   stats.turnsCrowd = null; stats.turnsChain = null; stats.turnsFooting = null;
@@ -1205,8 +1204,6 @@ function noteBlockTurns(stats: DiceStats, game: GameJson | null, attacker: strin
   const defenderFooting = has(game, defender, STEADY_FOOTING) && tacklezones ? STEADY_FOOTING_FAIL6 : 6;
   const attackerBefore = pitch?.[attacker];
   const attackerFooting = has(game, attacker, STEADY_FOOTING) && (!attackerBefore || (attackerBefore[2] & DISTRACTED_BITS) === 0) ? STEADY_FOOTING_FAIL6 : 6;
-  // owner 10-16 (Turns cut short): the blocker's fall turns the turn over - P(he falls) x the share of the turn left
-  noteCutShortRoll(stats, game, attacker, outcome.attackerDown * attackerFooting / (outcome.den * 6), `${blockLabel(nrOfDice!)}: own fall`, clock);
   if (attackUnread) {
     turnsUnmeasured(tallies);
     links[defender] = { attacker, measured: false };
@@ -1641,108 +1638,6 @@ function playedCol(stats: DiceStats, teamId: string, at: { half: number; slot: n
   const last = played[played.length - 1];
   return last && last.half === at.half && last.slot === at.slot ? { col: played.length - 1 } : { after: played.length };
 }
-// ---- Turns cut short (owner 10-16; the definitions live in turnsCutShort.ts) ----
-/** What the client treats as a turnover-capable failure (turnPresentation.ts TURNOVER_FAIL_IDS). */
-const TCS_ROLL_IDS = new Set(['dodgeRoll', 'goForItRoll', 'pickUpRoll', 'passRoll', 'catchRoll', 'leapRoll',
-  // Astra cut r1 #3 (the owner lists jumps): a failed jump's knock-down arms the turnover
-  'jumpRoll']);
-const playing = (team: TeamLike, id: string) => team.playerArray.some((p) => p.playerId === id);
-function actingTeamOf(game: GameJson, clock: TurnClock | null): TeamLike {
-  const home = clock?.homePlaying ?? (game as { homePlaying?: unknown }).homePlaying === true;
-  return (home ? game.teamHome : game.teamAway) as unknown as TeamLike;
-}
-/** The share of the acting team's turn left at a roll by `actingId`, read from the pitch before the frame. */
-function cutShortShare(stats: DiceStats, game: GameJson, team: TeamLike, actingId: string | null, clock: TurnClock | null): number {
-  const ids = new Set(team.playerArray.map((p) => p.playerId));
-  const onPitch = Object.entries(stats.turnField ?? {}).filter(([id, [x]]) => ids.has(id) && x >= 0).map(([id]) => id);
-  const turnNr = clock ? clockTurnOf(game, clock, team.teamId) : 0;
-  const act = stats.activeTurn?.[team.teamId];
-  const activated = act && clock && act.half === clock.half && act.turn === turnNr ? act.players : new Set<string>();
-  let unused = onPitch.filter((id) => !activated.has(id)).length;
-  // the acting player's own activation is not complete: it counts as unused
-  if (actingId && activated.has(actingId) && onPitch.includes(actingId)) unused += 1;
-  const key = `${clock?.half}|${team.teamId}|${turnNr}`;
-  return turnShare(unused, stats.tcsStart?.key === key ? stats.tcsStart.n : onPitch.length);
-}
-/** A turnover-capable roll (or block) of the acting team: P(failure) x the share, booked now; remembered as the roll a
- *  turnover would be charged to. `pFail` null = its chance cannot be read (nothing booked, and no turnover charged). */
-function noteCutShortRoll(stats: DiceStats, game: GameJson | null, rollerId: string | null, pFail: number | null, label: string, clock: TurnClock | null): void {
-  if (!game || !rollerId) return;
-  // Astra cut r3: only a roll made in regular play can end a team turn (a kick-off Blitz! is not one) - read from the
-  // turn state before the frame, never from a mode its own result changed
-  if (clock?.regular === false) { stats.tcsLast = null; return; }
-  const team = actingTeamOf(game, clock);
-  if (!team.playerArray.some((p) => p.playerId === rollerId)) { stats.tcsLast = null; return; }
-  // (Astra cut r1 #1: the unfinished activation is the acting player's - a catcher's roll is inside the passer's)
-  const acting = typeof game.actingPlayer?.playerId === 'string' && playing(team, game.actingPlayer.playerId) ? game.actingPlayer.playerId : rollerId;
-  const share = cutShortShare(stats, game, team, acting, clock);
-  const at = clockSlot(clock);
-  const name = playerDisplayName(game, rollerId);
-  stats.tcsLast = { share, measured: pFail != null, label, player: rollerId, playerName: name ?? rollerId, teamId: team.teamId, ...at,
-    ...playedCol(stats, (game.teamHome as unknown as TeamLike).teamId, at) };
-  if (pFail == null) return;
-  const c = ((stats.teams[team.teamId] ??= emptyTally()).cutShort ??= emptyCutShort());
-  c.rolls += 1; c.expected += pFail * share; c.variance += share * share * pFail * (1 - pFail);
-}
-/** One report through Turns cut short: the expectation of a turnover-capable roll, the client's own turnover heuristic
- *  (turnPresentation.ts) and, at the turnEnd, the actual share of a turnover. */
-function noteCutShortStep(stats: DiceStats, game: GameJson | null, r: Report, id: string, clock: TurnClock | null): void {
-  if (!game || !clock) return;
-  const team = actingTeamOf(game, clock);
-  const playing = new Set(team.playerArray.map((p) => p.playerId));
-  const roller = typeof r.playerId === 'string' ? r.playerId : null;
-  // (Astra cut r2 #2: a bomb throw's failure does not end the turn - turnoverArmStep disarms it in bombAway)
-  const bomb = id === 'passRoll' && (r.bomb === true || /bomb/i.test(actingAction(game)) || /bomb/i.test(String(game.turnMode ?? '')));
-  if (TCS_ROLL_IDS.has(id) && !bomb && roller && playing.has(roller) && r.reRolled !== true && (id !== 'catchRoll' || /pass|hand/i.test(actingAction(game)))) {
-    const minimum = Number(r.minimumRoll);
-    const trial = isD6(r.roll) && Number.isInteger(minimum) && minimum >= 1 && typeof r.successful === 'boolean' && !passingRuleUnknown(game, id, roller)
-      ? actionTrial(minimum, r.roll, r.successful) : null;
-    const kind = ROLL_NAMES[id] ?? id;
-    noteCutShortRoll(stats, game, roller, trial ? 1 - trial.p : null, `${Math.min(6, Math.max(2, Math.round(minimum) || 2))}+ ${kind} failed`, clock);
-  } else if ((D6_ROLL_FIELDS[id] && id !== 'steadyFootingRoll' && !TCS_ROLL_IDS.has(id)) || ((id === 'dodgeRoll' || id === 'goForItRoll' || id === 'pickUpRoll') && !(roller && playing.has(roller)))) {
-    stats.tcsLast = null; // another roll: a later knock-down is not charged to an earlier roll
-  }
-  const ctx = stats.tcsArm ?? createTurnPresentationContext();
-  const before = ctx.turnoverArmed;
-  const next = turnoverArmStep(ctx, playing, [r], game.turnMode).context;
-  if (!before && next.turnoverArmed) stats.tcsHit = stats.tcsLast ?? null;
-  // Astra cut r1 #2: a later failure while armed (a failed catch after an inaccurate pass) is the one charged
-  else if (next.turnoverArmed && TCS_ROLL_IDS.has(id) && r.successful === false && roller && playing.has(roller) && stats.tcsLast) stats.tcsHit = stats.tcsLast;
-  if (!next.turnoverArmed) stats.tcsHit = null;
-  // Astra cut r2 #1: an interception is no failure of a turnover-capable roll of the acting team - nothing is charged
-  if (id === 'interceptionRoll' && r.successful === true) stats.tcsHit = null;
-  // Owner 11-16 (g1964457): a referee send-off is a turnover but no failed turnover-capable roll - nothing is charged
-  if ((id === 'referee' || id === 'biasedRef') && r.foulingPlayerBanned === true) stats.tcsHit = null;
-  stats.tcsArm = next;
-  // a successful roll arms nothing: it is no longer the roll a turnover would be charged to
-  if (TCS_ROLL_IDS.has(id) && r.successful === true && roller && playing.has(roller)) stats.tcsLast = null;
-  if (id !== 'turnEnd') return;
-  const hit = turnEndIsTurnover(next, r, game.turnMode) ? stats.tcsHit : null;
-  const counted = !!hit && hit.measured && hit.teamId === team.teamId;
-  const first = counted && hit!.share >= FIRST_ACTION_SHARE;
-  const lastFirst = (stats.tcsLastFirst ??= {});
-  if (counted) {
-    const streak = first && lastFirst[team.teamId] === true;
-    const cost = cutCost(hit!.share, streak);
-    const c = ((stats.teams[team.teamId] ??= emptyTally()).cutShort ??= emptyCutShort());
-    c.actual += cost;
-    const { measured: _m, teamId: _t, ...where } = hit!;
-    c.log.push({ ...where, seq: stats.breakSeq = (stats.breakSeq ?? 0) + 1, playerName: hit!.playerName ?? hit!.player, share: hit!.share, cost, firstAction: first, streak });
-  }
-  lastFirst[team.teamId] = first;
-  stats.tcsArm = createTurnPresentationContext(); stats.tcsHit = null; stats.tcsLast = null;
-}
-/** The acting team's players on the pitch when its turn starts (the first frame of the turn in regular play). */
-function noteCutShortTurnStart(stats: DiceStats, game: GameJson | null): void {
-  const clock = readTurnClock(game);
-  if (!game || !clock || !clock.regular) return;
-  const team = actingTeamOf(game, clock);
-  const key = `${clock.half}|${team.teamId}|${clockTurnOf(game, clock, team.teamId)}`;
-  if (stats.tcsStart?.key === key) return;
-  const field = fieldSnapshot(game) ?? {};
-  const ids = new Set(team.playerArray.map((p) => p.playerId));
-  stats.tcsStart = { key, n: Object.entries(field).filter(([id, [x]]) => ids.has(id) && x >= 0).length };
-}
 /** The outcome a Turns lost trial came to: 0 nothing, 1 stun, 2 KO, 3 casualty, 4 crowd stun (its outcomes' order). */
 function recordHappened(rec: TurnsAttackRecord): number {
   const o = rec.outcome.toLowerCase();
@@ -1909,7 +1804,6 @@ export function ingestDiceReports(stats: DiceStats, gameId: string | null, comma
     stats.lastArmourTrial = null; stats.lastInjuryTrial = null;
     stats.turnClock = null; stats.turnDefender = null; stats.turnsLinks = {}; stats.turnsOpen = []; stats.turnsSeq = 0; stats.lastTurnsTrial = null;
     stats.turnField = null; stats.turnsCrowd = null; stats.koChains = {}; stats.turnsAttackSeq = 0; stats.turnsChain = null; stats.turnsFooting = null; stats.breakSeq = 0; stats.turnsPending = [];
-    stats.tcsStart = null; stats.tcsLast = null; stats.tcsArm = createTurnPresentationContext(); stats.tcsHit = null; stats.tcsLastFirst = {};
     delete stats.coverage; delete stats.turnover; delete stats.revision;
   }
   if (commandNr != null) {
@@ -1947,7 +1841,6 @@ export function ingestDiceReports(stats: DiceStats, gameId: string | null, comma
     }
     const id = String(r.reportId ?? '');
     const playerId = typeof r.playerId === 'string' ? r.playerId : null;
-    noteCutShortStep(stats, game, r, id, id === 'turnEnd' ? stats.turnClock ?? rollClock() : rollClock()); // (a turnEnd: the turn it ends)
     // owner 10-16: a block's Steady Footing roll comes before any other roll; a successful one names its trial's outcome
     const actionRoll = id === 'dodgeRoll' || id === 'goForItRoll' || id === 'pickUpRoll' || !!D6_ROLL_FIELDS[id];
     if (stats.turnsFooting && actionRoll && id !== 'steadyFootingRoll') stats.turnsFooting = null;
@@ -2169,10 +2062,6 @@ export function ingestDiceReports(stats: DiceStats, gameId: string | null, comma
   // turns lost: knock-outs missing the turns that started in this frame; then this frame's state is the next one's
   advanceTurnsLost(stats, game);
   rebuildTurnsBreaks(stats);
-  noteCutShortTurnStart(stats, game);
-  // Astra cut r2 #1: the heuristic's drive-boundary disarm (turnoverArmStep) also for a frame with no reports
-  const modeNow = String(game?.turnMode ?? '');
-  if (game && modeNow !== 'regular' && modeNow !== 'betweenTurns') { stats.tcsArm = createTurnPresentationContext(); stats.tcsHit = null; }
   notePlayedTurn(stats, game);
   const end = readTurnClock(game);
   if (end) stats.turnClock = end;

@@ -34,7 +34,7 @@ type Command = Readonly<Record<string, unknown>>;
 type Report = Record<string, unknown>;
 
 /** The command's reports with an echoed twin dropped (the same report twice in a row inside one command). */
-function commandReports(command: Command): Report[] {
+export function commandReports(command: Command): Report[] {
   const raw = (command.reportList as { reports?: Report[] } | undefined)?.reports ?? [];
   const out: Report[] = [];
   let last: string | null = null;
@@ -52,9 +52,10 @@ function commandReports(command: Command): Report[] {
  * activation count with the turnover verdict. `ordinal` is the command's place in this game's stream (never the wire
  * commandNr: see the header). `homeWasPlaying` = whose turn it was before the command; `model` = the game after it.
  * The turnover context lives in `stats` and is advanced by the one shared heuristic (turnPresentation.ts).
+ * Returns the turn end's turnover verdict, or null when the command ends no turn (owner 12-10: statsV2 reads it).
  */
-export function tallyDiceCommand(stats: DiceStats, ordinal: number, homeWasPlaying: boolean, model: GameJson, command: Command): void {
-  const reports = commandReports(command);
+export function tallyDiceCommand(stats: DiceStats, ordinal: number, homeWasPlaying: boolean, model: GameJson, command: Command, reportsIn?: Report[]): boolean | null {
+  const reports = reportsIn ?? commandReports(command);
   ingestDiceReports(stats, stats.gameId, ordinal, reports, model);
   const changes = (command.modelChangeList as { modelChangeArray?: { modelChangeId?: unknown; modelChangeValue?: unknown }[] } | undefined)?.modelChangeArray ?? [];
   for (const change of changes) {
@@ -63,13 +64,16 @@ export function tallyDiceCommand(stats: DiceStats, ordinal: number, homeWasPlayi
   const playing = new Set((homeWasPlaying ? model.teamHome : model.teamAway).playerArray.map((player) => player.playerId));
   const { context } = turnoverArmStep(stats.turnover ?? createTurnPresentationContext(), playing, reports, model.turnMode);
   const turnEnd = reports.find((report) => String(report.reportId) === 'turnEnd');
+  let verdict: boolean | null = null;
   if (turnEnd) {
     const turnover = turnEndIsTurnover(context, turnEnd, model.turnMode);
+    verdict = turnover;
     noteTurnEnd(stats, model, homeWasPlaying ? 'home' : 'away', turnover);
     if (turnEnd.playerIdTouchdown || turnover) { context.turnoverArmed = false; context.turnoverAfterInjury = false; }
     clearTurnRescueContext(context);
   }
   stats.turnover = context;
+  return verdict;
 }
 
 /** Had any tallied dice been rolled before this snapshot? Only the first drive's set-up is certainly before them. */

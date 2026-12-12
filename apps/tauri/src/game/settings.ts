@@ -1,4 +1,5 @@
 import { reactive, watch } from 'vue';
+import { normalizeChatTranslateTarget, type ChatTranslateLanguage } from './chatTranslate';
 import { SPECTATOR_TACKLE_ZONE_MODES, type SpectatorTackleZoneMode } from './tackleZoneQuickBar';
 import { FORK_EDITION } from './edition';
 import { isMobile } from '../platform';
@@ -466,6 +467,9 @@ export interface AppSettings extends ConfirmationSettings, SettingsReflowFeature
   /** Text size for authored Final-Fantasy chat toasts only. The global UI text
    *  floor can still raise the effective size above this preference. */
   chatToastTextSize: number;
+  /** Owner 10-12 / 12-10: translate incoming chat in the coach's own match to this language ('' = Off, the default).
+   *  One of the Super FUMBBL server's languages (game/chatTranslate.ts). */
+  chatTranslateTarget: '' | ChatTranslateLanguage;
   /** Owner 2026-07-08: pop a toast on an incoming chat line (default on). When OFF,
    *  new chat is surfaced only as an unread-count badge on the CHAT tab. */
   chatToastsEnabled: boolean;
@@ -946,6 +950,7 @@ const DEFAULTS: AppSettings = {
   trailMarks: 'numbers', // owner 08-18: installer default = Numbers (was 'echo')
   chatToastPos: 'left',
   chatToastTextSize: 17, // owner 09-05: 17 px default (was 14.4)
+  chatTranslateTarget: '', // owner 12-10: Off by default
   chatToastsEnabled: true,
   chatDisabled: false,
   chatPoppedOut: false,
@@ -1428,6 +1433,7 @@ function hydrate(rawText: string | null, stampToLocalStorage = true): AppSetting
     // Independent from logFontSize and the global UI floor: older blobs simply adopt
     // the appearance-preserving default, while corrupt/current blobs cannot create
     // unreadably small or layout-breaking authored chat toasts.
+    merged.chatTranslateTarget = normalizeChatTranslateTarget(raw.chatTranslateTarget);
     merged.chatToastTextSize = typeof raw.chatToastTextSize === 'number' && Number.isFinite(raw.chatToastTextSize)
       ? Math.round(Math.min(28, Math.max(12, raw.chatToastTextSize)) * 10) / 10
       : DEFAULTS.chatToastTextSize;

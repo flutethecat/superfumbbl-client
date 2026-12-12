@@ -25,6 +25,7 @@ import { armInterceptionTagFlight, interceptionTagFlightMatches, interceptionTag
 import { claimDiceStats, clearDisplayedDiceRows, diceStats, displayedDiceRows, emptyTally, ingestDiceReports, noteActivation, noteTurnEnd } from './diceStats';
 import { refreshPostGameDice } from './postGameCache';
 import { appendCoachGame, coachGameRecord } from './coachGameHistory';
+import { foldGame, GameStatsFold, statsV2Record, type StatsV2Record } from './statsFold';
 import { teamDiceTally } from './gameStatRows';
 import { postGameKey } from './postGameProjection';
 import { SpectatorDiceLedger } from './spectatorDiceLedger';
@@ -10170,7 +10171,10 @@ function recordPlayedGameHistory(): void {
       server: settings.activeServerTarget, serverId: playedServerId(), savedAt: Date.now(),
       opponentCr: rankPanelOpponentCr(playedServerId(), (g as { gameId?: unknown }).gameId), // owner 11-04: the rank bar's own lookup
     });
-    if (record) void appendCoachGame(record);
+    // owner 12-10: the statistics of this game from the live fold (absent when it never saw this game's snapshot)
+    const folded = liveStats && liveStatsKey === `${liveStatsServer()}|${String((g as { gameId?: unknown }).gameId ?? '')}` ? liveStats.result() : null;
+    const statsV2 = folded && !folded.broken ? statsV2Record(folded, mySide, 'live') : null; // Neon 12-11: as backfill and replay
+    if (record) void appendCoachGame(statsV2 ? { ...record, statsV2 } : record);
   } catch (error) { console.warn('[coachHistory] record failed', error); }
 }
 watch(() => state.endGameSettled, (settled) => { if (settled) recordPlayedGameHistory(); }, { flush: 'sync' });
@@ -15258,7 +15262,7 @@ function spectatorPresentationBackpressured(): boolean {
 }
 
 // In Tauri, append per-game JSONL wire frames with monotonic sequence; logging failures never affect play.
-const wireLog = { gameId: null as number | string | null, file: '', seq: 0 };
+const wireLog = { gameId: null as number | string | null, file: '', seq: 0, seat: '' };
 type TauriInvoke = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
 // 10-13: one shared lookup. A resolved flag set before the import finished handed null to every write made while the
 // import was loading, so the first connection records of a session (join-start's neighbours) were dropped.
@@ -15434,7 +15438,59 @@ function attachConnectionWireLog(target: GameSession): void {
   });
 }
 
+// ---- owner 12-10 (spec-statistics-panel-2026-12-10): the live statistics fold ----
+// A PLAYED seat's inbound frames go, as they arrive, to the one statistics fold (statsFold.ts) - the same frames, at the
+// same point, as the wire log writes them, so a game folded live and one folded later from its wire log give the same
+// numbers. The end-of-game record takes its `statsV2` from it (recordPlayedGameHistory).
+let liveStats: GameStatsFold | null = null;
+/** the server and game the fold belongs to (Sol r1 #7: game ids are per server, so the server is part of its identity) */
+let liveStatsKey = '';
+/** The played server for the fold's identity: the target and the game socket's URL (kept for official FUMBBL seats too,
+ *  whose lastConnect is null - Sol r1 #1). */
+function liveStatsServer(): string { return `${settings.activeServerTarget}|${gameConnectionUrl ?? ''}`; }
+function liveStatsTee(cmd: Record<string, unknown>): void {
+  // a coach seat (official FUMBBL or Super FUMBBL) or a spectator - never a replay (it is folded from its bundle, below).
+  // Only a coach seat's game is RECORDED (recordPlayedGameHistory); a spectator's figures are shown, never kept.
+  if (replay.active) { liveStats = null; liveStatsKey = ''; return; }
+  const id = String(cmd.netCommandId ?? '');
+  if (id === 'serverGameState') {
+    const snapshot = cmd.game as GameJson | undefined;
+    if (!snapshot) return;
+    const gid = String(snapshot.gameId ?? '');
+    const key = `${liveStatsServer()}|${gid}`;
+    if (!liveStats || liveStatsKey !== key) { liveStats = new GameStatsFold(gid); liveStatsKey = key; }
+    liveStats.gameState(snapshot, typeof cmd.commandNr === 'number' ? cmd.commandNr : null);
+    return;
+  }
+  if (liveStats && liveStatsKey === `${liveStatsServer()}|${String(game.value?.gameId ?? '')}`) liveStats.command(cmd);
+}
+/** Owner 12-10 (Statistics panel, "This game"): the statistics of the game on screen from HOME's side ([home, away]):
+ *  the live fold for a coach seat or a spectator, or the replay's bundle folded once. Null when there are none. */
+let replayStats: { bundle: object; record: StatsV2Record | null } | null = null;
+function thisGameStatsV2(): StatsV2Record | null {
+  const g = game.value;
+  if (!g) return null;
+  if (replay.active) {
+    if (!replayBundle) return null;
+    if (replayStats?.bundle !== replayBundle) {
+      let record: StatsV2Record | null = null;
+      try {
+        const folded = foldGame(String(replayBundle.finalState.gameId), createReplaySeed(replayBundle.finalState), replayBundle.commands as Iterable<Record<string, unknown>>);
+        record = folded && !folded.broken ? statsV2Record(folded, 'home', 'replay') : null;
+      } catch (error) { console.warn('[statsFold] replay could not be folded', error); }
+      replayStats = { bundle: replayBundle, record };
+    }
+    return replayStats.record;
+  }
+  if (!liveStats || liveStatsKey !== `${liveStatsServer()}|${String((g as { gameId?: unknown }).gameId ?? '')}`) return null;
+  const folded = liveStats.result();
+  return folded && !folded.broken ? statsV2Record(folded, 'home', 'live') : null;
+}
+/** @internal tests: the live fold's result for the game in progress. */
+export function liveStatsResultForTests() { return liveStats?.result() ?? null; }
+
 function verboseTee(dir: 'in' | 'out', cmd: Record<string, unknown>) {
+  if (dir === 'in') { try { liveStatsTee(cmd); } catch (error) { console.warn('[statsFold] live tee failed', error); liveStats = null; } }
   // Owner 2026-07-10: feed the Developer panel FIRST — independent of the wire-log FILE toggle, so the owner sees the live server-side/client-side stream even with file logging off.
   // Owner 08-18: capture ALWAYS (bug reports attach this ring for every tester); devMode gates only the panel.
   {
@@ -15448,9 +15504,13 @@ function verboseTee(dir: 'in' | 'out', cmd: Record<string, unknown>) {
   const snapshotGame = dir === 'in' && String(cmd.netCommandId ?? '') === 'serverGameState' ? (cmd.game as GameJson | undefined) : undefined;
   const gid = ((snapshotGame?.gameId ?? game.value?.gameId) ?? null) as number | string | null;
   if (gid == null) return; // no game observed yet — nothing to attribute
-  if (gid !== wireLog.gameId) {
+  // Neon r2: who is writing (a coach seat, a spectator, a replay) is part of the file: the same game spectated, then
+  // played (or the reverse) is two files, each with its own header
+  const seat = replay.active ? 'replay' : lastConnect?.mode === 'spectator' ? 'spectator' : 'player';
+  if (gid !== wireLog.gameId || seat !== wireLog.seat) {
     // ROLL to a new file for this newly-observed game (one file per game)
     wireLog.gameId = gid;
+    wireLog.seat = seat;
     wireLog.file = wireLogFileName(gid); // owner 10-22: carries this client instance's tag (wireLogName.ts)
     state.wireLogFile = '';
     // Owner 2026-07-08: enrich the header with each team's NAME + RACE + position names so the observation catalog can document TEAMS (the mid-game delta frames don't carry the roster).
@@ -15468,7 +15528,11 @@ function verboseTee(dir: 'in' | 'out', cmd: Record<string, unknown>) {
     const homeTeam = teamInfo(headerGame?.teamHome);
     const awayTeam = teamInfo(headerGame?.teamAway);
     void writeWireLine(JSON.stringify({ seq: wireLog.seq++, t: Date.now(), header: {
-      gameId: gid, appVersion: APP_VERSION, gitSha: GIT_SHA, home: homeTeam.coach, away: awayTeam.coach, homeTeam, awayTeam, startedAt: new Date().toISOString() } }));
+      // owner 12-10 (Sol r2 #1): the played server's identity, as the history record keys it, so the statistics backfill
+      // never puts one server's game on another's record
+      // Neon 12-11: who wrote it - the backfill and the retention rule read only a coach seat's logs
+      seat,
+      gameId: gid, serverId: playedServerId(), appVersion: APP_VERSION, gitSha: GIT_SHA, home: homeTeam.coach, away: awayTeam.coach, homeTeam, awayTeam, startedAt: new Date().toISOString() } }));
   }
   void writeWireLine(JSON.stringify({ seq: wireLog.seq++, t: Date.now(), dir, cmd }));
 }
@@ -31528,6 +31592,9 @@ watch(() => [state.sessionState, play.active, !!game.value] as const, () => appl
 function handleServerPush(cmd: Record<string, unknown>) {
   const id = String(cmd.netCommandId ?? '');
   const g = game.value;
+  // Owner 12-10 (Statistics panel): the roster commands (serverAddPlayer, zap / unzap ...) are match frames too - the
+  // wire log and the live statistics fold take them, so a log carries every frame the fold applies.
+  if (REPLAY_MODEL_COMMANDS.has(id) && id !== NetCommandId.SERVER_MODEL_SYNC && !spectatorInboundTeed.has(cmd)) verboseTee('in', cmd);
   if (id === NetCommandId.SERVER_USER_SETTINGS) { refreshFumbblSkillSettings(); return; }
   if (id === NetCommandId.SERVER_SOUND) {
     const sound = cmd.sound as string | null | undefined;
@@ -32096,6 +32163,8 @@ function installReplayBundle(bundle: ReplayBundle, preflighted?: PreflightedRepl
 }
 
 export const gameStore = {
+  /** Owner 12-10: the statistics of the game on screen, home's side first (null = none). */
+  thisGameStatsV2,
   /** Upstream's "Skill settings": the coach's FUMBBL-stored Whirling Dervish / Dodge on Stumble values (null = none). */
   fumbblSkillSettings: fumbblSkillSettings as Readonly<typeof fumbblSkillSettings>,
   fumbblSkillSettingsEditable,

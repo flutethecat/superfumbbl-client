@@ -1,6 +1,6 @@
 /**
  * Owner 11-12: the Coach Stats pane's "Sync FUMBBL games" button. On a press (never on its own) it adds the logged-in
- * coach's last 30 FUMBBL games to the local game history (coachGameHistory.ts), so a new user does not start empty.
+ * coach's FUMBBL games to the local game history (coachGameHistory.ts), so a new user does not start empty.
  *
  * Rulings (owner 2026-11-12):
  *  1. One sync per coach per 24 hours, remembered across restarts (localStorage, one key per coach), with a fixed expiry
@@ -30,18 +30,23 @@
  */
 import { reactive } from 'vue';
 import type { GameJson } from '@fumbbl40k/ffb-protocol';
-import { COACH_HISTORY_CAP, coachGameRecord, historyKey, type CoachAppendOutcome, type CoachGameRecord } from './coachGameHistory';
+import { COACH_HISTORY_CAP, coachGameRecord, historyKey, sanitizeStatsV2, type CoachAppendOutcome, type CoachGameRecord } from './coachGameHistory';
+import { flipStatsV2 } from './statsPanel';
 import { coachNameKey } from './fumbblCoachProfile';
 import type { FumbblRecentMatch } from './fumbblRecentMatches';
 import type { PostGameSnapshot } from './postGameProjection';
 import { emptyDiceStats, emptyTally, type DiceTally } from './diceStats';
-import { tallyDiceCommand } from './spectatorDiceLedger';
+import { foldGame, foldTallies, statsV2Record, type GameStatsResult } from './statsFold';
 import { turnSideIsHome } from './blastinSecondBeat';
 import { applyReplayCommand, createReplaySeed, REPLAY_MODEL_COMMANDS } from './replay/replayModel';
 import type { ReplayBundle } from './replay/replayLoader';
 import { replayWhenMs } from './replaySearch';
 
+/** Owner 12-10 (Q12): new games (not already held) one run adds at most. */
 export const COACH_SYNC_GAMES = 30;
+/** The FUMBBL listing kept whole (page 0 of each recent team, as before - no extra requests), so the run can walk past
+ *  held games. */
+export const COACH_SYNC_LIST_LIMIT = 1000;
 export const COACH_SYNC_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 /** One key per coach: this prefix + coachNameKey(coach), holding the cooldown (CoachSyncCooldownRecord JSON). */
 export const COACH_SYNC_KEY_PREFIX = 'superFumbbl.coachStatsSync.v1.';
@@ -305,7 +310,13 @@ export function recordFromSnapshot(snapshot: PostGameSnapshot, row: FumbblRecent
   // (a snapshot re-saved by a later Details view), which would reorder the history and its recent-game windows
   const savedAt = playedAtMs(snapshot.game?.finished, row.when);
   if (savedAt == null) return null;
-  return syncedRecord(snapshot.game, snapshot.tallies, row, coach, savedAt, 'details');
+  const record = syncedRecord(snapshot.game, snapshot.tallies, row, coach, savedAt, 'details');
+  if (!record) return null;
+  // Sol r3 #6: the snapshot's statistics block (home side first), read from the importing coach's side
+  const block = sanitizeStatsV2(snapshot.statsV2);
+  if (!block) return record;
+  const mySide = sideOf(snapshot.game, row, coach);
+  return { ...record, statsV2: mySide === 'away' ? flipStatsV2(block) : block };
 }
 
 /**
@@ -313,21 +324,19 @@ export function recordFromSnapshot(snapshot: PostGameSnapshot, row: FumbblRecent
  * order from the replay seed). Null when a command cannot be followed: the tallies would be partial.
  */
 export function replayTallies(bundle: Pick<ReplayBundle, 'finalState' | 'commands'>): { home: DiceTally; away: DiceTally } | null {
+  const folded = replayFold(bundle);
+  return folded ? foldTallies(folded) : null;
+}
+
+/** Owner 12-10: the replay through the one statistics fold (statsFold.ts), seeded as the replayer seeds it. Null when a
+ *  command cannot be followed or the replay stops before the final whistle: the figures would be partial. */
+export function replayFold(bundle: Pick<ReplayBundle, 'finalState' | 'commands'>): GameStatsResult | null {
   try {
-    const model = createReplaySeed(bundle.finalState);
-    const stats = emptyDiceStats(String(bundle.finalState.gameId));
-    let ordinal = 0;
-    for (const raw of bundle.commands) {
-      if (!REPLAY_MODEL_COMMANDS.has(String(raw.netCommandId))) continue;
-      const command = structuredClone(raw) as typeof raw;
-      const homeWas = turnSideIsHome(model);
-      applyReplayCommand(model, command);
-      tallyDiceCommand(stats, ++ordinal, homeWas, model, command);
-    }
+    const folded = foldGame(String(bundle.finalState.gameId), createReplaySeed(bundle.finalState), bundle.commands as Iterable<Record<string, unknown>>);
     // A replay that stops before the final whistle (a short download, a truncated file) folds cleanly but holds only
     // part of the game's dice: it is not this game's tally.
-    if (!model.finished) return null;
-    return { home: stats.teams[String(model.teamHome.teamId)] ?? emptyTally(), away: stats.teams[String(model.teamAway.teamId)] ?? emptyTally() };
+    if (!folded || folded.broken || !folded.finished) return null;
+    return folded;
   } catch (error) {
     console.warn('[coachSync] replay could not be followed; the game is skipped', error);
     return null;
@@ -342,9 +351,13 @@ export function recordFromReplay(bundle: Pick<ReplayBundle, 'finalState' | 'comm
   if (savedAt == null) return null;
   // No record from a replay that cannot be followed to its final whistle: the game is skipped (counted as failed) and
   // can be picked up by a later sync. A half-measured record would sit in the history as if it were the whole game.
-  const tallies = replayTallies(bundle);
-  if (!tallies) return null;
-  return syncedRecord(game, tallies, row, coach, savedAt, 'replay');
+  const folded = replayFold(bundle);
+  if (!folded) return null;
+  const record = syncedRecord(game, foldTallies(folded), row, coach, savedAt, 'replay');
+  if (!record) return null;
+  const mySide = sideOf(game, row, coach);
+  const statsV2 = mySide ? statsV2Record(folded, mySide, 'replay') : null;
+  return statsV2 ? { ...record, statsV2 } : record;
 }
 
 // ---- the sync ----
@@ -406,6 +419,8 @@ export interface CoachSyncListing {
 export interface CoachSyncDeps {
   /** the logged-in coach */
   coach: string;
+  /** how many games the history store keeps (coachGameHistory.coachHistoryCap); absent = COACH_HISTORY_CAP */
+  historyCap?(): Promise<number>;
   /** the coach's recent games; must give up when `signal` aborts */
   listMatches(coach: string, signal: AbortSignal): Promise<CoachSyncListing>;
   /** re-reads the STORED history into what `history()` returns (coachGameHistory.refreshCoachHistory): another window
@@ -587,19 +602,33 @@ export async function runCoachStatsSync(deps: CoachSyncDeps): Promise<CoachSyncR
       return end('failed');
     }
     if (result.listComplete) applyCooldown(); // a complete list: the day is used even if nothing needs downloading
-    const rows = listing.matches.slice(0, COACH_SYNC_GAMES);
-    result.total = rows.length;
+    // Owner 12-10 (spec-statistics-panel Q12): up to COACH_SYNC_GAMES games NOT already held per run - held games are
+    // skipped and the walk goes on back through the list until that many new ones are found or the list ends.
+    const rows: FumbblRecentMatch[] = [];
+    {
+      const history = deps.history();
+      // Sol r2 #8: the cap of the store this session writes to (an older shell keeps 200, not COACH_HISTORY_CAP)
+      // Sol r3 #7: bounded and cancellable like every other step; no answer in time = the modern cap
+      const capRead = deps.historyCap ? await bounded(deps, () => deps.historyCap!().catch(() => COACH_HISTORY_CAP), limit('lease', COACH_SYNC_STEP_TIMEOUT_MS.lease)) : null;
+      guard();
+      const cap = capRead?.ok ? capRead.value : COACH_HISTORY_CAP;
+      const oldest = history.length >= cap ? Math.min(...history.map((g) => g.savedAt)) : null;
+      for (const row of listing.matches) {
+        if (rows.length >= COACH_SYNC_GAMES) break;
+        result.total++;
+        const holder = heldFumbblGame(history, row.replayId, coach);
+        if (holder === 'mine') { result.already++; continue; }
+        if (holder === 'other') { result.notAdded++; continue; } // cannot be stored: never downloaded
+        // a full history keeps its newest COACH_HISTORY_CAP: a game older than all of them would be dropped at once
+        const played = playedAtMs(null, row.when);
+        if (oldest != null && played != null && played < oldest) { result.tooOld++; continue; }
+        rows.push(row);
+      }
+    }
     for (let i = 0; i < rows.length; i++) {
       guard();
       const row = rows[i]!;
       deps.onProgress?.({ phase: 'syncing', index: i + 1, total: rows.length });
-      const history = deps.history();
-      const holder = heldFumbblGame(history, row.replayId, coach);
-      if (holder === 'mine') { result.already++; continue; }
-      if (holder === 'other') { result.notAdded++; continue; } // cannot be stored: never downloaded
-      // a full history keeps its newest 200: a game older than all of them would be dropped as soon as it was added
-      const played = playedAtMs(null, row.when);
-      if (history.length >= COACH_HISTORY_CAP && played != null && played < Math.min(...history.map((g) => g.savedAt))) { result.tooOld++; continue; }
       try {
         let record: CoachGameRecord | null = null;
         let local = false;
@@ -640,7 +669,7 @@ export async function runCoachStatsSync(deps: CoachSyncDeps): Promise<CoachSyncR
         const outcome = appended.value;
         const stored = deps.history().find((g) => historyKey(g) === recordKey);
         const storedMine = !!stored && coachNameKey(stored.coach ?? '') === coachNameKey(coach);
-        if (outcome === 'written') { if (storedMine) { result.imported++; if (local) result.fromLocal++; } else result.tooOld++; } // else: the 200 cap dropped it at once
+        if (outcome === 'written') { if (storedMine) { result.imported++; if (local) result.fromLocal++; } else result.tooOld++; } // else: the COACH_HISTORY_CAP cap dropped it at once
         else if (outcome === 'duplicate') { if (storedMine) result.already++; else if (stored) result.notAdded++; else result.failed++; }
         else result.failed++;
         guard(); // the outcome above is recorded first on purpose: it reports a write that has already happened

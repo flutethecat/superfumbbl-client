@@ -143,3 +143,60 @@ export function createShellReportHost(deps: ShellReportDeps): BugReportHost {
     }),
   };
 }
+
+/** Owner 12-10 (Statistics panel log retention): the report dialogs open or sending right now. The wire-log retention
+ *  (statsBackfill.ts) deletes nothing while any is. Each mounted dialog reports its own state, so two hosts can't
+ *  clear each other's mark. */
+const writingReports = new Set<symbol>();
+/** Sol r2 #4: other windows of the app delete from the same log folder, so the mark is also kept where they can read it
+ *  (localStorage is shared by the app's windows): one key per window holding an expiry, refreshed while a report is
+ *  open; a window that closes without clearing it stops protecting after the expiry. */
+const WRITING_KEY_PREFIX = 'sf.bugReportWriting.';
+const WRITING_TTL_MS = 30 * 60 * 1000;
+const windowKey = `${WRITING_KEY_PREFIX}${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+let writingRefresh: ReturnType<typeof setInterval> | null = null;
+/** The shared storage; null where there is none (no window: tests, workers); 'blocked' where reading it throws. */
+function sharedStorage(): Storage | null | 'blocked' { try { return typeof localStorage !== 'undefined' ? localStorage : null; } catch { return 'blocked'; } }
+let publishFailed = false;
+function publishWriting(): void {
+  const store = sharedStorage();
+  if (store === 'blocked') { publishFailed = writingReports.size > 0; return; }
+  try {
+    if (writingReports.size) store?.setItem(windowKey, String(Date.now() + WRITING_TTL_MS));
+    else store?.removeItem(windowKey);
+    publishFailed = false;
+  } catch { publishFailed = writingReports.size > 0; /* this window's own mark still holds; other windows check the guard */ }
+  if (writingReports.size && !writingRefresh) writingRefresh = setInterval(publishWriting, WRITING_TTL_MS / 3);
+  if (!writingReports.size && writingRefresh) { clearInterval(writingRefresh); writingRefresh = null; }
+}
+export function noteBugReportWriting(writing: boolean, token: symbol): void {
+  if (writing) writingReports.add(token); else writingReports.delete(token);
+  publishWriting();
+}
+/** A report is open or sending in this window or, as far as it has said, in another. */
+export function bugReportWriting(now = Date.now()): boolean {
+  if (writingReports.size > 0) return true;
+  const store = sharedStorage();
+  if (store === 'blocked') return true; // Sol r3 #3: cannot tell: assume one is
+  if (!store) return false;
+  try {
+    for (let i = 0; i < store.length; i++) {
+      const key = store.key(i);
+      if (!key?.startsWith(WRITING_KEY_PREFIX)) continue;
+      const until = Number(store.getItem(key));
+      if (Number.isFinite(until) && until > now) return true;
+    }
+  } catch { return true; } // cannot tell: assume one is
+  return false;
+}
+/** Sol r3 #3: whether an open report in any window would be seen here - the shared storage reads AND takes a write
+ *  (a full or blocked storage means another window's mark may never have been written). Log retention runs only when
+ *  it does. Where there is no shared storage at all (one window, tests) there is nothing to coordinate. */
+export function bugReportGuardWorks(): boolean {
+  if (publishFailed) return false;
+  const store = sharedStorage();
+  if (store === 'blocked') return false;
+  if (!store) return true;
+  const probe = `${WRITING_KEY_PREFIX}probe.${windowKey}`;
+  try { store.setItem(probe, '0'); store.removeItem(probe); return true; } catch { return false; }
+}

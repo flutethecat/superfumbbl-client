@@ -89,6 +89,7 @@ import { inducementCatcherActive, inducementGapsPassThrough, isPrayerBoardPickKe
 import ChatToast from '../components/ChatToast.vue';
 import ChatBubbleRows from '../components/ChatBubbleRows.vue';
 import ChatEmojiText from '../components/ChatEmojiText.vue';
+import ChatTranslationLine from '../components/ChatTranslationLine.vue';
 import PaneSearch from '../components/PaneSearch.vue';
 import { usePaneSearch } from '../game/usePaneSearch';
 import { createPaneFollower, paneAtBottom } from '../game/paneFollow';
@@ -180,6 +181,8 @@ import { blockChoiceDicePreview, blockChoiceTitle } from '../game/blockAltChoose
 import { blockDiceSpinFace, createBlockDiceSpin } from '../game/blockDiceSpin';
 import { logNameParts, logNameSeatKey, type LogNameTeam, type LogNameToken } from '../game/logNames';
 import { chatLineParts } from '../game/chatLine';
+import { chatTranslateGameOver, chatTranslationRequestText, CHAT_TRANSLATION_LAYOUT, type ChatTranslateGameFacts } from '../game/chatTranslate';
+import { chatTranslator } from '../game/chatTranslateSession';
 import { chatBubbleRows } from '../game/chatBubbles';
 import { chatToastRole, type ChatAuthorSide } from '../game/chatAuthor';
 import { useChatToastQuietClear } from '../game/chatToastQuietClear';
@@ -917,6 +920,64 @@ const chatBubbleList = computed(() => settings.chatStyle === 'bubbles'
 const chatBubbleTimes = computed(() => chatEntries.value.map((e) => e.time));
 /** Perf (JLeav 1.0.296): chat rows keyed by the entry's identity, not its index (a capped chat shifted every row). */
 const chatRowKeyList = computed(() => logRowKeys(chatEntries.value));
+// Owner 12-10 (chat auto-translate, game/chatTranslate.ts): only in the match the local coach is playing - never
+// spectating, never replays - and the translations go when that match ends or the coach leaves it.
+/** Games whose end was seen (Sol r1): latched, so a dismissed concession notice or a trailing frame never reopens it. */
+const chatTranslateEnded = new Set<string>();
+const chatTranslateMatch = computed(() => {
+  const g = gameStore.game.value as (ChatTranslateGameFacts & { teamHome?: { coach?: unknown }; teamAway?: { coach?: unknown } }) | null;
+  if (!g || g.gameId == null) return '';
+  const id = String(g.gameId);
+  if (chatTranslateEnded.has(id)) return '';
+  if (chatTranslateGameOver(g, { conceded: !!gameStore.state.concedeNotice, finalPresentation: !!gameStore.state.endGame.finalPresentationReady })) {
+    chatTranslateEnded.add(id);
+    return '';
+  }
+  // the local coach's own seat must be PROVEN (strict match with the connected coach), never the Home fallback
+  const live = props.mode === 'play' && gameStore.isPlaying.value && !gameStore.isReplay.value
+    && gameStore.state.sessionState === 'joined' && gameStore.blockPresentationSeat.value !== null;
+  return live ? id : '';
+});
+/** Names that count as "own" for the own-line rule: the proven seat's coach and the signed-in coach names. */
+const chatTranslateLocalCoaches = computed(() => {
+  const g = gameStore.game.value as { teamHome?: { coach?: unknown }; teamAway?: { coach?: unknown } } | null;
+  const seat = gameStore.blockPresentationSeat.value;
+  const seatCoach = seat === 'home' ? g?.teamHome?.coach : seat === 'away' ? g?.teamAway?.coach : undefined;
+  return [typeof seatCoach === 'string' ? seatCoach : '', settings.coach, settings.coach40k].filter((c) => !!c && !!c.trim());
+});
+/** Lines that arrived while live chat was hidden in a replay review: sent once they are shown (owner 12-10 Q13). */
+const chatTranslatesHeld = new Set<object>();
+watch(chatTranslateMatch, (match) => { chatTranslatesHeld.clear(); chatTranslator.setMatch(match); }, { immediate: true });
+onBeforeUnmount(() => { chatTranslatesHeld.clear(); chatTranslator.setMatch(''); });
+/** Per shown chat row: what was (or would be) sent for it, or null (own / restored / command / not translatable). */
+const chatTranslateTexts = computed(() => chatTranslateMatch.value && settings.chatTranslateTarget && !settings.chatDisabled
+  ? chatEntries.value.map((e) => chatTranslationRequestText(e, chatTranslateLocalCoaches.value))
+  : []);
+function offerChatTranslation(entry: { kind: string; text: string; side?: string | null; restored?: true }): void {
+  if (!chatTranslateMatch.value || !settings.chatTranslateTarget || settings.chatDisabled) return;
+  const text = chatTranslationRequestText(entry, chatTranslateLocalCoaches.value);
+  if (text) chatTranslator.offer(text);
+}
+watch(
+  () => liveChatEntries.value,
+  (entries, previous = []) => {
+    if (!chatTranslateMatch.value || !settings.chatTranslateTarget) return;
+    for (const entry of newlyAppendedChatOccurrences(entries, previous)) {
+      if (reviewChatHidden.value) chatTranslatesHeld.add(entry); else offerChatTranslation(entry);
+    }
+  },
+);
+watch(reviewChatHidden, (hidden) => {
+  if (hidden || !chatTranslatesHeld.size) return;
+  const live = new Set<object>(liveChatEntries.value);
+  for (const entry of liveChatEntries.value) if (chatTranslatesHeld.has(entry) && live.has(entry)) offerChatTranslation(entry);
+  chatTranslatesHeld.clear();
+});
+/** A chat toast's translation key: the same rule as the pane (chatTranslationRequestText, taken when the toast was
+ *  pushed), so console replies, commands and own lines never show one (Neon r1). */
+function chatToastTranslateText(t: { translateText?: string | null }): string | null {
+  return chatTranslateMatch.value && settings.chatTranslateTarget ? t.translateText ?? null : null;
+}
 // Owner 2026-07-08: chat lives ONLY in the Chat tab now — occlude 'talk' lines from
 // the Log pane so it stays a pure event log.
 const logEntries = computed(() => {
@@ -2014,7 +2075,7 @@ watch(
 // the older toasts up; a 4th drops the oldest off the top.
 let chatToastId = 0;
 const CHAT_TOAST_MAX = 3;
-const chatToasts = reactive<{ id: number; sender: string; text: string; side: ChatAuthorSide; timer: number; owner: 'connection' | 'match' | 'local' }[]>([]);
+const chatToasts = reactive<{ id: number; sender: string; text: string; side: ChatAuthorSide; timer: number; owner: 'connection' | 'match' | 'local'; translateText?: string | null }[]>([]);
 function removeChatToast(id: number) {
   const i = chatToasts.findIndex((t) => t.id === id);
   if (i >= 0) {
@@ -2146,7 +2207,8 @@ watch(
     if (!settings.chatToastsEnabled) continue;
     const id = ++chatToastId;
     const timer = scheduleAuthoredChatToastExpiry(id, removeChatToast);
-    chatToasts.push({ id, sender, text: body, side: entry.side ?? 'unknown', timer, owner: 'connection' });
+    chatToasts.push({ id, sender, text: body, side: entry.side ?? 'unknown', timer, owner: 'connection',
+      translateText: chatTranslationRequestText(entry, chatTranslateLocalCoaches.value) });
     playSound('chatToast');
     // owner 2026-07-07: cap at 3 on screen — the oldest drops off (pushed up and out)
     while (chatToasts.length > CHAT_TOAST_MAX) {
@@ -17201,6 +17263,7 @@ const liveSnapshot = computed<PostGameSnapshot | null>(() => {
     game, tallies: { home: teamDiceTally(game, 'home'), away: teamDiceTally(game, 'away') },
     diceCoverage: props.mode === 'spectate' ? gameDiceCoverage(game) : null, // owner 10-10: whole game, or what is missing
     endGameStats: gameStore.state.endGameStats, defectors: gameStore.state.defectors?.names ?? null, portraits: {},
+    statsV2: gameStore.thisGameStatsV2(), // owner 12-10: the Statistics panel's "This game"
   };
 });
 /** Owner 09-25: DETAILS cache — once the final pane is up, store what the coach sees (7-day retention). */
@@ -18484,6 +18547,7 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
              a new line fills in at the bottom and pushes older ones up, capped at 3. -->
         <div v-if="chatToasts.length && !replayerOpen" class="chat-toast-stack" :class="{ 'endgame-front': endGameFront, 'over-inducements': chatToastsOverInducements }" :style="chatToastStyle">
           <ChatToast v-for="t in chatToasts" :key="t.id" :sender="t.sender" :text="t.text"
+            :translate-text="chatToastTranslateText(t)"
             :role="chatToastRole(t.side, gameStore.mySeat.value, gameStore.isPlaying.value)"
             :text-size="settings.chatToastTextSize" @open="openChatFromToast" />
         </div>
@@ -18647,7 +18711,7 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
                    08-19 line markup below (message words through ChatEmojiText: :shortcode: emoji, display only). -->
               <!-- Owner 08-19: chat — muted HH:MM stamp, coach NAME seat-coloured (logNameColor),
                    spectator LINES pale green, names in Nuffle over sans-serif message text. -->
-              <pre ref="chatEl" class="log chat-log" :class="{ 'chat-bubbles': settings.chatStyle === 'bubbles' }" :style="logTextStyle" @scroll="onLogScroll('chat', $event)" tabindex="-1"><div class="log-rows" data-pane-rows><ChatBubbleRows v-if="settings.chatStyle === 'bubbles'" :rows="chatBubbleList" :timestamps="settings.logTimestamps" :times="chatBubbleTimes" :keys="chatRowKeyList" /><template v-else><span v-for="(entry, i) in chatEntries" :key="chatRowKeyList[i]" data-kind="talk" :data-side="entry.side ?? 'unknown'" :style="entry.side === 'spectator' ? { color: '#9fd49f' } : undefined"><span v-if="settings.logTimestamps" class="log-time">{{ entry.time }}  </span><template v-if="chatParts(entry).name && (entry.side === 'home' || entry.side === 'away') && logNameColor(entry.side)"><span class="log-name" :style="logNameStyle(entry.side)">{{ chatParts(entry).name }}</span>{{ ': ' }}<ChatEmojiText :text="chatParts(entry).rest" /></template><template v-else-if="chatParts(entry).name"><span class="log-name">{{ chatParts(entry).name }}</span>{{ ': ' }}<ChatEmojiText :text="chatParts(entry).rest" /></template><template v-else><ChatEmojiText :text="entry.text" /></template>
+              <pre ref="chatEl" class="log chat-log" :class="{ 'chat-bubbles': settings.chatStyle === 'bubbles' }" :style="logTextStyle" @scroll="onLogScroll('chat', $event)" tabindex="-1"><div class="log-rows" data-pane-rows><ChatBubbleRows v-if="settings.chatStyle === 'bubbles'" :rows="chatBubbleList" :timestamps="settings.logTimestamps" :times="chatBubbleTimes" :keys="chatRowKeyList" :translate-texts="chatTranslateTexts" /><template v-else><span v-for="(entry, i) in chatEntries" :key="chatRowKeyList[i]" data-kind="talk" :data-side="entry.side ?? 'unknown'" :style="entry.side === 'spectator' ? { color: '#9fd49f' } : undefined"><span v-if="settings.logTimestamps" class="log-time">{{ entry.time }}  </span><template v-if="chatParts(entry).name && (entry.side === 'home' || entry.side === 'away') && logNameColor(entry.side)"><span class="log-name" :style="logNameStyle(entry.side)">{{ chatParts(entry).name }}</span>{{ ': ' }}<ChatEmojiText :text="chatParts(entry).rest" /><ChatTranslationLine v-if="chatTranslateTexts[i]" :request-text="chatTranslateTexts[i]" :variant="CHAT_TRANSLATION_LAYOUT" /></template><template v-else-if="chatParts(entry).name"><span class="log-name">{{ chatParts(entry).name }}</span>{{ ': ' }}<ChatEmojiText :text="chatParts(entry).rest" /><ChatTranslationLine v-if="chatTranslateTexts[i]" :request-text="chatTranslateTexts[i]" :variant="CHAT_TRANSLATION_LAYOUT" /></template><template v-else><ChatEmojiText :text="entry.text" /></template>
 </span></template></div></pre>
               <button v-if="chatNewEvents" class="new-events" @click="jumpToBottom('chat')">
                 {{ $t('hud.logPanel.newMessages') }}

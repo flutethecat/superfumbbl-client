@@ -10,9 +10,9 @@
  */
 import { watch } from 'vue';
 import { fetch as tauriFetch } from '@tauri-apps/plugin-http';
-import { appendCoachGameOutcome, coachHistory, refreshCoachHistory } from './coachGameHistory';
+import { appendCoachGameOutcome, coachHistory, coachHistoryCap, refreshCoachHistory } from './coachGameHistory';
 import {
-  COACH_SYNC_GAMES, COACH_SYNC_REQUEST_TIMEOUT_MS, cancelCoachStatsSync, createCoachSyncLease, startCoachStatsSync,
+  COACH_SYNC_LIST_LIMIT, COACH_SYNC_REQUEST_TIMEOUT_MS, cancelCoachStatsSync, createCoachSyncLease, startCoachStatsSync,
   type CoachSyncResult, type CoachSyncStorage,
 } from './coachStatsSync';
 import { coachNameKey } from './fumbblCoachProfile';
@@ -57,11 +57,12 @@ export async function syncFumbblCoachGames(coach: string): Promise<CoachSyncResu
     return await startCoachStatsSync({
       coach: name,
       listMatches: async (c, signal) => {
-        const out = await fetchRecentFumbblMatches(c, fetcher, COACH_SYNC_GAMES, localPlayedTeamIds(c), { signal, requestTimeoutMs: COACH_SYNC_REQUEST_TIMEOUT_MS });
+        const out = await fetchRecentFumbblMatches(c, fetcher, COACH_SYNC_LIST_LIMIT, localPlayedTeamIds(c), { signal, requestTimeoutMs: COACH_SYNC_REQUEST_TIMEOUT_MS });
         return { matches: out.matches, pagesRequested: out.pagesRequested, pagesFailed: out.pagesFailed, ...(out.teamCap ? { teamCap: out.teamCap } : {}) };
       },
       refreshHistory: refreshCoachHistory,
       history: () => coachHistory.games,
+      historyCap: coachHistoryCap,
       loadSnapshot: (gameId) => loadPostGameSnapshot(postGameKey('fumbbl', gameId)),
       downloadReplay: (gameId, signal) => downloadReplay({ url: target.url, compression: target.compression, coach: name, gameId, signal }),
       append: appendCoachGameOutcome,

@@ -24,6 +24,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import DisplayCaps from '../../../components/DisplayCaps.vue';
 import CoachBadge from './CoachBadge.vue';
 import CoachStatsPanel from './CoachStatsPanel.vue';
+import { gameStore } from '../../../game/store';
 import { settings } from '../../../game/settings';
 import { t } from '../../../i18n';
 import { coachProfileStatItems, coachProfileStatParts, coachTitleBadgeUrl, coachTitleSlug, type FumbblCoachProfile } from '../../../game/fumbblCoachProfile';
@@ -68,6 +69,10 @@ const luckVerdictText = computed(() => (luck.value.verdict === 'lucky' ? t('pg.l
 const sparkline = computed(() => sparklinePoints(luck.value.points, 60, 16));
 
 const panelOpen = ref(false);
+/** Owner 12-10 (Q14): the shell's wire logs feed the Statistics backfill; the log being written now is never touched.
+ *  Only the logged-in coach's own card, only in the app (a web build has no log folder). */
+const inShell = typeof window !== 'undefined' && ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
+const statsBackfillSource = computed(() => (inShell && settings.coach.trim().toLowerCase() === displayName.value.trim().toLowerCase() ? () => gameStore.state.wireLogFile : null));
 const moreBtn = ref<HTMLButtonElement | null>(null);
 function openPanel(): void { panelOpen.value = true; }
 function closePanel(): void {
@@ -133,7 +138,7 @@ function onCardClick(event: MouseEvent): void {
         aria-haspopup="dialog" :aria-expanded="panelOpen" @click="openPanel">{{ t('coachStats.moreStats') }}</button></span>
       <button v-else ref="moreBtn" type="button" class="perf-more" data-testid="coach-more-stats" aria-haspopup="dialog" :aria-expanded="panelOpen" @click="openPanel">{{ t('coachStats.moreStats') }}</button>
     </div>
-    <CoachStatsPanel v-if="panelOpen" :games="games" :name="displayName" @close="closePanel" />
+    <CoachStatsPanel v-if="panelOpen" :games="games" :name="displayName" initial-range="last10" :backfill="statsBackfillSource" @close="closePanel" />
   </section>
 </template>
 

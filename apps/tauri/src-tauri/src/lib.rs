@@ -9,6 +9,7 @@ use tauri::{Emitter, Manager, State};
 mod app_patch;
 mod art_pack;
 mod coach_history;
+mod wire_logs;
 mod bug_receipts;
 // The edition.json grammar the build script enforces; only its shared-vector test is compiled here (cargo test).
 #[cfg(test)]
@@ -428,10 +429,20 @@ fn open_no_follow(path: &Path) -> std::io::Result<std::fs::File> {
     Ok(file)
 }
 
-#[cfg(not(windows))]
+#[cfg(unix)]
 fn open_no_follow(path: &Path) -> std::io::Result<std::fs::File> {
-    // The symlink_metadata check at the call site already refused a symlinked entry; opening the same
-    // confined path afterwards is the closest portable equivalent to Windows' no-follow handle.
+    use std::{fs::OpenOptions, os::unix::fs::OpenOptionsExt};
+    // O_NOFOLLOW refuses a symlink at the final component even if one was swapped in after the call site's
+    // symlink_metadata check (Sol r2 #9); the opened handle's own metadata then confirms a plain file.
+    let file = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a plain file"));
+    }
+    Ok(file)
+}
+
+#[cfg(not(any(windows, unix)))]
+fn open_no_follow(path: &Path) -> std::io::Result<std::fs::File> {
     std::fs::File::open(path)
 }
 
@@ -1150,6 +1161,9 @@ pub fn run() {
             launch_args,
             verbose_log_append,
             read_bug_report_log,
+            wire_logs::list_wire_logs,
+            wire_logs::read_wire_log,
+            wire_logs::delete_wire_log,
             drain_launch_jnlps,
             jnlp_association_supported,
             jnlp_association_status,
@@ -1163,6 +1177,7 @@ pub fn run() {
             coach_history::coach_history_load,
             coach_history::coach_history_append,
             coach_history::coach_history_patch_opponent_cr,
+            coach_history::coach_history_patch_stats_v2,
             bug_receipts::bug_receipts_load,
             bug_receipts::bug_receipts_update,
             asset_mods::list_asset_packs,

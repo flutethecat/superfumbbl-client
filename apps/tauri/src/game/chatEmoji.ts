@@ -105,7 +105,9 @@ const TOKEN = /:([A-Za-z0-9_+-]{2,40}):/g;
 // followed by a path, query or fragment. A run stops at whitespace and at < > " ` and smart quotes; an unbalanced
 // closing ) or ] ends it too (urlEnd), as does the closing ' of a link opened right after a ', so
 // "(https://x.org/a):joy:", "'https://x.org/a':joy:" and "‘https://x.org/a’:joy:" render the emoji after it. Astra 10-16.
-const URL_RUN = /\b(?:[a-z][a-z0-9+.-]*:\/\/|www\.)[^\s<>"`‘’“”]+|(?<![\p{L}\p{N}_+-])(?:mailto:[^\s@:]+@|(?:tel|sms):\+?\d|geo:-?\d|magnet:\?)[^\s<>"`‘’“”]*|(?<![\p{L}\p{N}_-])(?:(?:[\p{L}\p{N}-]+\.)+(?:\p{L}{2,}|xn--[a-z0-9-]+)|(?:\d{1,3}\.){3}\d{1,3})(?::\d+)?[/?#][^\s<>"`‘’“”]*/giu;
+/** Exported for the chat translator's link-only rule (owner 12-10): the same link recognition as the emoji renderer. */
+export const CHAT_URL_RUN = /\b(?:[a-z][a-z0-9+.-]*:\/\/|www\.)[^\s<>"`‘’“”]+|(?<![\p{L}\p{N}_+-])(?:mailto:[^\s@:]+@|(?:tel|sms):\+?\d|geo:-?\d|magnet:\?)[^\s<>"`‘’“”]*|(?<![\p{L}\p{N}_-])(?:(?:[\p{L}\p{N}-]+\.)+(?:\p{L}{2,}|xn--[a-z0-9-]+)|(?:\d{1,3}\.){3}\d{1,3})(?::\d+)?[/?#][^\s<>"`‘’“”]*/giu;
+const URL_RUN = CHAT_URL_RUN;
 /** Length of a link run up to its first unbalanced closing ) or ] (a wrapper around the link, not part of it). */
 function urlEnd(run: string, quoted = false): number {
   // a link opened right after a ' ends at the next ' (the closing quote of 'https://...')

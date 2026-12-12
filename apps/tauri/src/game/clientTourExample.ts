@@ -8,7 +8,6 @@ import { addCount, addTrial, binaryKey, blockFaceScores, blockRollKey, emptyBuck
 import { attackOutcomes, blockArmourTiers, blockKnockdownChance, outcomeKey, turnsScore } from './turnsLost';
 import type { PostGameSnapshot } from './postGameProjection';
 import { emptyBreaks } from './luckBreaks';
-import { emptyCutShort } from './turnsCutShort';
 import { $t } from '../i18n';
 
 export const EXAMPLE_GAME_ID = 'example';
@@ -157,10 +156,6 @@ function tally(seed: number): DiceTally {
   breaks.log = [...mine.map((e, i) => ({ ...e, seq: i + 1, lucky: true })), ...theirs.map((e, i) => ({ ...e, seq: i + 10, lucky: false }))]
     .map((e) => ({ ...e, player: 'example', playerName: odd ? 'Ironjaw' : 'Riverside', half: 1, turn: Math.floor(e.slot / 2) + 1 }))
     .sort((a, b) => a.slot - b.slot);
-  // Owner 10-16: Turns cut short - one turnover each, the luckier side's later in its turn
-  t.cutShort = { ...emptyCutShort(), rolls: 18, expected: 1.4, variance: 0.6, actual: odd ? 0.3 : 1.0 };
-  t.cutShort.log = [{ seq: 50, label: odd ? '3+ dodge failed' : '2+ rush failed', player: 'example', playerName: odd ? 'Ironjaw' : 'Riverside', half: 1, slot: odd ? 7 : 2,
-    turn: odd ? 4 : 2, share: odd ? 0.3 : 1.0, cost: odd ? 0.3 : 1.0, firstAction: !odd, streak: false }];
   return t;
 }
 

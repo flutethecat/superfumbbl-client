@@ -9,7 +9,7 @@
  */
 import { coachNameKey, computeWinPct } from './fumbblCoachProfile';
 import { pgSigned } from './postGameProjection';
-import { STORED_KIND_MAX_COUNT, emptyBucket, likelihoodOf, validKinds, type LuckBucket } from './diceLuck';
+import { STORED_KIND_MAX_COUNT, emptyBucket, likelihoodOf, validKinds, type Likelihood, type LuckBucket } from './diceLuck';
 import { COACH_STAT_KEYS, type CoachActionKind, type CoachGameRecord, type CoachLuckKey, type CoachResult, type CoachStatKey, type CoachStatPair } from './coachGameHistory';
 
 export type CoachServerFilter = 'all' | 'fumbbl' | 'super';
@@ -241,6 +241,8 @@ export interface ActionRollRow {
   n: number; unmeasured: number; passed: number; expected: number;
   /** the Dice pane's own figure over the merged bucket (likelihoodOf), and its lucky / even / unlucky reading */
   zShown: number; verdict: LuckVerdict | null;
+  /** the likelihood itself (null = nothing measured), so the Statistics panel reads it on its own verdict scale */
+  like: Likelihood | null;
 }
 
 /** Each roll kind's rolls over the newest `size` games (null = all), the buckets merged across games and scored as one
@@ -282,7 +284,7 @@ function bucketRow(b: LuckBucket): Omit<ActionRollRow, 'kind' | 'group'> | null 
   const like = b.n > 0 ? likelihoodOf([b]) : null;
   return {
     n: b.n, unmeasured: b.unmeasured, passed: b.c.passed ?? 0, expected: b.c.expected ?? 0,
-    zShown: like?.zShown ?? 0, verdict: like ? (like.average ? 'even' : like.zShown > 0 ? 'lucky' : 'unlucky') : null,
+    zShown: like?.zShown ?? 0, verdict: like ? (like.average ? 'even' : like.zShown > 0 ? 'lucky' : 'unlucky') : null, like,
   };
 }
 

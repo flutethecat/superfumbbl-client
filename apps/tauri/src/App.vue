@@ -684,6 +684,8 @@ import { SOUND_CATALOG, SOUND_STYLE_OFF, previewSound, invalidateSoundCache } fr
 import { commitMarkingStores, currentMarkingStores, invalidateMarkingsImports, normalizeMarkingStores, setTableMarker } from './game/markingRules';
 import SkillMarkingsSettings from './components/SkillMarkingsSettings.vue';
 import SettingInfo from './components/settings/SettingInfo.vue';
+import { chatTranslatePickerLanguages } from './game/chatTranslate';
+import { localeRef } from './i18n/state';
 import { closeOpenSettingInfo, dismissOpenSettingInfo } from './components/settings/settingInfoState';
 import { LOG_FONT_STACKS, SETTING_PREVIEWS } from './components/settings/settingPreviews';
 import ForkConnectionRows from './components/settings/ForkConnectionRows.vue';
@@ -730,6 +732,47 @@ import { $t, availableLocales, terms, useLiveSet } from './i18n';
 const liveSetHere = useLiveSet();
 import { RichT } from './i18n/RichT';
 import { t } from './i18n';
+// Owner 12-10: "Translate incoming chat to" - the server's 12 languages named in the UI language, the app's own first.
+const chatTranslateOptions = computed(() => chatTranslatePickerLanguages(localeRef.value));
+/** Owner 12-11: turning translation on (Off -> a language, by the coach in Settings) shows a small notice that machine
+ *  translation may not be exact; "Got it" closes it. Only the picker writes through this, so Settings loads, resets and
+ *  Cancel never show it. */
+const chatTranslateNoticeOpen = ref(false);
+const chatTranslateNoticeDialog = ref<HTMLElement | null>(null);
+const chatTranslateNoticeOk = ref<HTMLButtonElement | null>(null);
+let chatTranslateNoticeOpener: HTMLElement | null = null;
+const chatTranslateChoice = computed({
+  get: () => settings.chatTranslateTarget,
+  set: (next) => {
+    const turnedOn = !settings.chatTranslateTarget && !!next;
+    settings.chatTranslateTarget = next;
+    if (!turnedOn) return;
+    chatTranslateNoticeOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    chatTranslateNoticeOpen.value = true;
+    void nextTick(() => chatTranslateNoticeOk.value?.focus());
+  },
+});
+function dismissChatTranslateNotice(): void {
+  if (!chatTranslateNoticeOpen.value) return;
+  chatTranslateNoticeOpen.value = false;
+  const opener = chatTranslateNoticeOpener;
+  chatTranslateNoticeOpener = null;
+  void nextTick(() => restoreDialogFocus(opener, settingsModalFocusFallback()));
+}
+/** Tab stays inside the notice even when focus left it (a click on its text): as trapControllerNoticeTab. */
+function trapChatTranslateNoticeTab(event: KeyboardEvent): void {
+  if (versionGateOwnsScreen.value) return;
+  if (event.key !== 'Tab' || !chatTranslateNoticeOpen.value) return;
+  if (chatTranslateNoticeDialog.value?.contains(document.activeElement)) return; // the dialog's own trap handles it
+  event.preventDefault();
+  event.stopPropagation();
+  chatTranslateNoticeOk.value?.focus();
+}
+watch(chatTranslateNoticeOpen, (open) => {
+  if (open) window.addEventListener('keydown', trapChatTranslateNoticeTab, true);
+  else window.removeEventListener('keydown', trapChatTranslateNoticeTab, true);
+});
+watch(() => ui.settingsOpen, (open) => { if (!open) { chatTranslateNoticeOpen.value = false; chatTranslateNoticeOpener = null; } });
 // Owner 10-12: the ribbon's logo plate (the header strip is gone) binds a mip level, like the in-game quick bar.
 const ribbonLogo = ref<HTMLImageElement | null>(null);
 const ribbonLogoSrc = useSuperFumbblLogoMip(ribbonLogo);
@@ -1802,6 +1845,7 @@ const settingsSearchGates: SettingsSearchGates = {
  *   ClientOnboardingDialog                    215                clientOnboarding.open
  *   Reset UI confirmation                     260                resetUiConfirmOpen
  *   controller-support notice                 260                controllerOptIn.noticeOpen
+ *   translation-accuracy notice               260                chatTranslateNoticeOpen
  *   touch-mode choice                         260                touchModeChoiceOwed
  *   login credentials                         110                credsMenuOpen
  *   registration                              110                registerModalOpen && forkFeaturesEnabled()
@@ -1824,6 +1868,7 @@ const SETTINGS_OVERLAYS: readonly { key: string; shown: () => boolean }[] = [
   { key: 'clientOnboarding.open', shown: () => clientOnboarding.open },
   { key: 'resetUiConfirmOpen', shown: () => resetUiConfirmOpen.value },
   { key: 'controllerOptIn.noticeOpen.value', shown: () => controllerOptIn.noticeOpen.value },
+  { key: 'chatTranslateNoticeOpen', shown: () => chatTranslateNoticeOpen.value },
   { key: 'touchModeChoiceOwed', shown: () => touchModeChoiceOwed.value },
   { key: 'credsMenuOpen', shown: () => credsMenuOpen.value },
   { key: 'registerModalOpen && forkFeaturesEnabled()', shown: () => registerModalOpen.value && forkFeaturesEnabled() },
@@ -1960,6 +2005,8 @@ function settingsEscape(): boolean {
   if (resetUiConfirmOpen.value) { closeResetUi(); return true; }
   // Owner 10-10: Escape on the controller-support notice closes the notice only (the box stays off).
   if (controllerOptIn.noticeOpen.value) { controllerOptIn.dismiss(); return true; }
+  // Owner 12-11: Escape on the translation notice closes the notice only (translation stays on, Settings stays open).
+  if (chatTranslateNoticeOpen.value) { dismissChatTranslateNotice(); return true; }
   const action = settingsEscapeAction({
     settingsOpen: ui.settingsOpen,
     credentialsOpen: credsMenuOpen.value,
@@ -2658,7 +2705,7 @@ const controllerRuntime = createControllerRuntime({
 const controllerOptIn = createControllerOptIn(settings);
 // Sol final r4: a nested modal or a key capture opening over Settings closes any open help (no focus move), so the
 // modal's own focus trap is never undone by a later help Escape.
-watch(() => resetUiConfirmOpen.value || controllerOptIn.noticeOpen.value || credsMenuOpen.value || registerModalOpen.value
+watch(() => resetUiConfirmOpen.value || controllerOptIn.noticeOpen.value || chatTranslateNoticeOpen.value || credsMenuOpen.value || registerModalOpen.value
   || !!capturingKey.value || !!capturingBinding.value, (nested) => { if (nested) dismissOpenSettingInfo(); });
 function onControllerBoxChange(event: Event): void {
   const box = event.target as HTMLInputElement;
@@ -2743,6 +2790,7 @@ onBeforeUnmount(() => {
   stopControllerGate = null;
   controllerRuntime.stop();
   window.removeEventListener('keydown', trapControllerNoticeTab, true);
+  window.removeEventListener('keydown', trapChatTranslateNoticeTab, true);
   clearCaptureBHold(); // Astra review P3
   bodyCursorHider(document.body)(false);
   hideCornerNotice();
@@ -4605,6 +4653,20 @@ onBeforeUnmount(() => {
               <SettingInfo :text="$t('settings.info.chatToastTextSize')" :def="$t('settings.info.chatToastTextSizeDefault')" />
               <p class="row-sample" data-testid="sample-chatToastTextSize"><span class="row-sample-cap">{{ $t('settings.info.example') }}</span> <span :style="{ fontSize: `${settings.chatToastTextSize}px` }">{{ $t('settings.info.chatToastTextSizeSample') }}</span></p>
             </div>
+            <!-- Owner 10-12 / 12-10: chat auto-translate (game/chatTranslate.ts). Off by default; the notice is the 10-12 wording. -->
+            <div class="row" v-if="!settings.chatDisabled" data-setting-id="ui.chatTranslate">
+              <label class="row-main">
+                <span>{{ $t('settings.ui.chatNotifications.chatTranslate') }}</span>
+                <span class="row-ctl">
+                  <select v-model="chatTranslateChoice" data-testid="chat-translate-target" aria-describedby="chat-translate-notice">
+                    <option value="">{{ $t('settings.ui.chatNotifications.chatTranslateOff') }}</option>
+                    <option v-for="l in chatTranslateOptions" :key="l.code" :value="l.code">{{ l.name }}</option>
+                  </select>
+                </span>
+              </label>
+              <SettingInfo :text="$t('settings.info.chatTranslate')" :def="$t('settings.info.valueOff')" />
+              <p id="chat-translate-notice" class="hint row-span" data-testid="chat-translate-notice">{{ $t('settings.info.chatTranslateNotice') }}</p>
+            </div>
           </fieldset>
 
           <!-- Owner 11-03: one Opacity group, the Log's opacity included. -->
@@ -5638,6 +5700,21 @@ onBeforeUnmount(() => {
         <div class="save-prompt-actions">
           <button ref="controllerNoticeOk" class="primary" type="button" data-testid="controller-support-notice-ok"
             @click="controllerOptIn.acknowledge()">{{ CONTROLLER_SUPPORT_NOTICE_BUTTON }}</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Owner 12-11: turning chat translation on - machine translation may not be exact. -->
+    <div v-if="chatTranslateNoticeOpen" class="modal-backdrop save-prompt-backdrop controller-notice-backdrop"
+      data-testid="chat-translate-accuracy" @click.self="dismissChatTranslateNotice()">
+      <div ref="chatTranslateNoticeDialog" class="save-prompt controller-notice" role="alertdialog" aria-modal="true"
+        aria-labelledby="chat-translate-accuracy-title" aria-describedby="chat-translate-accuracy-text"
+        @keydown="trapDialogFocus($event, chatTranslateNoticeDialog)">
+        <h3 id="chat-translate-accuracy-title">{{ $t('chat.translation.accuracyTitle') }}</h3>
+        <p id="chat-translate-accuracy-text" class="hint controller-notice-text">{{ $t('chat.translation.accuracyBody') }}</p>
+        <div class="save-prompt-actions">
+          <button ref="chatTranslateNoticeOk" class="primary" type="button" data-testid="chat-translate-accuracy-ok"
+            @click="dismissChatTranslateNotice()">{{ $t('chat.translation.accuracyOk') }}</button>
         </div>
       </div>
     </div>
