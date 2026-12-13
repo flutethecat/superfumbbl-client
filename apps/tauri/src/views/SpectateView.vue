@@ -240,7 +240,7 @@ const FOLLOW_TOAST_ABOVE_FRACTION = 0.6;
 /** The armour dice drawn over a below-dice injury pill (renderer: dice ~17 px tall, 18 px above the pill anchor at unit
  *  camera scale): the follow / stay toast keeps this much clear above such a pill. Scaled by the camera. */
 const ARMOUR_DICE_CLEARANCE_PX = 30;
-import { actingHasBlocked, storedBlitzRouteDisposition, storedBlitzRouteOutlived, endActivationPromptKind, endRowClearsArmsBeforeEnding, movementSurfaceReselectsActing, isBlitzMovementState, requiresBlitzEndConfirmation, friendlyActivationSwitchDisposition, onSquareClick as o66SquareClick, passFamilyTileRoute, reactingMovePlanClick, swoopCoordinateSquares, blitzTerminalShouldTryHold, blitzAdjacentTerminalDecision, tileClickDuringChooserHold, playerClickDuringChooserHold, activationUntouched, blitzEndRefunds } from '../game/logic/order66Interaction';
+import { actingHasBlocked, blitzTargetOutcome, storedBlitzRouteDisposition, storedBlitzRouteOutlived, endActivationPromptKind, endRowClearsArmsBeforeEnding, movementSurfaceReselectsActing, isBlitzMovementState, requiresBlitzEndConfirmation, friendlyActivationSwitchDisposition, onSquareClick as o66SquareClick, passFamilyTileRoute, reactingMovePlanClick, swoopCoordinateSquares, blitzTerminalShouldTryHold, blitzAdjacentTerminalDecision, tileClickDuringChooserHold, playerClickDuringChooserHold, activationUntouched, blitzEndRefunds } from '../game/logic/order66Interaction';
 import { receivedTransitionClearsSelection, receivedTurnEndedForMySeat, selectionAfterTargetConfirm } from '../game/logic/selectionClearOnTransition';
 import { syncTtmPassRailSurface, useTtmPassRailBoundaries } from '../game/logic/ttmPassRailLifecycle';
 import { passRangeSquares, passTargetAllowed, handOffCatcherAllowed, PASS_CLICK_THROWS_AT_ANY_PLAYER_SQUARE, ttmRangeSquares, throwRollSurface, adjacentStandingEnemyIds, handOffReceiverIdsFrom, handOffCatchTargetAt, normSquare, highKickNomineeIds, serverMoveSquares, movesRandomly, BLOCK_KIND_LABEL, blockAlternativeOffers, blockAlternativeArmourTarget, blockAttackPreview, chompAvailable, chompAvailableAgainst, pickupTargetAtBall, foulArmourTargetAt, passDestinationRollPreview, canBeBlocked, jumpVerbForPlayer, boundingLeapOffer, kegTargetIds, skillTargetMarkIds, vomitLatchAfterSend, blastinPickLatched, vomitMarksHidden, vomitWatchSource, availableActions, BIG_GUY_ACTIVATE_RULE_ID, hasWideRailActivationRule, zoatBlitzGazeSendable, furiousOutburstCoordinatePrompt, allYouCanEatSecondBombPrompt, caughtBombThrowPrompt, type CoachAction, type BlockKind, type WideRailActivationOption } from '../game/logic/availableActions';
@@ -253,7 +253,7 @@ import { isBreatheFireReRollAction } from '../game/breatheFireOutcome';
 import { nominateBlitzTarget } from '../game/logic/blitzTargetNomination';
 import { blitzTargetCostText, blitzTargetCostShortText, blitzTargetRollTraits, actingTeamBlitzUsed } from '../game/logic/blitzConsumedCopy';
 import { kickEmCancelDecision } from '../game/logic/kickEmBlitzCancel';
-import { allowsFumblerooskieAction, bigGuyRollEndLabel, endActivationRowLabel, playerPinned, blitzBlockMoveVerdict, blitzBlockFitsAfterSteps, throwMateCanPickUp, squigActivationBlocks, squigRefusalText, squigBlockForced, squigAwaitingDeclaration, squigRollRequired, squigChangeActionAvailable, squigBlitzTargetSelfClickReturns, rosterHasSquigRage, hasSquigRage } from '../game/logic/availableActions';
+import { allowsFumblerooskieAction, bigGuyRollEndLabel, endActivationRowLabel, playerPinned, blitzBlockMoveVerdict, blitzBlockFitsAfterSteps, throwMateEligible, squigActivationBlocks, squigRefusalText, squigBlockForced, squigAwaitingDeclaration, squigRollRequired, squigChangeActionAvailable, squigBlitzTargetSelfClickReturns, rosterHasSquigRage, hasSquigRage } from '../game/logic/availableActions';
 import { squigAwaitingMenuKey as squigAwaitingMenuKeyFor, squigAwaitingMenuShouldOpen, squigEndGestureHeld, squigTestingNoticeGameKey, squigTestingNoticeDismissed, squigNoticeTop, squigEscStep } from '../game/squigRageUi';
 import { squigOutcomeCueText } from '../game/actionRollPresentation';
 import { rootedBlitzEndServerConfirmed, rootedBlitzReadyArm, rootedBlitzReadyReconcile, rootedBlitzReadyStageLive } from '../game/logic/rootedBlitzReady';
@@ -276,19 +276,19 @@ import { spectatorConcedeOccurrenceKey, spectatorPenaltyShootoutOccurrenceKey } 
 import { shouldShowRejoinBrowser, startRejoin } from '../game/rejoinFlow';
 import { SHORTENED_NOTE, unknownPanelKeyDecision } from '../game/unknownDialogView';
 // Fives lane 08-19: project only the fresh auto-Move shell back through the menu's server-derived offer set.
-function quickClickBlitzAction(game: GameJson, ctx: ClientStateContext, actingId: string, targetId: string, localSelection = false): CoachAction | null {
+function quickClickBlitzAction(game: GameJson, ctx: ClientStateContext, actingId: string, targetId: string, localSelection = false, fromPlottedWalk = false): CoachAction | null {
   const acting = game.actingPlayer as { playerId?: string | null; playerAction?: string | null; currentMove?: number } | undefined;
   // Owner 10-15: a LOCAL selection (nothing declared, SELECT_PLAYER) reads the plain server-derived declare list; the
   // Blitz pick is then the one declaration (blitzMove, upstream SelectLogicModule BLITZ:121-122).
   if (localSelection) {
     if (deriveClientState(game, ctx) !== 'SELECT_PLAYER' || String(acting?.playerId ?? '')
-        || adjacentStandingEnemyIds(game, actingId).includes(targetId) || !canBeBlocked(game, targetId)) return null;
+        || (!fromPlottedWalk && adjacentStandingEnemyIds(game, actingId).includes(targetId)) || !canBeBlocked(game, targetId)) return null;
     return availableActions(game, ctx, actingId)
       .find((action) => action.kind === 'declare' && action.action === 'blitzMove' && action.enabled) ?? null;
   }
   if (deriveClientState(game, ctx) !== 'MOVE' || acting?.playerId !== actingId
       || acting.playerAction !== 'move' || Number(acting.currentMove ?? 0) !== 0
-      || adjacentStandingEnemyIds(game, actingId).includes(targetId) || !canBeBlocked(game, targetId)) return null;
+      || (!fromPlottedWalk && adjacentStandingEnemyIds(game, actingId).includes(targetId)) || !canBeBlocked(game, targetId)) return null;
   const freshProjection = { ...game, actingPlayer: { ...game.actingPlayer, playerAction: null } } as GameJson;
   return availableActions(freshProjection, ctx, actingId)
     .find((action) => action.kind === 'declare' && action.action === 'blitzMove' && action.enabled) ?? null;
@@ -425,10 +425,22 @@ watch(() => gameStore.state.blitzBlockChoice, (choice) => {
 function chompRefusedAgainst(attackerId: string, defenderId: string, kind: BlockKind | null): boolean {
   const g = gameStore.game.value;
   if (kind !== 'chomp' || !g || chompAvailableAgainst(g, attackerId, defenderId)) return false;
+  showChompRefused(defenderId);
+  return true;
+}
+/** Over a walk: the same refusal for an opponent already chomped (whether he is in reach is the walk's business). The
+ *  Chomp is disarmed; the walk and the staged Blitz stay, so the next confirm throws the ordinary block. */
+function chompSpentOn(attackerId: string, defenderId: string): boolean {
+  const g = gameStore.game.value;
+  if (o66PendingBlitzBlockKind.value !== 'chomp' || !(g?.fieldModel?.chomped?.[attackerId] as string[] | undefined)?.includes(defenderId)) return false;
+  o66PendingBlitzBlockKind.value = null; o66ExplicitBlockChoice.value = null;
+  showChompRefused(defenderId);
+  return true;
+}
+function showChompRefused(defenderId: string): void {
   const sq = playerSquareById(defenderId);
   const p = sq ? renderer?.squareToCanvas(sq) : null;
   showToast($t('hud.text.chompCannotBeUsed'), p?.x ?? 200, (p?.y ?? 200) - 20, 2600);
-  return true;
 }
 function o66SendStandaloneBlock(attackerId: string, defenderId: string, kind: BlockKind | null) {
   // Owner 12-07 (option A): a Squig Rage forced block always goes out plain, whatever flavor was remembered.
@@ -8702,6 +8714,24 @@ function setO66PathFromOrigin(from: [number, number] | null, route: [number, num
   if (!from || !route.length) { renderer.setO66Path([], moverId); return; }
   renderer.setO66Path([from, ...route], moverId);
 }
+/** Owner 12-12: a plotted walk is never overridden - it is kept or extended, never trimmed; a direct walk is planned only
+ *  when nothing was plotted. The squares the client adds to reach a target (Blitz, Foul, Gaze) are not the coach's: keyed
+ *  by the stored route, the target they lead to and the coach's own part ([] = none). */
+const plannedToTarget = new WeakMap<object, { targetId: string; plotted: [number, number][] }>();
+function markPlannedToTarget(route: [number, number][], targetId: string): void {
+  const before = toRaw(o66PendingMove.value)?.route ?? [];
+  plannedToTarget.set(route, { targetId, plotted: plannedToTarget.get(before)?.plotted ?? before });
+}
+/** Another target (or, null, a floor square) is picked: the walk goes back to the coach's own part before it is planned. */
+function restorePlottedPart(actingId: string, nextTargetId: string | null): boolean {
+  const drawn = toRaw(o66PendingMove.value)?.route ?? [];
+  const planned = plannedToTarget.get(drawn);
+  if (!planned || planned.targetId === nextTargetId) return false;
+  const { plotted } = planned;
+  o66PendingMove.value = plotted.length > 0 ? { dest: plotted[plotted.length - 1]!, route: plotted } : null;
+  if (!touchModeActive.value) setO66PathFromOrigin(playerSquareById(actingId), plotted, actingId);
+  return plotted.length !== drawn.length;
+}
 function previewLeftClickBlitzRoute(actingId: string, targetId: string): [number, number][] | null {
   const target = playerSquareById(targetId);
   if (!target || !renderer) return null;
@@ -8710,9 +8740,39 @@ function previewLeftClickBlitzRoute(actingId: string, targetId: string): [number
     waypointRoute: o66PendingMove.value?.route ?? [],
     // P0 g1963245 (owner: "MA + 1 for planning"): a Blitz approach is planned with one square held back for the block.
     directContact: () => renderer?.o66PathToContact(actingId, target, { reserveForBlock: true }) ?? null,
-    extendWaypoint: (route, destination) => renderer?.o66ExtendPath(actingId, route, destination, { reserveForBlock: true }) ?? null,
+    extendWaypoint: (route, destination) => renderer?.o66ExtendPath(actingId, route, destination, { reserveForBlock: true, appendOnly: true }) ?? null,
     routeCost: (route) => renderer?.o66RouteRollCost(actingId, route) ?? 0, // owner 10-03: rushes before dodges
   })?.route ?? null;
+}
+/** Owner 12-12 ("if the user plots to a new position, then clicks from there, their intent is to block from that new
+ *  position and the plan should reflect that"): a declared Blitz with a walk plotted takes a click on its target as
+ *  walk-then-block. The walk is kept or extended, drawn and staged; confirmAggroStage sends it as one plan. Nothing is
+ *  sent here. With no walk plotted the block is thrown from where the blitzer stands (the ordinary path). */
+function stageDeclaredBlitzFromWalk(g: GameJson, actingId: string, targetId: string): boolean {
+  if (!actingId || !plannedRouteWins() || !gameStore.iControl(actingId) || deriveClientState(g, o66Ctx()) !== 'BLITZ'
+      || actingHasBlocked(g) || !canBeBlocked(g, targetId)) return false;
+  const selected = blitzTargetOutcome(g);
+  if (selected.kind !== 'selected') return false;
+  // Another opponent beside him is not the Blitz's target: no block is planned on him and the walk is untouched.
+  if (selected.targetId !== targetId && !adjacentStandingEnemyIds(g, actingId).includes(targetId)) return false;
+  swallowBlockTargetSelection(targetId); // the click is this rail's: the blitzer stays selected whatever it answers
+  if (selected.targetId !== targetId || endActConfirm.value || gameStore.isPlanActive()) return true;
+  if (chompSpentOn(actingId, targetId)) return true;
+  const route = previewLeftClickBlitzRoute(actingId, targetId);
+  if (!route) { showQuickClickBlitzUnavailable(targetId, 'unreachable'); return true; } // the plotted walk is kept
+  if (!blitzBlockFitsAfterSteps(g, actingId, route.length)) { showBlitzBlockNoMoveLeft(targetId); return true; }
+  storePlannedContactRoute(actingId, route, targetId);
+  o66AggroStage.value = { kind: 'blitz', target: targetId, stage: 2 };
+  return true;
+}
+/** Esc / Cancel on that staged block goes back to the plotted walk: the Blitz stays declared and nothing is sent. */
+function cancelBlitzFromWalk(): boolean {
+  const g = gameStore.game.value;
+  const st = o66AggroStage.value;
+  if (!g || st?.kind !== 'blitz' || st.stage !== 2 || !plannedRouteWins() || deriveClientState(g, o66Ctx()) !== 'BLITZ') return false;
+  o66AggroStage.value = null;
+  restorePlottedPart(o66ActorId(g), null);
+  return true;
 }
 /** Owner 11-18 ("a planned route is prioritized and the path is not replanned"): the Foul / Hypnotic Gaze walk to
  *  `targetSq`, picked the Blitz way over the coach's planned route (plannedContactStep): kept when it ends beside the
@@ -8730,7 +8790,8 @@ function plannedContactRouteTo(actingId: string, targetSq: [number, number] | nu
 }
 /** Owner 11-18: the chosen walk becomes THE planned route - the one drawn and the one every confirm sends. Touch mode
  *  draws it from its plan (touchPlan), never here. */
-function storePlannedContactRoute(actingId: string, route: [number, number][]) {
+function storePlannedContactRoute(actingId: string, route: [number, number][], targetId: string) {
+  markPlannedToTarget(route, targetId);
   o66PendingMove.value = { dest: route[route.length - 1]!, route };
   if (!touchModeActive.value) setO66PathFromOrigin(playerSquareById(actingId), route, actingId);
 }
@@ -8743,6 +8804,7 @@ function plannedRouteWins(): boolean {
  *  drawn. An unreachable victim (or a planned route that cannot be extended to it) is refused with the reason and the
  *  planned route is kept. Nothing is sent. */
 function nominateFoulVictim(foulActing: string, victimId: string): boolean {
+  restorePlottedPart(foulActing, victimId);
   const vsq = playerSquareById(victimId);
   const here = playerSquareById(foulActing);
   if ((o66PendingMove.value?.route.length ?? 0) === 0 && here && routeEndsBeside([here], vsq)) {
@@ -8757,7 +8819,7 @@ function nominateFoulVictim(foulActing: string, victimId: string): boolean {
     return false;
   }
   o66PendingFoul.value = victimId;
-  storePlannedContactRoute(foulActing, step.route);
+  storePlannedContactRoute(foulActing, step.route, victimId);
   return true;
 }
 /** Review 11-18: a walk-then-act plan of this kind owns the action (from its confirm until it completes, is cancelled,
@@ -8846,7 +8908,7 @@ function nominateGazeApproach(gazeActing: string, victimId: string, armedVictimI
   }
   if (!gameStore.armGazeTarget(victimId)) return;
   o66PendingGaze.value = victimId;
-  storePlannedContactRoute(gazeActing, step.route);
+  storePlannedContactRoute(gazeActing, step.route, victimId);
 }
 function playerSquareById(pid: string): [number, number] | null {
   const g = gameStore.game.value;
@@ -10785,6 +10847,13 @@ function o66ActionMenuItems(actions: CoachAction[], playerId: string, _refresh: 
     };
   });
 }
+/** The server holds the team-mate: the landing is the only step left (upstream offers no walk after the pick-up). A
+ *  plotted walk left behind would take the landing's Confirm (owner 12-12, g1973170), so it goes here. */
+function armHeldThrowMate(playerId: string) {
+  o66ThrownMate.value = playerId;
+  o66PendingThrowKind.value = 'throwTeamMate';
+  if (o66PendingMove.value) { o66PendingMove.value = null; renderer?.setO66Path([]); }
+}
 /** Clear every UN-declared ORDER 66 planner arm (route/target previews + aggro stage) — pure client state, NO
  *  wire. Shared by the #48 Esc cascade (step 1) and right-click-empty (both are client-side cancels of a preview). */
 function clearTtmTargetingSurface() {
@@ -11015,8 +11084,7 @@ watch([
   for (const key of [...ttmCancelledActivationKeys]) if (key !== activationKey) ttmCancelledActivationKeys.delete(key);
   for (const key of [...ttmCommittedActivationKeys]) if (key !== activationKey) ttmCommittedActivationKeys.delete(key);
   if (heldId && !ttmCancelledActivationKeys.has(activationKey) && !ttmCommittedActivationKeys.has(activationKey)) {
-    o66ThrownMate.value = heldId;
-    o66PendingThrowKind.value = 'throwTeamMate';
+    armHeldThrowMate(heldId);
   }
 }, { flush: 'sync', immediate: true });
 
@@ -11038,10 +11106,7 @@ useTtmPassRailBoundaries({
   cancelledKeys: ttmCancelledActivationKeys,
   committedKeys: ttmCommittedActivationKeys,
   clearSurface: clearTtmTargetingSurface,
-  restoreHeldMate(playerId) {
-    o66ThrownMate.value = playerId;
-    o66PendingThrowKind.value = 'throwTeamMate';
-  },
+  restoreHeldMate: armHeldThrowMate,
 });
 /** FUMBBL Controls (spec §2): under the FUMBBL layer the action menu shows FFB's rows in FFB's order on one list, rows
  *  FFB lacks hidden; with FUMBBL keyboard shortcuts on (either layer) each row shows its FFB popup letter. */
@@ -12270,6 +12335,18 @@ function confirmAggroStage(): boolean {
     // Owner 11-03 (Take Root): a ROOTED blitzer's readied block - whichever gesture confirms it (the target click, the
     // confirm bar, the keyboard) - takes the terminal below like any adjacent Blitz: the "Stab or Block?" chooser
     // (tryHoldBlitzBlockChoice, every alternative) when there is anything to choose, else the plain block.
+    // Owner 12-12: a walk is plotted - it is walked, then the block is thrown from its end (one plan; the store asks
+    // "Stab or Block?" at contact when there is anything to choose).
+    if (deriveClientState(g, o66Ctx()) === 'BLITZ' && actingId && plannedRouteWins()) {
+      if (gameStore.isPlanActive()) return true;
+      const route = o66PendingMove.value!.route;
+      if (!routeEndsBeside(route, playerSquareById(st.target))) { refuseRouteNotBeside(st.target); return true; }
+      if (chompSpentOn(actingId, st.target)) return true;
+      if (!gameStore.startPlan({ playerId: actingId, actKind: 'blitz', route, targetPlayerId: st.target, blockKind: o66PendingBlitzBlockKind.value ?? null })) return true;
+      o66AggroStage.value = null; o66PendingMove.value = null; renderer?.setO66Path([]);
+      o66PendingBlitzBlockKind.value = null; o66ExplicitBlockChoice.value = null;
+      return true;
+    }
     // Once Blitz is authoritative and the target is adjacent, this is the second-click terminal. The menu-selected
     // flavor rides the existing CLIENT_BLOCK flags; no second Blitz declare or target-selection command is sent.
     if (deriveClientState(g, o66Ctx()) === 'BLITZ' && actingId
@@ -12317,7 +12394,7 @@ function confirmAggroStage(): boolean {
       showQuickClickBlitzUnavailable(st.target, 'used');
       return true;
     }
-    const blitzAction = quickClickBlitzAction(g, o66Ctx(), actingId, st.target, !!localAttacker);
+    const blitzAction = quickClickBlitzAction(g, o66Ctx(), actingId, st.target, !!localAttacker, plannedRouteWins());
     if (!blitzAction) { showQuickClickBlitzUnavailable(st.target); return true; }
     const route = previewLeftClickBlitzRoute(actingId, st.target);
     if (!route) { showQuickClickBlitzUnavailable(st.target, 'unreachable'); return true; }
@@ -12346,7 +12423,7 @@ const aggroConfirmKind = computed<AggroConfirmKind | null>(() => {
   if (!st) return null;
   if (selectedAggroBlockKind.value && st.stage === 2) return 'special';
   const g = gameStore.game.value;
-  if (st.stage === 2 && g && deriveClientState(g, o66Ctx()) === 'BLITZ') return 'confirmBlock';
+  if (st.stage === 2 && g && deriveClientState(g, o66Ctx()) === 'BLITZ') return plannedRouteWins() ? 'confirmBlitz' : 'confirmBlock';
   if (st.kind === 'blitz') return 'confirmBlitz';
   return st.stage === 1 ? 'declareBlock' : 'confirmBlock';
 });
@@ -12517,6 +12594,7 @@ function escO66Cascade(allowed?: ReadonlySet<string>) {
       else gameStore.resolveReRoll(null);
       return;
     case 'undeclare': {
+      if (cancelBlitzFromWalk()) return;
       clearO66Arms();
       const cancels = endCancelsNothingElseUnanswered();
       const sentBefore = gameStore.gameplaySendCount();
@@ -13036,10 +13114,10 @@ const touchCommitSenders: TouchCommitSenders = {
   blitzWalkThenBlock: (route, targetId) => {
     const actingId = currentActingId();
     if (!actingId || gameStore.isPlanActive()) return;
+    if (chompSpentOn(actingId, targetId)) return; // it said why; "not sent, try again" would hide that
     const blockKind = o66PendingBlitzBlockKind.value;
-    if (gameStore.startPlan({ playerId: actingId, actKind: 'blitz', route, targetPlayerId: targetId, blockKind: blockKind ?? null })) {
-      o66PendingBlitzBlockKind.value = null; o66ExplicitBlockChoice.value = null;
-    }
+    if (!gameStore.startPlan({ playerId: actingId, actKind: 'blitz', route, targetPlayerId: targetId, blockKind: blockKind ?? null })) return false; // refused: the drawn walk stays
+    o66PendingBlitzBlockKind.value = null; o66ExplicitBlockChoice.value = null;
     o66AggroStage.value = null; o66PendingMove.value = null; renderer?.setO66Path([]);
   },
   passFromRouteEnd: (_route, square) => {
@@ -14402,7 +14480,9 @@ onMounted(async () => {
         if (stagedQuickBlitz) {
           if (stagedQuickBlitz.target === playerId) { if (touchSecondTapCommits()) confirmAggroStage(); return; } // touch: only Confirm
           o66AggroStage.value = null;
+          restorePlottedPart(o66ActorId(g), playerId);
         }
+        if (stageDeclaredBlitzFromWalk(g, inspectedActingId, playerId)) return;
         // #299 / Meero SR-240 Option B: BOMB player targets bypass the PC-1 router, which only returns a target
         // for PASS. Mirror the free-select PASS/template gate and THROW_KEG's view-side player interception:
         // derive the acting player's state, resolve the clicked token's square, and nominate on the shared
@@ -14702,6 +14782,10 @@ onMounted(async () => {
         // Owner 11-18 (decision 1): with a route laid out, the route wins - the adjacent victim is nominated over it by the
         // FOUL block below (walk the planned route, then foul) instead of being fouled from here.
         if (ix.kind === 'foulTarget' && planOwnsAct('foul')) return; // review 11-18: consumed while the walk-to-foul plan runs
+        if (ix.kind === 'foulTarget') {
+          restorePlottedPart(clickActingId, ix.defenderId);
+          if (o66PendingFoul.value !== ix.defenderId) o66PendingFoul.value = null; // the earlier victim's walk went with it
+        }
         if (ix.kind === 'foulTarget' && !plannedRouteWins()) {
           const foulVictim = ix.defenderId;
           if (touchStageTap({ kind: 'foulTarget', target: foulVictim, label: $t('hud.o66PendingConfirmLabel.confirmFoul'),
@@ -14748,6 +14832,8 @@ onMounted(async () => {
           const gst = deriveClientState(g, o66Ctx());
           if ((gst === 'GAZE_MOVE' || gst === 'GAZE') && gazeActing && gameStore.iControl(gazeActing) && gameStore.hasLiveGazeIntent()) {
             if (endActConfirm.value) return;
+            // Any gaze answer to this click is about THIS victim: squares planned toward another one go first.
+            if (!planOwnsAct('gaze') && gazeVictimClick(g, gameStore.state.gazeIntent, playerId, gazeRouteWins(g)) !== 'ordinary') restorePlottedPart(gazeActing, playerId);
             const gazeClick = gazeVictimClick(g, gameStore.state.gazeIntent, playerId, gazeRouteWins(g));
             if (planOwnsAct('gaze') && gazeClick !== 'ordinary') return; // review 11-18: consumed while the plan walks
             if (gazeClick === 'confirm') {
@@ -14793,7 +14879,12 @@ onMounted(async () => {
             if (rightStuff) {
               const msq = normSquare((g.fieldModel.playerDataArray as { playerId: string; playerCoordinate?: unknown }[])
                 .find((d) => d.playerId === playerId)?.playerCoordinate);
-              const path = msq ? (renderer?.o66PathToContact(ttmActing, msq) ?? []) : [];
+              // Owner 12-12 (g1973170): a walk the coach plotted is the walk sent, as for Foul / Gaze (plannedContactStep):
+              // kept when it ends beside the team-mate, extended when it stops short, refused (and kept) when it cannot
+              // get there. The direct walk is only for a click with nothing plotted.
+              const planned = msq && plannedRouteWins() ? plannedContactRouteTo(ttmActing, msq) : null;
+              const path = planned ? (planned.kind === 'route' ? planned.route : [])
+                : msq ? (renderer?.o66PathToContact(ttmActing, msq) ?? []) : [];
               // FUMBBL Controls: only an ADJACENT team-mate is picked up; a distant one does nothing (walk next to it first).
               // Sol r1 #4: decided on the squares, never on the contact path (an unreachable mate's null path became []).
               if (fumbblControls() && !ttmMateAdjacent(playerSquareById(ttmActing), msq)) return; // fumbbl-gate:ttm-walk
@@ -14806,10 +14897,14 @@ onMounted(async () => {
               // PICKED_UP mate (serverHeldThrowMateId watcher). A mate that cannot be picked up from where the thrower
               // stands (adjacent but Chomped / pinned / not Right Stuff, or out of reach) does nothing.
               const mateAdjacent = ttmMateAdjacent(playerSquareById(ttmActing), msq);
-              if (mateAdjacent ? !throwMateCanPickUp(g, ttmActing, playerId) : path.length === 0) return;
+              // A team-mate who cannot be thrown (pinned, ...) is never walked to; a click during a running plan does nothing.
+              if (!throwMateEligible(g, ttmActing, playerId) || gameStore.isPlanActive()) return;
+              if (planned?.kind === 'unreachable') { refuseRouteNotBeside(playerId); return; }
+              if (!mateAdjacent && path.length === 0) return;
               const ttmPickup = () => {
                 if (gameStore.isPlanActive()) return; // one pick-up at a time; the held mate arms from the server
-                gameStore.startPlan({ playerId: ttmActing, actKind: tst === 'KICK_TEAM_MATE' ? 'kickTeamMate' : 'throwTeamMate', route: path, targetPlayerId: playerId });
+                if (!gameStore.startPlan({ playerId: ttmActing, actKind: tst === 'KICK_TEAM_MATE' ? 'kickTeamMate' : 'throwTeamMate', route: path, targetPlayerId: playerId })) return;
+                o66PendingMove.value = null; renderer?.setO66Path([]); // sent: the plotted walk is spent
               };
               if (touchStageTap({ kind: 'ttmPickup', target: playerId, label: $t('hud.confirm'),
                 route: path, // round 5: the plan draws exactly this walk, and Confirm sends it
@@ -14903,8 +14998,13 @@ onMounted(async () => {
               o66AggroStage.value = null;
               return;
             }
-            const adjacent = adjacentStandingEnemyIds(g, actActingId).includes(playerId);
+            // Owner 12-12: with a walk plotted, an opponent he already stands beside is blocked from the walk's END - a
+            // Blitz over that walk, declared first. Only with nothing plotted (or a Block already under way) is he
+            // blocked from here.
+            const adjacent = adjacentStandingEnemyIds(g, actActingId).includes(playerId)
+              && (!plannedRouteWins() || o66AggroStage.value?.kind === 'block');
             if (!adjacent && endActConfirm.value) return;
+            if (!adjacent && gameStore.declarationInFlight()) { swallowBlockTargetSelection(playerId); return; } // a Block just declared: no Blitz is planned over it
             // #93 (owner): a BLITZ (distant enemy) can only target a player that canBeBlocked (STANDING||MOVING) —
             // a downed enemy is not a valid blitz target (upstream isBlockable→canBeBlocked). Block is already safe
             // (adjacent = STANDING-only). Without this, click-to-act would initiate a blitz against a prone enemy
@@ -14927,7 +15027,7 @@ onMounted(async () => {
                 showQuickClickBlitzUnavailable(playerId, 'used');
                 return;
               }
-              const blitzAction = quickClickBlitzAction(g, o66Ctx(), actActingId, playerId, !!actLocal);
+              const blitzAction = quickClickBlitzAction(g, o66Ctx(), actActingId, playerId, !!actLocal, plannedRouteWins());
               if (!blitzAction) {
                 o66AggroStage.value = null;
                 showQuickClickBlitzUnavailable(playerId);
@@ -14947,6 +15047,7 @@ onMounted(async () => {
               }
               const from = playerSquareById(actActingId);
               const destination = route.at(-1) ?? from;
+              markPlannedToTarget(route, playerId);
               if (destination) o66PendingMove.value = { dest: destination, route };
               setO66PathFromOrigin(from, route, actActingId);
               o66PendingBlock.value = null;
@@ -15290,7 +15391,12 @@ onMounted(async () => {
       blitzBlockChoiceHeld: !!gameStore.state.blitzBlockChoice || gameStore.foulChoiceHeld(),
     }) === 'swallowed') return;
     // Fives lane 08-19: a square click is an explicit cancel of an undeclared quick-Blitz stage.
-    if (o66AggroStage.value?.kind === 'blitz') o66AggroStage.value = null;
+    let cancelsBlitzPreview: 'MOVE' | 'BLITZ' | null = o66AggroStage.value?.kind === 'blitz' && o66AggroStage.value.stage === 1 ? 'MOVE' : null;
+    if (o66AggroStage.value?.kind === 'blitz') {
+      o66AggroStage.value = null;
+      const g0 = gameStore.game.value;
+      if (g0 && restorePlottedPart(o66ActorId(g0), null)) cancelsBlitzPreview ??= 'BLITZ';
+    }
     const c = coord as [number, number];
     // Legacy server-armed picks (Trickster / unknown-call coordinate) take precedence — dialog-driven.
     if (gameStore.state.squarePick) {
@@ -15520,6 +15626,8 @@ onMounted(async () => {
             const confirmsPlannedMove = reactingClick === 'confirm'
               || (reactingClick === null && pend !== null && pend.dest[0] === c[0] && pend.dest[1] === c[1]);
             if (confirmsPlannedMove && pend && !touchSecondTapCommits()) return; // touch mode: only Confirm sends a previewed route
+            // The click that cancels a Blitz preview only goes back to the plotted walk; the next one confirms it.
+            if (confirmsPlannedMove && cancelsBlitzPreview === st) return;
             if (confirmsPlannedMove && pend) { // confirm — send the whole path
               if (localWalk) commitO66LocalWalk(actingId, pend.route); // owner 10-15: the declaration goes out HERE
               else if (isBlitzMovementState(st) || fumblerooskieBlitzWalk) gameStore.o66BlitzMove(actingId, pend.route); else gameStore.o66Move(actingId, pend.route);
@@ -20231,7 +20339,7 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
              existing USING_* flavor flag. -->
         <BlockAttackConfirmModal v-if="blockAttackConfirm" v-pad-focus="{ priority: PAD_FOCUS_PRIORITY.confirmation, close: 'dismiss' }" :preview="blockAttackConfirm.preview"
           :target-name="blockAttackConfirm.targetName" @confirm="touchCardConfirm('aggro', () => confirmAggroStage())"
-          @cancel="o66AggroStage = null" />
+          @cancel="cancelBlitzFromWalk() || (o66AggroStage = null)" />
         <div v-if="(gameStore.state.blitzBlockChoice && !chainsawBlitzConfirm) || gameStore.state.foulChoiceHold" v-pad-focus="{ cancel: padDismissBlockAlternative }" class="block-alt-modal"
           data-no-window-x
           :style="reactivePromptStyle('blockAlternative')" :title="$t('hud.blockAltModal.dragToMove')"

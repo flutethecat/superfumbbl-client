@@ -1980,10 +1980,15 @@ function throwMateRulesetAllows(game: GameJson, mateId: string, kicked: boolean)
  *  TtmMechanic.canBeThrown:38-43 / canBeKicked:46-51), and is ADJACENT to the thrower. The server checks none of it
  *  (bb2025 StepInitThrowTeamMate:76-96 takes any thrownPlayerId) - the send backstop for every pick-up path. */
 export function throwMateCanPickUp(game: GameJson, throwerId: string, mateId: string): boolean {
-  if (throwerId === mateId) return false;
   const thrower = normSquare(findPlayer(game, throwerId)?.playerCoordinate);
   const mate = normSquare(findPlayer(game, mateId)?.playerCoordinate);
   if (!thrower || !mate || chebyshev(thrower, mate) !== 1) return false;
+  return throwMateEligible(game, throwerId, mateId);
+}
+
+/** throwMateCanPickUp without the adjacency: whether this team-mate can be thrown / kicked at all, read before a walk. */
+export function throwMateEligible(game: GameJson, throwerId: string, mateId: string): boolean {
+  if (throwerId === mateId) return false;
   const side = playerSideIsHome(game, throwerId);
   if (side === null || playerSideIsHome(game, mateId) !== side) return false;
   const kicked = String((game.actingPlayer as { playerAction?: string | null } | undefined)?.playerAction ?? '').startsWith('kickTeamMate');
