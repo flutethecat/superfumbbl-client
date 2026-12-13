@@ -81,6 +81,9 @@ export type PostGamePlayer = {
   value: number | null;
   /** For the skill-icon lookup (pack icons can be per position). */
   positionId?: string | null;
+  /** Owner 12-13: the SPP the player came into the game with (PlayerResult.currentSpps, as on the portrait). Null when
+   *  the server sent none: the row then shows the SPP earned alone. */
+  sppBank?: number | null;
   /** Owner 10-02: the injury this player suffered this game (or MNG when sitting one out) - replaces the LVL badge. */
   injury?: RosterInjuryBadge | null;
   /** Owner 10-09: the badge is an injury SUFFERED THIS GAME (gold box, like an added skill); see rosterInjuryIsNew. */
@@ -190,6 +193,12 @@ function injuryBadgeForTier(tier: NonNullable<ReturnType<typeof casualtyTierLabe
   return 'bh';
 }
 
+/** The server's PlayerResult.currentSpps; never a made-up zero when it is missing. */
+function sppBroughtIn(result: Record<string, unknown>): number | null {
+  const bank = Number(result.currentSpps);
+  return result.currentSpps == null || !Number.isFinite(bank) ? null : bank;
+}
+
 export function postGameSide(game: GameJson, side: Side): PostGameSide {
   const team = side === 'home' ? game.teamHome : game.teamAway;
   const tr = side === 'home' ? game.gameResult.teamResultHome : game.gameResult.teamResultAway;
@@ -229,7 +238,7 @@ export function postGameSide(game: GameJson, side: Side): PostGameSide {
       return {
         playerId: String(r.playerId ?? ''), nr: p?.playerNr ?? 0, name: p?.playerName ?? '(unknown)',
         position: rosterPositionLabel(posName(p?.positionId as string | undefined), (team as { race?: string }).race),
-        spp: sppEarnedThisGame(r, teamSpecialRules(team)), addedSkills, addedSkillList, skillList, value: progress.value, advancements: progress.advancements,
+        spp: sppEarnedThisGame(r, teamSpecialRules(team)), sppBank: sppBroughtIn(r), addedSkills, addedSkillList, skillList, value: progress.value, advancements: progress.advancements,
         injury, injuryNew: rosterInjuryIsNew(game, String(r.playerId ?? ''), injury),
         permanentInjuries: permanentInjuryKeys((p as { lastingInjuries?: readonly unknown[] } | undefined)?.lastingInjuries),
         positionId: (p?.positionId as string | undefined) ?? null,
@@ -277,7 +286,7 @@ export interface RosterRowExtra {
    * from the roster at load and never added to). With it the row's SPP cell reads "<bank> SPP (+<earned this game>)" -
    * the bracket only when something was earned, never a summed figure (owner's final word, 10-09: "The total should be
    * what they came into the game with. The (+<N>) should be whatever they earned this game"). It is the old nomination
-   * list's own format. Without it the cell is the H pane's "<earned> SPP".
+   * list's own format. Without it the row uses its own `sppBank` (owner 12-13: every roster reads this way).
    */
   sppBank?: number;
   /** A small team marker after the name: only when one panel has to list players of both teams (see assignTouchdownPanel). */

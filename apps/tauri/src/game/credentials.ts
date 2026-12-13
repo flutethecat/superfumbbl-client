@@ -2,13 +2,14 @@ import { computed, reactive, ref, watch, type WritableComputedRef } from 'vue';
 import {
   installCoachPassword40kReader,
   installForkPasswordFallbackReader,
+  purgeDamagedPasswordCopies,
   purgeStoredPassword,
   purgeStoredPassword40k,
   settings,
-  stampStoredPassword,
   stampStoredPassword40k,
   takeLegacyPassword40k,
 } from './settings';
+import { vaultDelete, vaultGet, vaultHas, vaultSet } from './credentialVault';
 import { isMobile } from '../platform';
 
 /**
@@ -22,11 +23,10 @@ import { isMobile } from '../platform';
  * helpers, the challenge/JNLP wires — is sync. The value is pulled into memory once by
  * initCredentials(), awaited before mount.
  *
- * Failure honesty: if the store is unreachable (a Linux box with no Secret Service, the browser
- * preview) the password falls back to a clear-text copy in the settings blob and
- * `credentialStore.notice` says so. Losing it instead reads to the user as "it didn't save" —
- * the reported P1 — so the fallback is deliberate, announced, and retired by
- * purgeStoredPassword40k() the moment the OS store accepts a write.
+ * When that store is unreachable (a Linux box with no Secret Service), the password is kept ENCRYPTED in the app's local
+ * data instead (credentialVault.ts, owner 12-13), so it survives a restart; if even that fails it stays in memory for
+ * the session. Either way the login dialog says so, and NO clear-text copy is written: one left by an older build is
+ * moved and then removed. The browser preview (no shell, development only) still keeps its blob copy.
  */
 
 /** keyring service is "FUMBBL40k"; one account row per credential. Owner 08-19: the FUMBBL
@@ -36,7 +36,7 @@ const ACCOUNT_FUMBBL = 'fumbbl';
 
 const inTauri = typeof window !== 'undefined' && ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
 
-/** Android (owner 11-12): no OS credential store yet, and NEVER a clear-text fallback. Both passwords live in session
+/** Android (owner 11-12): no OS credential store yet, and NEVER a fallback on disk. Both passwords live in session
  *  memory only - never written to localStorage or the settings file, any old clear-text copy is retired - and the
  *  coach types them again after a restart. The keychain commands are not even asked. Desktop is unchanged. */
 const sessionOnly = inTauri && isMobile;
@@ -46,9 +46,12 @@ async function keychain<T>(command: string, args: Record<string, unknown>): Prom
   return invoke<T>(command, args);
 }
 
-/** Non-blocking UI state: `notice` non-empty = the OS store is unusable this session.
- *  `fumbblMemoryOnly` mirrors `memoryOnly` for the FUMBBL-side password row. */
-export const credentialStore = reactive({ notice: '', memoryOnly: false, fumbblMemoryOnly: false });
+/** Where a password is kept: 'normal' = the OS store (also Android and the preview, which have their own rules);
+ *  'encrypted' = the OS store refused, so it is in the encrypted fallback; 'session' = memory only. */
+export type CredentialKeeping = 'normal' | 'encrypted' | 'session';
+
+/** Non-blocking UI state, one entry per password; the login dialog shows a line for anything but 'normal'. */
+export const credentialStore = reactive<{ fork: CredentialKeeping; fumbbl: CredentialKeeping }>({ fork: 'normal', fumbbl: 'normal' });
 
 /** Session copy. A ref so the settings inputs can v-model it. */
 const password = ref('');
@@ -56,16 +59,94 @@ const password = ref('');
 let ready: Promise<void> | null = null;
 let writeTimer: ReturnType<typeof setTimeout> | null = null;
 
-function degrade(reason: string): void {
-  credentialStore.memoryOnly = true;
-  credentialStore.notice =
-    `Your fork password couldn't be saved to the OS credential store (${reason}). ` +
-    'It has been kept in this app\'s settings file in clear text instead, so it still survives a restart.';
+/** One password at rest: its OS store account, its UI state, and how its old clear-text copies are removed. */
+interface PasswordRow { account: string; state: 'fork' | 'fumbbl'; purgeClearText: () => void }
+const FORK_ROW: PasswordRow = { account: ACCOUNT, state: 'fork', purgeClearText: purgeStoredPassword40k };
+const FUMBBL_ROW: PasswordRow = { account: ACCOUNT_FUMBBL, state: 'fumbbl', purgeClearText: purgeStoredPassword };
+
+/** The OS store refused: keep the password encrypted, else in memory only. The clear-text copies go either way. */
+async function keepWithoutOsStore(row: PasswordRow, value: string, reason: unknown): Promise<void> {
+  try {
+    await vaultSet(row.account, value);
+    credentialStore[row.state] = 'encrypted';
+  } catch {
+    vaultDelete(row.account); // an older password must not come back in place of this one
+    credentialStore[row.state] = 'session';
+  }
+  row.purgeClearText();
+  try { console.warn(`[credentials] OS credential store unavailable (${(reason as Error)?.message ?? String(reason)}); kept: ${credentialStore[row.state]}`); } catch { /* ignore */ }
 }
 
-function healthy(): void {
-  credentialStore.memoryOnly = false;
-  credentialStore.notice = '';
+/** The OS store. An empty password deletes the entry. Throws when the store refuses. */
+async function writeOsStore(row: PasswordRow, value: string): Promise<void> {
+  if (value) await keychain('keychain_set', { account: row.account, secret: value });
+  else await keychain('keychain_delete', { account: row.account });
+}
+
+/** Writes are serialized per password, so a slow failed write can never land after a newer one. */
+const writes = new Map<string, Promise<void>>();
+function savePassword(row: PasswordRow, value: string): Promise<void> {
+  const next = (writes.get(row.account) ?? Promise.resolve()).then(async () => {
+    try {
+      await writeOsStore(row, value);
+    } catch (e) {
+      await keepWithoutOsStore(row, value, e);
+      return;
+    }
+    credentialStore[row.state] = 'normal';
+    vaultDelete(row.account);
+    row.purgeClearText();
+  });
+  writes.set(row.account, next);
+  return next;
+}
+
+/**
+ * The password at startup. Order: the encrypted fallback (present only when the LAST save could not reach the OS store,
+ * so it is newer than anything there), the OS store, then a clear-text copy an older build left. Whatever the OS store
+ * did not already hold is saved again, which moves it into the OS store as soon as that works.
+ */
+async function loadPassword(row: PasswordRow, legacy: string): Promise<string> {
+  if (vaultHas(row.account)) {
+    let kept: string | null;
+    try {
+      kept = await vaultGet(row.account);
+    } catch (e) {
+      // The key storage did not answer this time. The entry stays for the next start, and an older password from the OS
+      // store, or a clear-text one, must not stand in for it.
+      credentialStore[row.state] = 'session';
+      try { console.warn(`[credentials] encrypted copy not readable now (${(e as Error)?.message ?? String(e)})`); } catch { /* ignore */ }
+      row.purgeClearText();
+      return '';
+    }
+    if (kept !== null) {
+      try {
+        await writeOsStore(row, kept);
+        vaultDelete(row.account);
+      } catch {
+        credentialStore[row.state] = 'encrypted'; // still refused: the entry just read stays as it is
+      }
+      row.purgeClearText();
+      return kept;
+    }
+    vaultDelete(row.account); // its key is gone: unreadable for good
+  }
+  let stored: string | null;
+  try {
+    stored = await keychain<string | null>('keychain_get', { account: row.account });
+  } catch (e) {
+    if (legacy) await keepWithoutOsStore(row, legacy, e);
+    return legacy;
+  }
+  // ABSENT (null, keyring's NoEntry) is the only state that may migrate. An entry that exists
+  // but is EMPTY is a password the user deliberately cleared: treating it as "nothing stored"
+  // would resurrect the legacy clear-text copy the clearing was meant to retire.
+  if (stored !== null) {
+    row.purgeClearText(); // a stale clear-text copy alongside the keychain entry
+    return stored;
+  }
+  if (legacy) await savePassword(row, legacy);
+  return legacy;
 }
 
 /** The fork coach password. Sync; '' before initCredentials() resolves. */
@@ -75,13 +156,13 @@ export function coachPassword(): string {
 
 installCoachPassword40kReader(coachPassword);
 
-// While the OS store is unusable the clear-text blob copy is the ONLY place the password can
-// survive a restart, so the settings persist path must keep stamping it. '' the rest of the time:
-// a healthy keychain means no clear-text copy is written, which is the whole point of the move.
-installForkPasswordFallbackReader(() => (credentialStore.memoryOnly && !sessionOnly ? password.value : ''));
+// The browser preview has no OS store, so the blob is the only place its fork password can survive a reload and the
+// persist path must keep stamping it. In the app this is always '': no clear-text copy is written.
+installForkPasswordFallbackReader(() => (inTauri ? '' : password.value));
 
-/** Write-through: OS store first, and a localStorage copy ONLY when that store refused (never on Android). */
+/** Write-through: the OS store, else the encrypted fallback (Android: memory only). */
 export async function setCoachPassword(value: string): Promise<void> {
+  if (writeTimer) { clearTimeout(writeTimer); writeTimer = null; } // an older typed value must not land after this one
   password.value = value;
   if (sessionOnly) {
     purgeStoredPassword40k(); // memory only: any clear-text copy goes
@@ -92,17 +173,7 @@ export async function setCoachPassword(value: string): Promise<void> {
     stampStoredPassword40k(value);
     return;
   }
-  try {
-    if (value) await keychain('keychain_set', { account: ACCOUNT, secret: value });
-    else await keychain('keychain_delete', { account: ACCOUNT });
-    healthy();
-    purgeStoredPassword40k(); // the legacy clear-text copy is now redundant
-  } catch (e) {
-    degrade((e as Error)?.message ?? String(e));
-    // The store rejected the write, so nothing else holds this password. Losing it silently is
-    // the reported P1; the notice above tells the user it is stored in the clear as a fallback.
-    stampStoredPassword40k(value);
-  }
+  await savePassword(FORK_ROW, value);
 }
 
 /** v-model target for the settings password inputs; debounced write-through (per-keystroke
@@ -124,7 +195,7 @@ export const coachPasswordModel: WritableComputedRef<string> = computed({
  * No-op when nothing is pending, so it is safe to call on every close path.
  */
 export function flushCoachPassword(): Promise<void> {
-  if (!writeTimer) return Promise.resolve();
+  if (!writeTimer) return writes.get(ACCOUNT) ?? Promise.resolve(); // a save already under way still has to finish
   clearTimeout(writeTimer);
   writeTimer = null;
   return setCoachPassword(password.value);
@@ -138,14 +209,14 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
 
 /**
  * Load the password into memory, migrating a legacy clear-text copy on first run:
- * keychain hit wins; otherwise the localStorage value is written to the keychain and only THEN
- * purged from disk. Idempotent.
+ * see loadPassword for the order. Idempotent.
  */
 export function initCredentials(): Promise<void> {
   if (ready) return ready;
   ready = (async () => {
     await initForkPassword();
     await initFumbblPassword();
+    if (inTauri) purgeDamagedPasswordCopies();
     armFumbblWatcher();
   })();
   return ready;
@@ -160,56 +231,19 @@ async function initForkPassword(): Promise<void> {
   }
   if (!inTauri) {
     password.value = legacy;
-    // memoryOnly drives the persist fallback, so it must be true whether or not a password
-    // exists yet — the NEXT edit is the one that needs the blob to keep holding it.
-    credentialStore.memoryOnly = true;
-    if (legacy) degrade('browser preview — no OS credential store');
     return;
   }
-  try {
-    const stored = await keychain<string | null>('keychain_get', { account: ACCOUNT });
-    // ABSENT (null, keyring's NoEntry) is the only state that may migrate. An entry that exists
-    // but is EMPTY is a password the user deliberately cleared: treating it as "nothing stored"
-    // would resurrect the legacy clear-text copy the clearing was meant to retire.
-    if (stored !== null) {
-      password.value = stored;
-      purgeStoredPassword40k(); // a stale clear-text copy alongside the keychain entry
-      return;
-    }
-    if (!legacy) return;
-    await keychain('keychain_set', { account: ACCOUNT, secret: legacy });
-    password.value = legacy;
-    purgeStoredPassword40k();
-  } catch (e) {
-    password.value = legacy; // keep the session usable; disk copy stays untouched
-    degrade((e as Error)?.message ?? String(e));
-  }
+  password.value = await loadPassword(FORK_ROW, legacy);
 }
 
 /**
- * FUMBBL (official) password (owner 08-19): same doctrine as the fork row. `settings.password`
- * stays the in-memory/v-model field, but its DURABLE home is the keychain — the settings file
- * strips every secret by construction, so without this row the password would die at app close.
- * Loss-safe migration: the blob/recovery copy is only purged after the keychain CONFIRMS.
+ * FUMBBL (official) password (owner 08-19): same doctrine as the fork row. `settings.password` stays the
+ * in-memory/v-model field, and settings.ts never writes it to disk in the app, so this row is its only durable home.
  */
 async function initFumbblPassword(): Promise<void> {
   if (!inTauri) return; // browser preview: the localStorage blob keeps holding it, as today
   if (sessionOnly) { purgeStoredPassword(); return; } // Android: the in-memory value only, no clear-text copy kept
-  try {
-    const stored = await keychain<string | null>('keychain_get', { account: ACCOUNT_FUMBBL });
-    if (stored !== null) {
-      settings.password = stored;
-      purgeStoredPassword(); // a stale clear-text copy alongside the keychain entry
-      return;
-    }
-    const legacy = settings.password; // captured from the localStorage/recovery blob at load
-    if (!legacy) return;
-    await keychain('keychain_set', { account: ACCOUNT_FUMBBL, secret: legacy });
-    purgeStoredPassword();
-  } catch {
-    // Session stays usable on the in-memory copy; the clear-text blob copy stays untouched.
-    credentialStore.fumbblMemoryOnly = true;
-  }
+  settings.password = await loadPassword(FUMBBL_ROW, settings.password); // legacy: captured from the blob at load
 }
 
 let fumbblTimer: ReturnType<typeof setTimeout> | null = null;
@@ -222,26 +256,17 @@ function armFumbblWatcher(): void {
   watch(() => settings.password, (value) => {
     if (fumbblTimer) clearTimeout(fumbblTimer);
     fumbblTimer = setTimeout(() => { fumbblTimer = null; void writeFumbblPassword(value); }, 400);
-  });
+  }, { flush: 'sync' }); // sync: a flush in the same tick as the edit must see it pending
 }
 
 async function writeFumbblPassword(value: string): Promise<void> {
   if (sessionOnly) { purgeStoredPassword(); return; } // Android: memory only (settings.password), never stamped
-  try {
-    if (value) await keychain('keychain_set', { account: ACCOUNT_FUMBBL, secret: value });
-    else await keychain('keychain_delete', { account: ACCOUNT_FUMBBL });
-    credentialStore.fumbblMemoryOnly = false;
-    purgeStoredPassword();
-  } catch {
-    // Degraded store: the localStorage blob is the fallback — NEVER the settings file.
-    credentialStore.fumbblMemoryOnly = true;
-    stampStoredPassword(value);
-  }
+  await savePassword(FUMBBL_ROW, value);
 }
 
 /** Close-path flush for the FUMBBL row; no-op when nothing is pending. */
 export function flushFumbblPassword(): Promise<void> {
-  if (!fumbblTimer) return Promise.resolve();
+  if (!fumbblTimer) return writes.get(ACCOUNT_FUMBBL) ?? Promise.resolve();
   clearTimeout(fumbblTimer);
   fumbblTimer = null;
   return writeFumbblPassword(settings.password);

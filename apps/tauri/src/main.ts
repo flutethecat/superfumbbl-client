@@ -53,7 +53,7 @@ async function boot() {
     assetMods.error = 'Installed asset packs could not be read at startup. The saved selection was retained for the next launch.';
     console.warn('Asset-pack startup activation was deferred', error);
   }
-  // Pull the fork password out of the OS credential store (migrating any legacy clear-text copy)
+  // Pull the fork password out of the OS credential store (or the encrypted fallback, moving any legacy clear-text copy)
   // BEFORE mount, so the sync resolveJoinCreds seam can never resolve an empty password.
   await initCredentials();
   try {

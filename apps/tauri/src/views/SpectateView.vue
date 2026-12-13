@@ -71,6 +71,7 @@ import { multiBlockDieButtonState, multiBlockDieClick, type MultiBlockDieArm, ty
 import DisplayCaps from '../components/DisplayCaps.vue';
 import { createPlayerCardGeometry, isPrimaryCardPointer } from '../game/playerCardGeometry';
 import D6Face from '../components/D6Face.vue';
+import D16Face from '../components/D16Face.vue';
 import RerollInfoMarker from '../components/RerollInfoMarker.vue';
 import ProTrrBlendIcon from '../components/ProTrrBlendIcon.vue';
 import NoRerollIcon from '../components/NoRerollIcon.vue';
@@ -181,8 +182,10 @@ import { blockChoiceDicePreview, blockChoiceTitle } from '../game/blockAltChoose
 import { blockDiceSpinFace, createBlockDiceSpin } from '../game/blockDiceSpin';
 import { logNameParts, logNameSeatKey, type LogNameTeam, type LogNameToken } from '../game/logNames';
 import { chatLineParts } from '../game/chatLine';
-import { chatTranslateGameOver, chatTranslationRequestText, CHAT_TRANSLATION_LAYOUT, type ChatTranslateGameFacts } from '../game/chatTranslate';
+import { localeRef } from '../i18n/state';
+import { chatTranslateGameOver, chatTranslatePickerLanguages, chatTranslationRequestText, CHAT_TRANSLATION_LAYOUT, type ChatTranslateGameFacts } from '../game/chatTranslate';
 import { chatTranslator } from '../game/chatTranslateSession';
+import ChatTranslateNote from '../components/ChatTranslateNote.vue';
 import { chatBubbleRows } from '../game/chatBubbles';
 import { chatToastRole, type ChatAuthorSide } from '../game/chatAuthor';
 import { useChatToastQuietClear } from '../game/chatToastQuietClear';
@@ -950,6 +953,22 @@ const chatTranslateMatch = computed(() => {
     && gameStore.state.sessionState === 'joined' && gameStore.blockPresentationSeat.value !== null;
   return live ? id : '';
 });
+/** Owner 12-13: the language picker in the Chat window's settings bar, the same setting as Settings > UI > Chat. Its
+ *  hover says where translation works. */
+const chatTranslateOptions = computed(() => chatTranslatePickerLanguages(localeRef.value));
+/** The chat's own controls are in the bar: on the Chat tab, or while the chat is popped out (it has no bar of its own). */
+const chatBarShown = computed(() => panelSettingsOpen.value && !panelCollapsed.value && !settings.chatDisabled && (panelTab.value === 'chat' || settings.chatPoppedOut));
+/** Turning it on here shows the Settings notice as a card beside the window (ChatTranslateNote): a pop-up would hold the
+ *  keys and the pad of a running match. It goes with Got it, with Off, with the bar, and with the game. */
+const chatTranslateNote = ref(false);
+const chatTranslatePick = computed({
+  get: () => settings.chatTranslateTarget,
+  set: (next) => {
+    if (!settings.chatTranslateTarget && next) chatTranslateNote.value = true;
+    settings.chatTranslateTarget = next;
+  },
+});
+watch([() => gameStore.game.value?.gameId, () => !!settings.chatTranslateTarget && chatBarShown.value], ([id, on], [was]) => { if (!on || id !== was) chatTranslateNote.value = false; });
 /** Names that count as "own" for the own-line rule: the proven seat's coach and the signed-in coach names. */
 const chatTranslateLocalCoaches = computed(() => {
   const g = gameStore.game.value as { teamHome?: { coach?: unknown }; teamAway?: { coach?: unknown } } | null;
@@ -1139,6 +1158,7 @@ function logSegmentsFor(entry: Parameters<typeof logSegments>[0]): LogSegment[] 
       i = j - 1;
       continue;
     }
+    if (dice && seg.tk === 'd16') { out.push({ t: seg.t!, tk: 'dienum' }); continue; }
     if (need && seg.face && seg.kind === 'target') { out.push({ t: String(seg.face), tk: 'dienum' }); continue; }
     out.push(seg);
   }
@@ -1521,6 +1541,14 @@ const panelStyle = computed(() => {
   }
   return style;
 });
+/** Where the Chat window is, for the translation card beside it: measured while the card is up, and again whenever the
+ *  window moves, is resized or enlarged, or the game view changes size. */
+const chatNoteAnchor = ref<{ x: number; y: number; w: number; h: number; view: { width: number; height: number } } | null>(null);
+watch([chatTranslateNote, panelStyle, panelViewport], ([open]) => {
+  const el = panelEl.value, view = el?.offsetParent;
+  chatNoteAnchor.value = open && el && view
+    ? { x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight, view: { width: view.clientWidth, height: view.clientHeight } } : null;
+}, { flush: 'post' });
 // Owner 2026-07-08: toggling the bottom-bar swap moves the Log's DEFAULT corner
 // (data-swapped CSS). The mount-captured `panelAnchor` holds an inline left/top
 // that would override the CSS, so re-capture it: drop the anchor to fall back to
@@ -6726,6 +6754,7 @@ const induceCatcherActive = computed(() => inducementCatcherActive(induceCatcher
 const chatOverInduce = useChatOverInducements({
   phaseOpen: () => inducePhaseOpen.value,
   panel: () => panelEl.value,
+  alsoInside: (target) => target instanceof Element && !!target.closest('.chat-translate-note'), // the window's own card
 });
 const chatRaisedOverInducements = chatOverInduce.raised;
 /** Chat lines from others that landed on a Chat tab the inducement panes were covering (the store's unread count
@@ -18731,6 +18760,8 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
              under, where it is one scrolling column. Coordinator 10-13: absent in the read-only review and during a
              Prayers to Nuffle pitch pick (induceCatcherActive), so the pitch takes those presses. -->
         <div v-if="induceCatcherActive" class="induce-catcher" data-testid="induce-catcher" aria-hidden="true" />
+        <ChatTranslateNote v-if="chatTranslateNote && chatNoteAnchor && (!inducePhaseOpen || chatRaisedOverInducements)" :anchor="chatNoteAnchor" :view="chatNoteAnchor.view"
+          @close="chatTranslateNote = false" />
         <div ref="panelEl" class="log-panel" :data-collapsed="panelCollapsed"
           :class="{ 'endgame-front': endGameFront, 'over-inducements': chatRaisedOverInducements, 'touch-docked': touchModeActive }"
           :data-swapped="settings.bottomBarsSwapped" :data-induce-open="inducePhaseOpen" :style="panelStyle"
@@ -18786,6 +18817,12 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
                 <option value="mono">{{ $t('hud.logPanel.monospace') }}</option>
               </select>
             </label>
+            <label v-if="chatBarShown" :title="$t('settings.info.chatTranslate')">{{ $t('hud.logPanel.translate') }}
+              <select v-model="chatTranslatePick" data-testid="chat-translate-quick" :title="$t('settings.info.chatTranslate')" :aria-label="$t('settings.ui.chatNotifications.chatTranslate')">
+                <option value="">{{ $t('settings.ui.chatNotifications.chatTranslateOff') }}</option>
+                <option v-for="l in chatTranslateOptions" :key="l.code" :value="l.code">{{ l.name }}</option>
+              </select>
+            </label>
             <!-- Owner 10-16: search the active tab (Log or Chat), right-aligned in this bar. -->
             <PaneSearch v-if="panelTab === 'log' || panelTab === 'chat'" v-model="paneSearchQuery" :count="paneSearchCount" :counter="paneSearchCounter"
               @older="paneSearch.older()" @newer="paneSearch.newer()" @escape="paneSearchEscape" />
@@ -18805,7 +18842,7 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
                    settings / tint / view it reads. The slot reads only its slot props, never the v-for variables (that keeps
                    the slot STABLE; a v-for variable read inside it would re-render every row again). -->
               <pre ref="logEl" v-memo="[logEntries, upstreamRows, logRowPlateList, settings.logStyle, settings.logTimestamps, settings.logDiceAsNumbers, settings.logNeededAsNumbers, gameStore.mySeat.value, seatTint, appliedPitchView.orientation, appliedPitchView.flipped, logTextStyle]" class="log" :class="{ 'log-graphical': settings.logStyle === 'graphical', 'log-fumbbl': settings.logStyle === 'fumbbl' }" :style="logTextStyle" @scroll="onLogScroll('log', $event)" tabindex="-1"><div class="log-rows" data-pane-rows><template v-if="settings.logStyle === 'fumbbl'"><LogRow v-for="(urow, i) in upstreamRows" :key="upstreamRowKeyList[i]" :entry="urow" v-slot="{ entry: row }"><span class="log-u" :data-kind="row.entry.kind" :data-indent="row.line.indent || undefined" :data-space="row.line.space"><span v-if="settings.logTimestamps && row.first" class="log-time">{{ row.entry.time }}  </span><template v-for="(s, j) in upstreamSegmentsFor(row.line)" :key="j"><span v-if="s.team && logNameColor(s.team)" class="log-name" :class="[{ 'log-name-link': !!s.playerId }, ...s.styles.map((st) => 'log-u-' + st)]" :style="logNameStyle(s.team)" @click="onLogNameClick(s.playerId)" @dblclick="onLogNameDblClick(s.playerId)">{{ upstreamSegText(s) }}</span><span v-else-if="s.styles.length" :class="s.styles.map((st) => 'log-u-' + st)">{{ upstreamSegText(s) }}</span><template v-else>{{ upstreamSegText(s) }}</template></template>
-</span></LogRow></template><template v-else><LogRow v-for="(row, i) in logEntries" :key="logRowKeyList[i]" :entry="row" :plate="logRowPlateList[i]" v-slot="{ entry, plate }"><span :data-kind="entry.kind" :data-row-side="settings.logStyle === 'graphical' ? logRowSide(entry.action?.side, gameStore.mySeat.value) : undefined"><LogActionPlate v-if="settings.logStyle === 'graphical'" :plate="plate" /><span class="log-text" :data-indent="logRowIndent(entry)"><span v-if="settings.logTimestamps" class="log-time">{{ entry.time }}  </span><template v-for="(s, j) in logSegmentsFor(logRowLine(entry))" :key="j"><span v-if="s.tk === 'dienum'" class="log-dienum">{{ s.t }}</span><D6Face v-else-if="s.face" class="log-d6" :value="s.face" variant="black" :side="diceSideOfServerSide(s.dteam)" :label="`${s.kind === 'target' ? 'Needed' : 'Rolled'} ${s.face}`" /><BlockDieFace v-else-if="s.blockFace && s.result" class="log-block-die" :value="s.blockFace" :result="s.result" /><span v-else-if="s.tk === 'title'" class="log-title">{{ s.t }}</span><span v-else-if="s.tk === 'armour'" class="log-armour" role="img" :aria-label="s.title ?? 'armour'" :title="s.title"><span class="log-armour-glyph">{{ s.t }}</span><img :src="breastplateIconUrl" alt="" aria-hidden="true" /></span><span v-else-if="s.tk === 'apothecary'" class="log-armour log-apothecary" role="img" :aria-label="s.title ?? 'Injury roll'" :title="s.title"><span class="log-armour-glyph">{{ s.t }}</span><img :src="apothecaryLogIconUrl" alt="" aria-hidden="true" /></span><span v-else-if="s.tk === 'stat-down-ni'" class="log-stat-down" role="img" aria-label="Niggling injury"><span class="log-stat-down-copy">{{ s.t }}</span><img :src="niStatDownIconUrl" alt="" aria-hidden="true" /></span><span v-else-if="s.tk === 'ko'" class="log-armour log-ko" role="img" :aria-label="s.title ?? 'Knocked out'" :title="s.title"><span class="log-armour-glyph">{{ s.t }}</span><img v-if="koLogLetteringUrl" :src="koLogLetteringUrl" alt="" aria-hidden="true" /><span v-else class="log-ko-fallback" aria-hidden="true">KO</span></span><span v-else-if="s.tk === 'stun'" class="log-armour log-stun" role="img" :aria-label="s.title ?? 'Stunned'" :title="s.title"><span class="log-armour-glyph">{{ s.t }}</span><img :src="stunnedLogIconUrl" alt="" aria-hidden="true" /></span><span v-else-if="s.tk === 'dead'" class="log-armour log-dead" role="img" :aria-label="s.title ?? 'Killed'" :title="s.title"><span class="log-armour-glyph">{{ s.t }}</span><img :src="deadLogIconUrl" alt="" aria-hidden="true" /></span><span v-else-if="s.tk === 'direction'" class="log-direction" :title="s.title ? `Field direction: ${s.title}` : undefined">{{ logDirectionText(s.title) }}</span><span v-else-if="s.tk === 'hidden'" class="log-hidden">{{ s.t }}</span><span v-else-if="s.tk === 'fail'" class="log-fail">{{ s.t }}</span><span v-else-if="s.side && logNameColor(s.side)" class="log-name" :class="{ 'log-name-link': !!s.pid }" :style="logNameStyle(s.side)" @click="onLogNameClick(s.pid)" @dblclick="onLogNameDblClick(s.pid)">{{ s.t }}</span><template v-else>{{ s.t }}</template></template>
+</span></LogRow></template><template v-else><LogRow v-for="(row, i) in logEntries" :key="logRowKeyList[i]" :entry="row" :plate="logRowPlateList[i]" v-slot="{ entry, plate }"><span :data-kind="entry.kind" :data-row-side="settings.logStyle === 'graphical' ? logRowSide(entry.action?.side, gameStore.mySeat.value) : undefined"><LogActionPlate v-if="settings.logStyle === 'graphical'" :plate="plate" /><span class="log-text" :data-indent="logRowIndent(entry)"><span v-if="settings.logTimestamps" class="log-time">{{ entry.time }}  </span><template v-for="(s, j) in logSegmentsFor(logRowLine(entry))" :key="j"><span v-if="s.tk === 'dienum'" class="log-dienum">{{ s.t }}</span><D6Face v-else-if="s.face" class="log-d6" :value="s.face" variant="black" :side="diceSideOfServerSide(s.dteam)" :label="`${s.kind === 'target' ? 'Needed' : 'Rolled'} ${s.face}`" /><BlockDieFace v-else-if="s.blockFace && s.result" class="log-block-die" :value="s.blockFace" :result="s.result" /><span v-else-if="s.tk === 'title'" class="log-title">{{ s.t }}</span><span v-else-if="s.tk === 'armour'" class="log-armour" role="img" :aria-label="s.title ?? 'armour'" :title="s.title"><span class="log-armour-glyph">{{ s.t }}</span><img :src="breastplateIconUrl" alt="" aria-hidden="true" /></span><span v-else-if="s.tk === 'apothecary'" class="log-armour log-apothecary" role="img" :aria-label="s.title ?? 'Injury roll'" :title="s.title"><span class="log-armour-glyph">{{ s.t }}</span><img :src="apothecaryLogIconUrl" alt="" aria-hidden="true" /></span><span v-else-if="s.tk === 'stat-down-ni'" class="log-stat-down" role="img" aria-label="Niggling injury"><span class="log-stat-down-copy">{{ s.t }}</span><img :src="niStatDownIconUrl" alt="" aria-hidden="true" /></span><span v-else-if="s.tk === 'ko'" class="log-armour log-ko" role="img" :aria-label="s.title ?? 'Knocked out'" :title="s.title"><span class="log-armour-glyph">{{ s.t }}</span><img v-if="koLogLetteringUrl" :src="koLogLetteringUrl" alt="" aria-hidden="true" /><span v-else class="log-ko-fallback" aria-hidden="true">KO</span></span><span v-else-if="s.tk === 'stun'" class="log-armour log-stun" role="img" :aria-label="s.title ?? 'Stunned'" :title="s.title"><span class="log-armour-glyph">{{ s.t }}</span><img :src="stunnedLogIconUrl" alt="" aria-hidden="true" /></span><span v-else-if="s.tk === 'dead'" class="log-armour log-dead" role="img" :aria-label="s.title ?? 'Killed'" :title="s.title"><span class="log-armour-glyph">{{ s.t }}</span><img :src="deadLogIconUrl" alt="" aria-hidden="true" /></span><span v-else-if="s.tk === 'direction'" class="log-direction" :title="s.title ? `Field direction: ${s.title}` : undefined">{{ logDirectionText(s.title) }}</span><D16Face v-else-if="s.tk === 'd16'" class="log-d6 log-d16" :value="s.t ?? ''" :side="diceSideOfServerSide(s.title === 'home' || s.title === 'away' ? s.title : undefined)" /><span v-else-if="s.tk === 'hidden'" class="log-hidden">{{ s.t }}</span><span v-else-if="s.tk === 'fail'" class="log-fail">{{ s.t }}</span><span v-else-if="s.side && logNameColor(s.side)" class="log-name" :class="{ 'log-name-link': !!s.pid }" :style="logNameStyle(s.side)" @click="onLogNameClick(s.pid)" @dblclick="onLogNameDblClick(s.pid)">{{ s.t }}</span><template v-else>{{ s.t }}</template></template>
 </span></span></LogRow></template></div></pre>
               <button v-if="logNewEvents" class="new-events" @click="jumpToBottom('log')">
                 {{ $t('hud.logPanel.log.newEvents') }}
@@ -23972,6 +24009,7 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
 /* JLeav 09-23: dice sit within the text line — no taller rows for dice lines. */
 .log-d6 { --d6-size: 1.45em; margin: -0.15em 0.1em; vertical-align: middle; }
 .log-block-die { --block-die-size: 1.4em; margin: -0.15em 0.08em; vertical-align: middle; }
+.log-d16 { --d6-size: 2em; margin: -0.1em 0.1em; } /* owner 12-13: larger than a D6, its two-digit number has to read; the line grows with it */
 /* #161: the eligible-square VISUAL is now Voss's renderer push-arrows (setQuickSnapArrows); this element survives
    only as an INVISIBLE click hit-target over each eligible square, so the marker itself paints nothing. */
 .quicksnap-target {
