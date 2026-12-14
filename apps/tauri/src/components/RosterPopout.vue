@@ -39,9 +39,9 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{ (e: 'close'): void }>();
 const side = defineModel<Side>('side', { default: 'home' });
 
-const DEFAULT_W = 520;
+const DEFAULT_W = 560; // owner 12-13: +40 for the SPP column's "(+N)"
 /** Owner 10-02: skill icons sit in a four-wide grid - the window opens wider so every row fits four at scale 1. */
-const ICONS_W = 620;
+const ICONS_W = 660;
 const defaultWidth = () => (props.skillMode === 'icons' ? ICONS_W : DEFAULT_W);
 const panelEl = ref<HTMLElement | null>(null);
 const headEl = ref<HTMLElement | null>(null);

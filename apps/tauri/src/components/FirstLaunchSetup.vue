@@ -9,7 +9,7 @@ import D6Face from './D6Face.vue';
 import SetupLogStylePreview from './SetupLogStylePreview.vue';
 import { settings, settingsProvenance } from '../game/settings';
 import { setLowPerformanceMode } from '../game/lowPerformanceMode';
-import { flushFumbblPassword } from '../game/credentials';
+import { credentialStore, flushFumbblPassword } from '../game/credentials';
 import { importFumbblMarkings } from '../game/fumbblMarkingsImport';
 import { invalidateMarkingsImports } from '../game/markingRules';
 import { openExternal } from '../game/openExternal';
@@ -403,6 +403,7 @@ function finish(): void {
               <input v-model="settings.password" type="password" autocomplete="current-password" :placeholder="$t('setupWizard.setupPanel.fumbblPassword')" />
             </label>
             <p class="setup-hint">{{ $t('setupWizard.setupPanel.storedLocallyOnThis') }}</p>
+            <p v-if="settings.password && credentialStore.fumbbl !== 'normal'" class="setup-hint" role="status">{{ credentialStore.fumbbl === 'encrypted' ? $t('login.passwordStore.encrypted') : $t('login.passwordStore.session') }}</p>
           </section>
         </template>
 

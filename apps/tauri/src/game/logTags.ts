@@ -18,11 +18,13 @@
  *                    approved NI stat-down art while copy and assistive text keep "NI".
  *   'fail'   — the word "fails" on a failed roll line (owner 09-09): the view paints it scarlet
  *              so a failure reads at a glance; copy keeps the plain word.
+ *   'd16'    — a D16 roll (the casualty roll, owner 12-13): the view draws the number on a D16 die; `title` carries the
+ *              SERVER side of the team that rolled it ('home' / 'away'), absent = no known owner.
  */
 
 /** Single source of truth for tag kinds. The spectator checkpoint validator reads THIS list — a kind added
  *  to the union alone (09-09 'fail') left the validator rejecting live checkpoints and froze paused/live spectating. */
-export const LOG_TAG_KINDS = ['title', 'armour', 'hidden', 'stat-down-ni', 'fail', 'apothecary', 'direction', 'ko', 'stun', 'dead'] as const;
+export const LOG_TAG_KINDS = ['title', 'armour', 'hidden', 'stat-down-ni', 'fail', 'apothecary', 'direction', 'ko', 'stun', 'dead', 'd16'] as const;
 export type LogTagKind = (typeof LOG_TAG_KINDS)[number];
 
 /** One tagged run inside a formatted log line. `index` is an offset into the entry text. */

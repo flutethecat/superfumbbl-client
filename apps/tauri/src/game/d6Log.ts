@@ -35,6 +35,7 @@ const DICE_REPORT_IDS = new Set([
   // report/mixed/ReportReferee.java:19) — it never carries a roll, so it was silently
   // excluded from the default (non-debug) log despite always rendering upstream.
   'referee',
+  'riotousRookies', // owner 12-13: its dice come as `riotousRoll`, which no rule below knows
   'spectators',
   'swoopPlayer',
   'throwIn',

@@ -1175,8 +1175,8 @@ export function installCoachPassword40kReader(read: () => string): void {
 }
 
 /** Reader for the fork password that must survive in the blob, INJECTED by game/credentials.ts.
- *  Returns '' in the normal case (the OS credential store holds it) and the live password only
- *  while that store is DEGRADED — when the clear-text copy is the one and only surviving copy. */
+ *  Returns '' in the app (the OS credential store or the encrypted fallback holds it) and the live
+ *  password only in the browser preview, where the blob is the one and only copy. */
 let forkPasswordFallback: () => string = () => '';
 
 export function installForkPasswordFallbackReader(read: () => string): void {
@@ -1226,6 +1226,17 @@ function purgeStoredSecret(field: 'password40k' | 'password'): void {
   }
 }
 
+/** Remove every damaged settings copy that still contains a password field. It is raw text nothing can load, so the
+ *  field cannot be cut out of it and no password is lost with it. Run once per start in the app (initCredentials). */
+export function purgeDamagedPasswordCopies(): void {
+  for (const key of [SETTINGS_KEY, BACKUP_KEY, CORRUPT_KEY]) {
+    try {
+      const text = localStorage.getItem(key);
+      if (text && /"password(40k)?"/.test(text) && (key === CORRUPT_KEY || !isJsonObjectText(text))) localStorage.removeItem(key);
+    } catch { /* ignore */ }
+  }
+}
+
 /** Drop the legacy clear-text fork password from the stored blob. Called ONLY after the OS
  *  credential store has confirmed the write — a failed keychain must not lose the password. */
 export function purgeStoredPassword40k(): void {
@@ -1243,20 +1254,13 @@ export function purgeStoredPassword(): void {
   purgeStoredSecret('password');
 }
 
-/** Write the clear-text fork password INTO the stored blob. The degraded-store counterpart of
- *  purgeStoredPassword40k(): called by credentials.ts when the OS store refused the write, so the
- *  password still survives a restart instead of dying with the session. Empty value removes it. */
+/** Write the clear-text fork password INTO the stored blob: the browser preview only, which has no other store. The app
+ *  keeps it in the OS credential store or encrypted (credentials.ts). Empty value removes it. */
 export function stampStoredPassword40k(value: string): void {
   stampStoredSecret('password40k', value);
 }
 
-/** FUMBBL-password counterpart: the localStorage blob is the degraded-keychain fallback. The
- *  SETTINGS FILE is never a fallback — its serializer strips secrets by construction. */
-export function stampStoredPassword(value: string): void {
-  stampStoredSecret('password', value);
-}
-
-function stampStoredSecret(field: 'password40k' | 'password', value: string): void {
+function stampStoredSecret(field: 'password40k', value: string): void {
   try {
     // A NULL primary with a live backup is the transient-fault fingerprint (see load()): basing
     // this read-modify-write on '{}' would replace the whole blob with a password-only object —
@@ -1510,7 +1514,10 @@ function hydrate(rawText: string | null, stampToLocalStorage = true): AppSetting
     // Keychain move: password40k is no longer a settings field. Lift any stored copy out of the
     // merged object so the deep watcher below never writes it back, and hand it to credentials.ts.
     const storedPw = (raw as { password40k?: unknown }).password40k;
-    legacyPassword40k = typeof storedPw === 'string' ? storedPw : '';
+    // The settings file never holds it, so adopting that file (stampToLocalStorage false) must not drop the copy already
+    // captured from localStorage: it would neither be moved to the credential store nor removed from the disk.
+    if (typeof storedPw === 'string' && storedPw) legacyPassword40k = storedPw;
+    else if (stampToLocalStorage) legacyPassword40k = '';
     delete (merged as { password40k?: unknown }).password40k;
     // fail-closed: a non-boolean/corrupted stored value resolves to the default (chat enabled).
     merged.chatDisabled = raw.chatDisabled === true;
@@ -2010,10 +2017,10 @@ function persistSettings(value: AppSettings): void {
     try {
       disk = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') as Record<string, unknown>;
     } catch { /* ignore */ }
-    // Degraded store: stamp the LIVE password, so an edit made this session survives the restart.
+    // Browser preview: stamp the LIVE password, so an edit made this session survives a reload.
     const fallback = forkPasswordFallback();
     if (fallback) payload.password40k = fallback;
-    // Not degraded: carry forward an un-purged legacy copy rather than dropping it here.
+    // In the app: carry forward an un-purged legacy copy rather than dropping it here.
     else if (typeof disk.password40k === 'string') payload.password40k = disk.password40k;
     // Cred-clobber guard (leak #4, see credHeld): never write '' over a disk value this
     // session never held — a stale sibling instance has no authority to blank credentials.
@@ -2025,6 +2032,12 @@ function persistSettings(value: AppSettings): void {
     }
     // Android (owner 11-12): no password ever reaches this blob, whatever the session holds or the disk carried.
     if (isMobile) { delete payload.password; delete payload.password40k; }
+    // Owner 12-13: the app never writes the FUMBBL password here in clear text (credentials.ts owns it). A copy an older
+    // build left is carried until purgeStoredPassword() has it safe elsewhere; the browser preview keeps its own copy.
+    else if (inTauri) {
+      delete payload.password;
+      if (typeof disk.password === 'string' && disk.password) payload.password = disk.password;
+    }
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(payload));
   } catch { /* ignore */ }
 }

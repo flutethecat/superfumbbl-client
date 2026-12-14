@@ -92,7 +92,7 @@ import { clearPlayerCardOverride, clearPlayerCardOverrideOnSavedChange, playerCa
 import { playerSkillCategory } from './game/skillCategory';
 import { INJURY_CONFIG_KEYS } from './game/skillDisplay';
 import { SKILL_CONFIG_AS_SKILL, SKILL_CONFIG_NAMES, iconWriteKey, isStarPlayerTrait, skillConfigEntryFor } from './game/skillConfigRows';
-import { coachPassword, coachPasswordModel, credentialStore, flushCoachPassword, setCoachPassword } from './game/credentials';
+import { coachPassword, coachPasswordModel, credentialStore, flushCoachPassword, flushFumbblPassword, setCoachPassword } from './game/credentials';
 import { clearConfigWebToken } from './game/configWebAuth';
 import {
   IDLE as CHALLENGE_IDLE,
@@ -844,7 +844,7 @@ async function checkFumbblCoach() {
 // the panel that holds it is faster than that, so EVERY close path flushes first — otherwise the
 // last thing typed is dropped with no error to show for it, which reads to the user as "the app
 // doesn't save my credentials". Covers Done, ✕ and backdrop.
-function closeCredsMenu() { void flushCoachPassword(); credsMenuOpen.value = false; }
+function closeCredsMenu() { void flushCoachPassword(); void flushFumbblPassword(); credsMenuOpen.value = false; }
 
 // Fork registration uses a distinct password and config-web's idempotent registration endpoint.
 const registerModalOpen = ref(false);
@@ -2317,6 +2317,8 @@ async function openSecondClient(): Promise<void> {
 }
 async function exitApp(): Promise<void> {
   exitAppHint.value = '';
+  // exit(0) skips pagehide, so a password typed just now is saved first (bounded: quitting never waits on a stuck store)
+  await Promise.race([Promise.allSettled([flushCoachPassword(), flushFumbblPassword()]), new Promise((resolve) => setTimeout(resolve, 2_000))]);
   try { const { exit } = await import('@tauri-apps/plugin-process'); await exit(0); return; } catch { /* not permitted or not packaged */ }
   try { const { getCurrentWindow } = await import('@tauri-apps/api/window'); await getCurrentWindow().close(); return; } catch { /* not permitted or not packaged */ }
   liveSetHere(exitAppHint, 'value', () => t('app.text.thisInstallerCannotQuit'));
@@ -5750,6 +5752,7 @@ onBeforeUnmount(() => {
           </label>
           <label class="creds-field">{{ $t('login.fumbbl.password') }}
             <input v-model="settings.password" type="password" autocomplete="current-password" :placeholder="$t('login.fumbbl.fumbblPassword')" />
+            <p v-if="settings.password && credentialStore.fumbbl !== 'normal'" class="hint" role="status">{{ credentialStore.fumbbl === 'encrypted' ? $t('login.passwordStore.encrypted') : $t('login.passwordStore.session') }}</p>
           </label>
           <!-- Owner 08-18 auth-challenge. "Check name", NOT "Verify": fumbbl.com gives this client no
                way to prove a coach's password, so the button is labelled for what it actually does. -->
@@ -5772,8 +5775,8 @@ onBeforeUnmount(() => {
           </label>
           <label class="creds-field">{{ $t('login.password') }}
             <input v-model="coachPasswordModel" type="password" autocomplete="current-password" :placeholder="$t('login.superFumbblPassword')" />
-            <!-- Non-blocking honesty: the OS credential store is unusable, so the password is session-only. -->
-            <p v-if="credentialStore.notice" class="hint">{{ credentialStore.notice }}</p>
+            <!-- The OS credential store is unusable: say where the password is kept instead. -->
+            <p v-if="coachPasswordModel && credentialStore.fork !== 'normal'" class="hint" role="status">{{ credentialStore.fork === 'encrypted' ? $t('login.passwordStore.encrypted') : $t('login.passwordStore.session') }}</p>
           </label>
           <!-- Owner 08-18 auth-challenge. A REAL credential check here — config-web's fork login is a
                yes/no oracle for coach+password — so this one gets to say "Verified". -->

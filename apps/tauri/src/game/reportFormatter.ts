@@ -89,6 +89,10 @@ function d6(value: unknown, kind: D6LogToken['kind'] = 'roll', owner?: D6Owner |
   const mark = owner === 'home' ? 'H' : owner === 'away' ? 'A' : owner === 'none' ? 'N' : '';
   return isD6FaceValue(value) ? `${D6_MARK}${kind === 'target' ? 'T' : 'R'}${mark}${value}${D6_END}` : String(value ?? '?');
 }
+/** Owner 12-13: a D16 roll, drawn as a D16 die (logTags 'd16'); the text stays the plain number. */
+function d16(value: unknown): string {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 16 ? `${TAG_MARK}G${value}${TAG_END}` : String(value);
+}
 /** The die's own player's side, or neutral when the player is unknown (never the report-level fallback). */
 function playerDieOwner(game: GameJson | null, playerId: unknown): D6Owner {
   return playerServerSide(game, playerId) ?? 'none';
@@ -213,7 +217,7 @@ function decodeDisplay(marked: string, owner: ServerSide | null = null): ReportD
   const tags: LogTagToken[] = [];
   let text = '';
   let cursor = 0;
-  const marker = /([RT])([HAN]?)([1-6])|([1-6])|([HA])([^]*)|([TSWNFVADKUCX])([^]*)/g;
+  const marker = /([RT])([HAN]?)([1-6])|([1-6])|([HA])([^]*)|([TSWNFVADKUCXG])([^]*)/g;
   for (let match = marker.exec(marked); match; match = marker.exec(marked)) {
     text += marked.slice(cursor, match.index);
     if (match[7]) {
@@ -244,12 +248,13 @@ function decodeDisplay(marked: string, owner: ServerSide | null = null): ReportD
         title = sep > 0 ? run.slice(0, sep) : undefined;
         run = sep >= 0 ? run.slice(sep + 1) : run;
       }
+      else if (match[7] === 'G') title = owner ?? undefined; // the D16's side: the same owner as the line's D6 dice
       if (run) tags.push({
         index: text.length,
         length: run.length,
         kind: match[7] === 'T' ? 'title' : match[7] === 'S' || match[7] === 'V' ? 'armour' : match[7] === 'N' ? 'stat-down-ni'
           : match[7] === 'F' ? 'fail' : match[7] === 'A' || match[7] === 'C' ? 'apothecary' : match[7] === 'D' ? 'direction'
-          : match[7] === 'K' ? 'ko' : match[7] === 'U' ? 'stun' : match[7] === 'X' ? 'dead' : 'hidden',
+          : match[7] === 'K' ? 'ko' : match[7] === 'U' ? 'stun' : match[7] === 'X' ? 'dead' : match[7] === 'G' ? 'd16' : 'hidden',
         ...(title ? { title } : {}),
       });
       text += run;
@@ -1054,9 +1059,9 @@ const formatters: Record<string, (report: Report, game: GameJson | null, context
   inducementsBought: (r, g) => boughtLine(r, g),
   cardsBought: (r, g) => boughtLine(r, g),
   // #139 ③ (GAP-WAVE-2): Riotous Rookies — an outmatched team gains extra rookie players (wire
-  // ReportRiotousRookies{riotousRoll:int[], riotousAmount, teamId}); `riotousAmount` = how many gained.
+  // ReportRiotousRookies{riotousRoll:int[], riotousAmount, teamId}); `riotousAmount` = how many gained, as sent.
   riotousRookies: (r, g) => {
-    const rolls = Array.isArray(r.riotousRoll) ? (r.riotousRoll as number[]).join(', ') : '?'; // 2D3
+    const rolls = Array.isArray(r.riotousRoll) ? `${(r.riotousRoll as number[]).join(' + ')} + 1` : '?'; // 2D3 + 1 (StepRiotousRookies), never D6 faces
     const amount = Number(r.riotousAmount ?? 0);
     return `${teamName(g, r.teamId)} | Riotous Rookies: ${hiddenTag('rolls ')}${rolls} | gains ${amount} rookie${amount === 1 ? '' : 's'}`;
   },
@@ -1570,8 +1575,8 @@ const formatters: Record<string, (report: Report, game: GameJson | null, context
     // remains fail-soft while casualty detail continues to use the authoritative tail.
     const effect = injuryEffectSentence(r.injury, name) ?? (cr ? `${name} is injured!` : `${name} is injured.`);
     // Casualty result: the wire's seriousInjury name (lasting injury), else the injury PlayerState description.
-    // Owner 09-05: the casualty die is not surfaced; and the report renders as THREE log lines —
-    //   1. <name> | <cause> | armour [..] broken!; Injury: [..]
+    // Owner 09-05: the report renders as THREE log lines (12-13: the casualty D16 joins the dice on the first) —
+    //   1. <name> | <cause> | armour [..] broken!; Injury: [..]; Casualty D16: <roll>
     //   2. <name> is injured! / is stunned! / is KO'd!
     //   3. <name> is badly hurt / is seriously injured: <lasting injury> / is killed   (casualties only)
     const outcome = injuryOutcome(r.injury);
@@ -1580,6 +1585,8 @@ const formatters: Record<string, (report: Report, game: GameJson | null, context
     // "seriously injured: seriously hurt ( m n g)" spell-out.
     const casualtyLine = cr ? casualtyOutcomeText(name, r.seriousInjury, outcome, g) : '';
     parts.push(`Injury: ${d6Pair(ir)}${injuryMods}`);
+    const casualtyRoll = casualtyRollPart(r, cr, g);
+    if (casualtyRoll) parts.push(casualtyRoll);
     const body = parts.join(attributedId ? ' | ' : '; ');
     const head = ar && !attributedId
       ? (isFailedMove ? `${ownFallHead} | ${body}` : `${name} | ${armourCause} | ${body}`)
@@ -1604,16 +1611,7 @@ const formatters: Record<string, (report: Report, game: GameJson | null, context
       ? (bandVersion ? casualtyResultLabel(r.seriousInjury) : seriousInjuryLabel(r.seriousInjury))
       : (bandVersion ? titleCase(playerStateResult(r.playerState)) : playerStateResult(r.playerState));
     if (bandVersion || version === 'BB2025') {
-      // Owner 10-14: the D16 alone; the second die (a D6) only picks a lasting injury (modified D16
-      // 13-14), never MNG, NI or death. Decide from the server-sent injury names: the final one, or
-      // seriousInjuryOld when the BB2025 stat floor resolved a D6-selected injury down to MNG.
-      const usedD6 = [r.seriousInjury, r.seriousInjuryOld].some((si) =>
-        typeof si === 'string' && si !== '' && casualtyTierLabel(si, 6)?.tier === 'LASTING_INJURY');
-      const lasting = usedD6 && casualty.length > 1 ? `, lasting injury ${d6(casualty[1])}` : '';
-      // Casualty modifiers: names as sent (their values are not on the wire), never recomputed.
-      const mods = modifierNameList(r.casualtyModifiers);
-      const modText = mods.length ? ` (${mods.join(', ')})` : '';
-      return `${name} is treated by the apothecary | casualty roll ${String(casualty[0])}${modText}${lasting}: ${injury}`;
+      return `${name} is treated by the apothecary | casualty roll ${casualtyDiceText(r, casualty)}: ${injury}`;
     }
     const d6Index = version === 'BB2016' ? 0 : -1;
     const dice = casualty.map((roll, index) => index === d6Index ? d6(roll) : String(roll)).join(', ');
@@ -1889,6 +1887,28 @@ function casualtyOutcomeText(name: string, seriousInjury: unknown, outcome: stri
     return `${name} is ${casualtyResultLabel(seriousInjury)}!`;
   }
   return `${name} is ${titleCase(outcome ?? 'a casualty')}!`;
+}
+
+/** The casualty roll of a BB2020 / BB2025 report: the D16, its modifiers, and the D6 when that die was used.
+ *  Owner 10-14: the second die (a D6) only picks a lasting injury (modified D16 13-14), never MNG, NI or death. Decided
+ *  from the server-sent injury names: the final one, or seriousInjuryOld when the BB2025 stat floor resolved a
+ *  D6-selected injury down to MNG. Modifiers are names as sent (their values are not on the wire), never recomputed. */
+function casualtyDiceText(r: Report, casualty: readonly number[]): string {
+  const usedD6 = [r.seriousInjury, r.seriousInjuryOld].some((si) =>
+    typeof si === 'string' && si !== '' && casualtyTierLabel(si, 6)?.tier === 'LASTING_INJURY');
+  const lasting = usedD6 && casualty.length > 1 ? `, lasting injury ${d6(casualty[1])}` : '';
+  const mods = modifierNameList(r.casualtyModifiers);
+  return `${d16(casualty[0])}${mods.length ? ` (${mods.join(', ')})` : ''}${lasting}`;
+}
+
+/** Owner 12-13: the injury line shows the casualty roll ("Casualty D16: 6"). Empty for BB2016 (a D6 and a D8, no D16)
+ *  and for a zapped player, who is badly hurt without the roll counting (upstream InjuryMessage prints none either). */
+function casualtyRollPart(r: Report, casualty: readonly number[] | null, game: GameJson | null): string {
+  if (!casualty || rulesVersion(game) === 'BB2016') return '';
+  const id = r.defenderId ?? r.playerId;
+  const zapped = [game?.teamHome, game?.teamAway].some((team) =>
+    team?.playerArray?.some((p) => p.playerId === id && (p as { playerKind?: unknown }).playerKind === 'zappedPlayer'));
+  return zapped ? '' : `Casualty D16: ${casualtyDiceText(r, casualty)}`;
 }
 
 function casualtyResultLabel(value: unknown): string {
@@ -2318,7 +2338,9 @@ function graphicalInjury(r: Report, game: GameJson | null, head: string, headInd
       : injuryEffectSentence(r.injury, name) === `${name} is injured!` && outcome
         ? `${name} is ${titleCase(outcome)}!`
         : injuryEffectSentence(r.injury, name) ?? (outcome ? `${name} is ${outcome}!` : '');
-    const outcomeLine = outcomeText ? `${lead}${outcomeText}` : '';
+    // Owner 12-13: the casualty D16 sits under the result, on a second line of the same row (the Text line's wording)
+    const casualtyRoll = casualtyRollPart(r, cr, game);
+    const outcomeLine = outcomeText ? `${lead}${outcomeText}${casualtyRoll ? `\n${casualtyRoll}` : ''}` : '';
     return [graphicalOf(twoLineHead(head, parts), headIndent, owner), outcomeLine ? graphicalOf(outcomeLine, (headIndent + 1) as 1 | 2, owner) : null];
   }
   return [graphicalOf(twoLineHead(head, parts), headIndent, owner), null];

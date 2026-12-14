@@ -99,6 +99,8 @@ function rowSkills(pl: PostGamePlayer): RosterSkill[] {
 function onInnateKeydown(event: KeyboardEvent) {
   if (event.key === ' ' || event.key === 'Enter') event.stopPropagation();
 }
+/** The SPP the player came into the game with; null = not known, and the row shows the SPP earned alone. */
+const sppBank = (pl: PostGamePlayer): number | null => props.extras?.[pl.playerId]?.sppBank ?? pl.sppBank ?? null;
 const isEligible = (playerId: string) => !!props.pick && props.pick.eligibleIds.includes(playerId);
 const isPicked = (playerId: string) => !!props.pick && props.pick.selectedIds.includes(playerId);
 /** The ONE selection path: a mouse click anywhere on the row, and the row's own box (mouse or keyboard). */
@@ -206,11 +208,12 @@ function onBoxKeydown(event: KeyboardEvent, playerId: string) {
           </span>
           <!-- Owner 10-02: the player's value (position cost + advancements), left of the SPP. -->
           <span class="pg-roster-value" :title="$t('cards.postGameRoster.pgRosterList.playerValue')">{{ formatPlayerValue(pl.value) }}</span>
-          <!-- Owner 10-09 (pick panes, final): "10 SPP (+7)" - the SPP the player CAME INTO the game with, then what was
+          <!-- Owner 12-13: every roster (post-game tab, Helmet pop-out), not just the pick panes.
+               Owner 10-09 (final): "10 SPP (+7)" - the SPP the player CAME INTO the game with, then what was
                earned this game in brackets, shown only when something was earned. The old nomination list's format
                (its markup, bracket, spacing and the green gain), never a summed figure. -->
-          <span v-if="extras?.[pl.playerId]?.sppBank != null" class="pg-roster-spp pg-roster-spp--bank" :data-zero="extras[pl.playerId]!.sppBank === 0 && pl.spp === 0"
-            :title="$t('cards.postGameRoster.pgRosterList.sppbankSppBeforeThis', { sppBank: extras[pl.playerId]!.sppBank, spp: pl.spp })">{{ $t('cards.postGameRoster.pgRosterList.p0Spp', { p0: extras[pl.playerId]!.sppBank }) }}<span v-if="pl.spp > 0" class="pg-roster-spp-gain"> (+{{ pl.spp }})</span></span>
+          <span v-if="sppBank(pl) != null" class="pg-roster-spp pg-roster-spp--bank" :data-zero="sppBank(pl) === 0 && pl.spp === 0"
+            :title="$t('cards.postGameRoster.pgRosterList.sppbankSppBeforeThis', { sppBank: sppBank(pl)!, spp: pl.spp })">{{ $t('cards.postGameRoster.pgRosterList.p0Spp', { p0: sppBank(pl)! }) }}<span v-if="pl.spp > 0" class="pg-roster-spp-gain"> (+{{ pl.spp }})</span></span>
           <span v-else class="pg-roster-spp" :data-zero="pl.spp === 0">{{ $t('cards.postGameRoster.pgRosterList.sppSpp', { spp: pl.spp }) }}</span>
         </li>
       </ul>
@@ -353,7 +356,8 @@ function onBoxKeydown(event: KeyboardEvent, playerId: string) {
 .pg-roster-skill.skill-extraordinary { color: var(--ui-skill-extraordinary, var(--ui-skill-trait)); }
 /* Owner 10-02: value then SPP, both right-aligned columns at the row's end. */
 .pg-roster-value { margin-left: auto; flex: 0 0 auto; min-width: 3.4em; text-align: right; color: var(--ui-text); font-variant-numeric: tabular-nums; font-weight: 600; }
-.pg-roster-spp { flex: 0 0 auto; min-width: 4.4em; text-align: right; color: var(--ui-accent); font-variant-numeric: tabular-nums; font-weight: 700; }
+/* Owner 12-13: room for "14 SPP (+3)" on every row, so a row without a known bank keeps the same columns. */
+.pg-roster-spp { flex: 0 0 auto; min-width: 7em; text-align: right; color: var(--ui-accent); font-variant-numeric: tabular-nums; font-weight: 700; }
 .pg-roster-spp[data-zero='true'] { color: var(--ui-text-dim); font-weight: 400; }
 .pg-mvp-none { color: var(--ui-text-dim); font-style: italic; }
 /* Owner 10-10: the "Hide innate skills" box - the team count's small muted text, in the pane's bottom-right corner
@@ -407,7 +411,7 @@ function onBoxKeydown(event: KeyboardEvent, playerId: string) {
 .pg-roster-mvp { flex: 0 0 auto; white-space: nowrap; color: var(--ui-accent); font-weight: 800; }
 .pg-roster-mvp i { font-style: normal; }
 /* The old nomination list's look (.mvp-nominate-spp / -gain): the bank in the text colour, the gain green and a step smaller. */
-.pg-roster-spp--bank { min-width: 7em; white-space: nowrap; color: var(--ui-text); }
+.pg-roster-spp--bank { white-space: nowrap; color: var(--ui-text); }
 .pg-roster-team-tag { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 0.4em; border: 1px solid var(--ui-border); border-radius: 3px; font-size: 0.8em; color: var(--ui-muted); }
 .pg-roster-spp-gain { color: var(--ui-success); font-size: max(var(--ui-min-text-size, 12px), 0.85em); }
 </style>

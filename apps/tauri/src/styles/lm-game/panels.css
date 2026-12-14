@@ -308,8 +308,8 @@ html.sf-high-contrast .sf-lm.lm-game.roster-popout[role] {
 .sf-lm.lm-game .pg-roster-pos { color: var(--lmg-panels-caption); }
 .sf-lm.lm-game .pg-roster-value { color: var(--ui-text); }
 .sf-lm.lm-game .pg-roster-spp { color: var(--ui-heading); }
-.sf-lm.lm-game .pg-roster-spp[data-zero='true'] { color: var(--ui-text-dim); }
 .sf-lm.lm-game .pg-roster-spp.pg-roster-spp--bank { color: var(--ui-text); }
+.sf-lm.lm-game .pg-roster-spp[data-zero='true'] { color: var(--ui-text-dim); } /* after --bank: same weight, "0 SPP" stays dim */
 .sf-lm.lm-game .pg-roster-spp-gain { color: var(--lmg-done-ink); }
 /* skill icon frames (the gold added-skill ring keeps its own rule: only the plain frames move) */
 .sf-lm.lm-game .pg-roster-skill-icon { background: var(--ui-surface-2); border-radius: 2px; }

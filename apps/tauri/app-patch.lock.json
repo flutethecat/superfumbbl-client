@@ -194,6 +194,11 @@
     "size": 14248876,
     "sha256": "5cf18f06b1263f04debc62230d2dc49acd46c2c862df2f3f3b97d612f147f4bf"
   },
+  "app@190b2754caae3ec5": {
+    "url": "https://github.com/flutethecat/superfumbbl-client/releases/download/parts/app-190b2754.zip",
+    "size": 15511782,
+    "sha256": "b293c90f823379a4dfbf2cbe71e0cb0d346045ff05b50b7b56951474977b4419"
+  },
   "app@190fd52b68d68bf7": {
     "url": "https://github.com/flutethecat/superfumbbl-client/releases/download/parts/app-190fd52b.zip",
     "size": 5377706,
@@ -1708,6 +1713,11 @@
     "url": "https://github.com/flutethecat/superfumbbl-client/releases/download/parts/cursors-53176a25.zip",
     "size": 9638,
     "sha256": "e1cfc886aa05da2bfd4508f879acc605c2e01410773e87dd3db9e43243675e2e"
+  },
+  "d16@6989646aa98e216b": {
+    "url": "https://github.com/flutethecat/superfumbbl-client/releases/download/parts/d16-6989646a.zip",
+    "size": 159659,
+    "sha256": "1679fa1d81ac533587f78cdc22a2533119d5bf9993d9972f42022277355e7510"
   },
   "d6@2b0a5f3966e585bc": {
     "url": "https://github.com/flutethecat/superfumbbl-client/releases/download/parts/d6-2b0a5f39.zip",

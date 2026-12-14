@@ -84,6 +84,7 @@ function segmentsFor(entry: LogEntry): LogRowSegment[] {
       i = j - 1;
       continue;
     }
+    if (dice && seg.tk === 'd16') { out.push({ t: seg.t!, tk: 'dienum' }); continue; }
     if (need && seg.face && seg.kind === 'target') { out.push({ t: String(seg.face), tk: 'dienum' }); continue; }
     out.push(seg);
   }
