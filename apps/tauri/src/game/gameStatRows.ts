@@ -107,6 +107,13 @@ export function gameStatRows(game: GameJson | null | undefined, tallies?: { home
       rows.push({ key: 'sentOff', get label() { return $t('cards.postGame.text.sentOff'); }, home: String(sh), away: String(sa), homeLead: sh > sa, awayLead: sa > sh });
     } else plain(key, label);
   }
+  // Owner 12-14 (JLeav): the Dedicated Fans each team brought to the game (the server's team value). Left out for a
+  // ruleset without them, where the server sends 0 for both.
+  const fans = (team: unknown) => Number((team as { dedicatedFans?: number } | undefined)?.dedicatedFans ?? 0) || 0;
+  const fh = fans(game.teamHome); const fa = fans(game.teamAway);
+  if (fh || fa) {
+    rows.push({ key: 'dedicatedFans', get label() { return $t('cards.inducementsPhase.resourceTiles.dedicatedFans'); }, home: String(fh), away: String(fa), homeLead: fh > fa, awayLead: fa > fh });
+  }
   return rows;
 }
 

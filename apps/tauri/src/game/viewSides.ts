@@ -16,6 +16,16 @@ export function rightSideTeam(mySide: TeamSide | null | undefined): TeamSide {
   return mySide ?? 'home';
 }
 
+/** Owner 12-14 (JLeav: "My team's UI is on the right side but my endzone is on the left"; "Yes, match"): the in-game
+ *  scoreboard and coach panels. In East-West the two ends of the pitch ARE the left and right of the screen, so each team
+ *  goes on the side its own end zone is drawn on: home (x 0) on the left, on the right once the drawn view is flipped.
+ *  In North-South the ends are top and bottom and the rule above stands. `view` = what the renderer has drawn
+ *  (appliedProjection: the automatic flip XOR the coach's own), never the setting a view change still waits for. */
+export function pitchRightSideTeam(view: { orientation: 'ns' | 'ew'; flipped: boolean }, mySide: TeamSide | null | undefined): TeamSide {
+  if (view.orientation === 'ew') return view.flipped ? 'home' : 'away';
+  return rightSideTeam(mySide);
+}
+
 /** Both screen slots for a right-side team. */
 export function sideSlots(right: TeamSide): { left: TeamSide; right: TeamSide } {
   return { left: right === 'home' ? 'away' : 'home', right };

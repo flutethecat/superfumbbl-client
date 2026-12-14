@@ -104,7 +104,7 @@ export interface PostGameSide {
   mvps: PostGameMvp[];
   // #25-v2: the roulette cycle pool (all team player names) — presentation only.
   players: string[];
-  // #25-v2: per-player roster/SPP summary (name·position·SPP-gained this game), SPP-desc.
+  // #25-v2: per-player roster/SPP summary (name·position·SPP-gained this game), in player-number order.
   roster: PostGamePlayer[];
   /** Owner 10-02: players still available (isEligibleState) / players on the roster - the team switch's "11/13". */
   eligible?: number;
@@ -218,7 +218,7 @@ export function postGameSide(game: GameJson, side: Side): PostGameSide {
       return { name: p?.playerName ?? '(unknown)', position: posName(p?.positionId as string | undefined), awards: num(r, 'playerAwards'), playerId: String(r.playerId ?? '') };
     });
   // #25-v2: per-player roster — name · position · SPP-gained (same server-authoritative sppEarned as the
-  // team total), sorted SPP-desc so the game's standouts head the list.
+  // team total). Owner 12-14: "SPP should not sort the roster" - the order is the player number the coach set on FUMBBL.
   // Owner 10-02: EVERY roster player (a Miss-Next-Game player has no playing result but still belongs on the list,
   // showing MNG); the game result supplies the SPP. Players killed in an earlier game are not on the roster at all.
   const resultById = new Map(results.map((r) => [String(r.playerId ?? ''), r]));
@@ -243,8 +243,7 @@ export function postGameSide(game: GameJson, side: Side): PostGameSide {
         permanentInjuries: permanentInjuryKeys((p as { lastingInjuries?: readonly unknown[] } | undefined)?.lastingInjuries),
         positionId: (p?.positionId as string | undefined) ?? null,
       };
-    })
-    .sort((a, b) => b.spp - a.spp); // stable: equal SPP keeps roster-number order
+    });
   const eligible = team.playerArray.filter((pl) => isEligibleState(game, pl.playerId)).length;
   return {
     which: side,

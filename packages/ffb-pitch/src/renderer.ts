@@ -9,7 +9,7 @@ import { acquireClassicIcons, classicIconFor, resetIconCaches, type ClassicIconL
 import { CROWD_STOMP_FANS, CROWD_STOMP_STAGGER_MS, PIPELINE_TIMINGS } from './blockPipeline';
 import { isCrowdSquare, surfLandingSquare, surfOutward } from './crowdSurf';
 import { blockFacesReady, clearStoredBlockFaces, normalizeBlockDieGlyphFamily, evictComposedBlockFaces, persistComposedBlockFaces, composeBlockFaces, composedBlockFaceUrls, nativeBlockDieSurface, normalizeBlockDieSurfaceSetting, resolveBlockDieSurface, type BlockDieSide, type BlockDieSurface, type BlockDieSurfaceSetting } from './blockDieSurface';
-import { RING_TYPE_COLORS, ringTypeForName } from './positionTypes';
+import { RING_TYPE_COLORS, ringTypeForKeywords, ringTypeForName } from './positionTypes';
 import { displayDiceSide, playerServerSide, type ServerSide } from './diceSide';
 import { SETUP_LOS_X, SETUP_OWN_HALF_MAX_X, WIDE_ZONE_WIDTH } from './setup';
 import { loadSprites, spriteFor } from './sprites';
@@ -1997,8 +1997,8 @@ function positionLetter(player: PlayerJson, team: TeamJson): string {
  *  (Halflings, Snotlings, Flesh Golems, …). Live FUMBBL positionIds are NUMERIC, so
  *  the NAME (from the roster) is the reliable signal — matching on positionId alone
  *  always missed. The owner can refine edge cases via the exported position CSV. */
-function positionRingColor(player: PlayerJson, team: TeamJson): number {
-  const positions = (team.roster as { positionArray?: { positionId: string; positionName?: string; playerType?: string }[] }).positionArray;
+export function positionRingColor(player: PlayerJson, team: TeamJson): number {
+  const positions = (team.roster as { positionArray?: { positionId: string; positionName?: string; playerType?: string; keywords?: unknown[] }[] }).positionArray;
   const position = positions?.find((p) => p.positionId === player.positionId);
   // Owner-curated CSV override by position NAME wins (docs/position-rings.csv).
   const curated = ringTypeForName(position?.positionName);
@@ -2009,6 +2009,9 @@ function positionRingColor(player: PlayerJson, team: TeamJson): number {
   for (const [key, color] of POSITION_RING_COLORS) {
     if (name.includes(key)) return color;
   }
+  // Owner 12-14: a name no rule knows takes the role the server's own position keywords name (Black Orc = Blocker).
+  const byKeyword = ringTypeForKeywords(position?.keywords);
+  if (byKeyword) return RING_TYPE_COLORS[byKeyword];
   return RING_TYPE_COLORS.special; // purple: special / unmatched (Halflings, Snotlings, …)
 }
 
@@ -12520,7 +12523,7 @@ export class PitchRenderer {
     // RESERVES swapped so reserves sit closest to the opposing players). Four rows/section.
     // Owner 09-15: the KO and CAS boxes MERGE into one INJURED box (the old KO label row becomes squares); its
     // members sort by severity and fill from the end-zone corner outward — bottom-right first (see the placement
-    // order below). #133: BANNED stays split out → free-standing corner apron.
+    // order below). #133: BANNED stays split out → drawn after the injured in the INJURED box (owner 12-14).
     const SECTION_DEFS: { label: string; states: number[] }[] = [
       {
         label: 'INJURED',
@@ -12535,7 +12538,7 @@ export class PitchRenderer {
       SECTION_DEFS.filter((d) => d.label !== 'RESERVES').flatMap((d) => d.states),
     );
     // #133 (owner): BANNED is CLAIMED (kept out of the RESERVES catch-all) but has NO section — the sent-off
-    // players are rendered free-standing in the corner apron below, not in a boxed section.
+    // players are rendered in the INJURED box below, after the injured (owner 12-14).
     claimedDugoutStates.add(PlayerStateBase.BANNED);
     // Owner 09-14: MISSING (Missing Next Game) is CLAIMED with NO section — upstream never draws MNG players
     // (ffb-client-logic BoxComponent.drawPlayers: the MNG box is commented out); they are not a bench option.
@@ -12669,6 +12672,12 @@ export class PitchRenderer {
           && !this.injuryHeldDrawn.has(d.playerId)
           && (baseState(d.playerState) === PlayerStateBase.RESERVE || !isOnPitch(d.playerCoordinate)),
       );
+      // Owner 12-14 (JLeav): the corner apron beyond the end zone is off the side of the screen in East-West at the
+      // whole-pitch zoom. Sent-off players take the next free INJURED squares instead, after the injured and still under
+      // their red card, in both orientations ("it makes sense for North-South as well"; supersedes 07-22 / 10-06).
+      const sentOff = offPitch.filter((d) => baseState(d.playerState) === PlayerStateBase.BANNED
+        && team.playerArray.some((p) => p.playerId === d.playerId));
+      const sentOffSpots = new Map<string, { x: number; column: number; packScale: number }>();
       for (const section of sections) {
         // label sits on the section row nearest the team's own end zone, on
         // a band shaded like that side's end zone (owner 2026-07-02); text
@@ -12760,8 +12769,7 @@ export class PitchRenderer {
           ? [...unsortedMembers].sort((a, b) => severity(b) - severity(a))
           : unsortedMembers;
         // Owner 10-06: leading player count; shrink (never abbreviate) if the longer text would overflow the 3-column band.
-        // Owner 10-06 (final ruling): sent-off players count in INJURED like the Java client's "Out" (they still
-        // stand on the corner apron, never inside the box).
+        // Owner 10-06 (final ruling): sent-off players count in INJURED like the Java client's "Out".
         const banned = this.dugoutCountsOn && section.label === 'INJURED'
           ? offPitch.filter((d) => baseState(d.playerState) === PlayerStateBase.BANNED).length : 0;
         setLabel(dugoutLabel(this.label(section.label), members.length + banned, this.dugoutCountsOn)); // i18n: section ids stay invariant
@@ -12772,11 +12780,12 @@ export class PitchRenderer {
         // `packScale` shrinks the tokens to match so they don't overlap.
         const cols = columns.length;
         const playerRows = section.x1 - section.x0; // rows available below the label row
-        const rowsNeeded = Math.max(1, Math.ceil(members.length / cols));
+        const boxed = section.label === 'INJURED' ? [...members, ...sentOff] : members;
+        const rowsNeeded = Math.max(1, Math.ceil(boxed.length / cols));
         const overfull = rowsNeeded > playerRows;
         const step = overfull ? (playerRows - 1) / (rowsNeeded - 1) : 1; // <1 packs more rows in
         const packScale = overfull ? step : 1; // token shrink factor when overfull
-        const placements = members.map((data, i) => {
+        const boxPlacements = boxed.map((data, i) => {
           // Owner 09-15: INJURED fills from the end-zone corner — row nearest the label first, RIGHT-most column
           // (the highest column value) first, then leftward, then the next row out. RESERVES keeps left→right.
           const column = section.label === 'INJURED' ? columns[cols - 1 - (i % cols)]! : columns[i % cols]!;
@@ -12785,6 +12794,8 @@ export class PitchRenderer {
           const x = isHome ? section.x0 + offset : section.x1 - offset;
           return { data, column, x };
         });
+        const placements = boxPlacements.slice(0, members.length);
+        for (const { data, column, x } of boxPlacements.slice(members.length)) sentOffSpots.set(data.playerId, { x, column, packScale });
         const renderedReservePlacements = section.label === 'RESERVES'
           ? placements.filter(({ data }) => team.playerArray.some((p) => p.playerId === data.playerId))
           : [];
@@ -12901,25 +12912,19 @@ export class PitchRenderer {
         });
       }
 
-      // #133 (owner 07-22): SENT-OFF (BANNED) players stand FREE in the corner apron BESIDE the CAS box,
-      // toward the end-zone corner — NO boxed section, no label; rowed left-to-right as they accumulate, each
-      // topped with a ref send-off card (🟥) instead of the CAS red-cross. They're claimed out of the RESERVES
-      // catch-all above but have no section, so they're drawn here. ⚠ exact spot = owner-fg (#89, not rig-visible).
-      const banned = offPitch.filter((d) => baseState(d.playerState) === PlayerStateBase.BANNED);
-      banned.forEach((data, i) => {
+      // #133 (owner 07-22, placement 12-14): SENT-OFF (BANNED) players, each topped with a ref send-off card (🟥) instead
+      // of the CAS red-cross, on the INJURED squares reserved above.
+      sentOff.forEach((data) => {
         let token: Container | undefined;
         try {
           const player = team.playerArray.find((p) => p.playerId === data.playerId);
           if (!player) return;
-          // Owner 09-06: the apron square directly BEYOND the CAS box on the end-zone side — below it for home
-          // (x -1 under CAS x0..2), above it for away (x 26 over CAS x23..25) — filling the box's own columns from
-          // the pitch side outward, then the next apron row out for overflow.
-          const casCols = isHome ? columns : [...columns].reverse();
-          const cornerX = (isHome ? -1 : 26) + (isHome ? -1 : 1) * Math.floor(i / casCols.length);
-          const bCol = casCols[i % casCols.length]!;
+          const spot = sentOffSpots.get(data.playerId);
+          if (!spot) return;
+          const { x: cornerX, column: bCol } = spot;
           const anchor = squareAnchor(cornerX, bCol);
-          const scale = depthScale(cornerX, bCol) * strengthScale(player.strength);
-          const stub: PlayerDataJson = { ...data, playerCoordinate: [cornerX, bCol] }; // stand at the apron square (banned aren't a down/lying pose)
+          const scale = depthScale(cornerX, bCol) * strengthScale(player.strength) * spot.packScale;
+          const stub: PlayerDataJson = { ...data, playerCoordinate: [cornerX, bCol] }; // stand on the square (banned aren't a down/lying pose)
           token = this.buildPlayerToken(player, stub, isHome, team, undefined, true, false, false);
           token.position.set(anchor.x, anchor.y);
           token.scale.set(isWalkerToken(token) ? 1 : scale);

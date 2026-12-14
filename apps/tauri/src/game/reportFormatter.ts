@@ -1404,7 +1404,12 @@ const formatters: Record<string, (report: Report, game: GameJson | null, context
   },
   prayerAmount: (r) => `${r.teamName ?? 'a team'} receives ${r.prayerAmount ?? ''} prayer(s) to Nuffle`,
   prayerEnd: (r) => `prayer to Nuffle ends${r.prayer ? ` (${humanize(String(r.prayer))})` : ''}`,
-  prayerWasted: (r) => `prayer to Nuffle wasted${r.prayer ? ` (${humanize(String(r.prayer))})` : ''}`,
+  // Owner 12-14: the server sends the prayer in `name` (older: `prayer`) and, for Intensive Training, the picked player.
+  prayerWasted: (r, g) => {
+    const prayer = String(r.name ?? r.prayer ?? '').trim();
+    return `prayer to Nuffle wasted${prayer ? ` (${humanize(prayer)})` : ''}`
+      + (r.playerId ? `: ${playerName(g, r.playerId)} was selected but has no skill to learn` : '');
+  },
 
   // #10x (owner 08-17, live game 864 sighting): a single turnEnd report can fold a
   // touchdown + a whole KO-recovery roll batch (+ heat exhaustion) into one report —

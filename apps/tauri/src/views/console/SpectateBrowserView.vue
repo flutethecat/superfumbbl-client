@@ -1,74 +1,34 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import DisplayCaps from '../../components/DisplayCaps.vue';
+import LiveGamesFilter, { type FilterCategory } from '../../components/LiveGamesFilter.vue';
 import { forkFeaturesEnabled } from '../../game/forkAccess'; // owner 10-31: runtime fork gate (public: --fork-server)
 import fumbblLogoUrl from '../../assets/resources/fumbbl-logo.png';
 import superFumbblLogoUrl from '../../assets/resources/super-fumbbl-logo.png';
 import { FUMBBL_SITE, applyServerTarget, settings } from '../../game/settings';
 import { lmRootClass } from '../../game/lmTheme';
 import { gameClockLabel } from '../../game/gameClock';
-import { lmMergeGroups } from '../../game/spectateCompetition';
-import LmResultCard from '../../components/lm/LmResultCard.vue';
-import { rightSideForCoaches } from '../../game/viewSides';
 import { botGet } from '../../game/forkChallenge';
 import { deriveForkGameRows, routeForkSpectate, type ForkGameRow } from '../../game/forkGames';
-import { competitionLabel, groupByCompetition, missingCompetitionIds, type CompetitionNames } from '../../game/spectateCompetition';
+import {
+  DEFAULT_SORT, LIVE_PANES, PANE_CATEGORIES, applyFilters, categoryOptions, competitionKeyOf, competitionLabel, emptyFilters, filterCount,
+  liveMatchesFrom, nextSort, paneOf, searchMatches, sortMatches, toggleValue, typeOf,
+  type LiveCategory, type LiveMatch, type LivePane, type LiveSort, type LiveSortColumn, type LiveType,
+} from '../../game/liveGames';
+import { competitionNameCache as competitionNames, liveHideScores as hideScores, livePaneState as paneState, resolveCompetitionNames } from '../../game/liveGamesState';
 import { teamLogoUrl } from '../../game/teamLogos';
-import { vFitText } from '../../game/fitText'; // owner 11-05: group headings auto-fit their box
-import { $t, useLiveSet } from '../../i18n';
+import { $t, t, terms, useLiveSet } from '../../i18n';
 /** i18n live-switch registrations owned by this component (released on unmount; src/i18n LIVE-SWITCH POLICY). */
 const liveSetHere = useLiveSet();
-import { t } from '../../i18n';
 
-interface BrowserMatch {
-  id: number;
-  half: number;
-  turn: number;
-  /** Owner 09-07: competition fields off /api/match/current (ids only for tournaments — names resolved below). */
-  division?: string | null;
-  scheduler?: string | null;
-  tournament?: { id?: number | string; group?: number | string } | null;
-  /** `tv` rides /api/match/current as a string of gold pieces (e.g. "1490000"). */
-  teams: { side: string; name: string; coach: string; race: string; score: number; tv?: string | number }[];
-}
-
-// Owner 09-07: group / tournament NAMES, cached for the app's life (module scope survives remounts); the public
-// /api/group/get and /api/tournament/get endpoints supply them, best-effort and sequential.
-const competitionNameCache: CompetitionNames = { groups: {}, tournaments: {} };
-const competitionNames = ref<CompetitionNames>({ groups: { ...competitionNameCache.groups }, tournaments: { ...competitionNameCache.tournaments } });
-let competitionLookup: Promise<void> | null = null;
-async function resolveCompetitionNames(matches: readonly BrowserMatch[]): Promise<void> {
-  if (competitionLookup) return;
-  const missing = missingCompetitionIds(matches, competitionNameCache);
-  if (!missing.groups.length && !missing.tournaments.length) return;
-  competitionLookup = (async () => {
-    for (const id of missing.groups) {
-      try {
-        const res = await fetch(`${FUMBBL_SITE}/api/group/get/${encodeURIComponent(id)}`);
-        const body = (await res.json()) as { name?: unknown };
-        competitionNameCache.groups[id] = typeof body?.name === 'string' && body.name.trim() ? body.name.trim() : t('spectateBrowser.text.groupId', { id });
-      } catch { /* keep the id fallback; retried on a later refresh */ }
-    }
-    for (const id of missing.tournaments) {
-      try {
-        const res = await fetch(`${FUMBBL_SITE}/api/tournament/get/${encodeURIComponent(id)}`);
-        const body = (await res.json()) as { name?: unknown };
-        competitionNameCache.tournaments[id] = typeof body?.name === 'string' && body.name.trim() ? body.name.trim() : t('spectateBrowser.text.tournamentId', { id });
-      } catch { /* keep the id fallback */ }
-    }
-    competitionNames.value = { groups: { ...competitionNameCache.groups }, tournaments: { ...competitionNameCache.tournaments } };
-  })().finally(() => { competitionLookup = null; });
-  await competitionLookup;
-}
-
-/** Modern Filter panel state (view filters only; nothing is stored). */
-const lmFilterState = { division: ref(''), hideScores: ref(false), pastKickoff: ref(false) };
+/** A /api/match/current row (`tv` rides it as a string of gold pieces, e.g. "1490000"; tournaments carry ids only). */
+type BrowserMatch = LiveMatch;
 
 const emit = defineEmits<{
   spectate: [id: number];
 }>();
 /** Owner 10-06: the client walkthrough is on this blade - show an example row when there is no live game to point at. */
-defineProps<{ tourExample?: boolean }>();
+const props = defineProps<{ tourExample?: boolean }>();
 
 const browserMatches = ref<BrowserMatch[]>([]);
 /** i18n (Astra r1 #3): the list status is a DISCRIMINATOR; its text is derived at render, so a poll can compare it
@@ -85,7 +45,7 @@ const browserStatus = computed(() => {
     default: return '';
   }
 });
-const browserFilter = ref('');
+const search = ref('');
 const browserPolling = ref(false);
 const forkGames = ref<ForkGameRow[]>([]);
 const forkStatus = ref('');
@@ -104,68 +64,6 @@ const FORK_POLL_MS = 15000;
 let browserPollTimer: ReturnType<typeof setInterval> | null = null;
 let browserPollStopTimer: ReturnType<typeof setTimeout> | null = null;
 let forkPollTimer: ReturnType<typeof setInterval> | null = null;
-
-const filteredMatches = computed(() => {
-  const progress = (match: BrowserMatch) => (match.half ?? 0) * 100 + (match.turn ?? 0);
-  const sorted = [...browserMatches.value].sort((a, b) => progress(a) - progress(b));
-  const query = browserFilter.value.trim().toLocaleLowerCase();
-  if (!query) return sorted;
-
-  return sorted.filter((match) => [
-    match.id,
-    competitionLabel(match, competitionNames.value), // owner 09-07: the filter also matches the competition
-    ...match.teams.flatMap((team) => [team.name, team.coach, team.race]), // owner 09-15: + race
-  ].join(' ').toLocaleLowerCase().includes(query));
-});
-/** Owner 09-07: the filtered list grouped by competition (tournament groups first, then League, then Competitive). */
-const groupedMatches = computed(() => groupByCompetition(filteredMatches.value, competitionNames.value));
-
-/** Sol 12-02 P2 (owner 12-02 "Right side becomes the default Home position"): the side a row draws on the RIGHT - the
- *  viewer's own team when the viewer (Settings coach) coaches one of the two, else the real home team. */
-function viewerRightSide(homeCoach: string | undefined, awayCoach: string | undefined): 'home' | 'away' {
-  return rightSideForCoaches(homeCoach, awayCoach, settings.coach);
-}
-/** A live match's team index for each box: teams[0] is home, teams[1] away. */
-function liveSlots(match: BrowserMatch): { left: 0 | 1; right: 0 | 1 } {
-  return viewerRightSide(team(match, 0)?.coach, team(match, 1)?.coach) === 'away' ? { left: 0, right: 1 } : { left: 1, right: 0 };
-}
-const kitOf = (index: 0 | 1): 'home' | 'away' => (index === 0 ? 'home' : 'away');
-/** A fork row's two teams in box order. */
-function forkSlots(match: ForkGameRow) {
-  const home = { name: match.homeTeam, coach: match.homeCoach };
-  const away = { name: match.awayTeam, coach: match.awayCoach };
-  return viewerRightSide(match.homeCoach, match.awayCoach) === 'away' ? { left: home, right: away } : { left: away, right: home };
-}
-function team(match: BrowserMatch, index: number): BrowserMatch['teams'][number] | undefined {
-  return match.teams[index];
-}
-
-function phase(match: { half: number; turn: number }): string {
-  return gameClockLabel(match); // owner 11-03: the shared half / turn label (same text as before: "Pre-kick" / "H1 T3")
-}
-
-// Owner 10-01: rows mirror the Play blade's game rows - crest / name / coach / race / TV | phase over score | away.
-// Crests are ours (teamLogoUrl, bundled/local) - never FUMBBL's CDN; no race => null => the initials box.
-function crest(race: string | undefined, side: 'home' | 'away'): string | null {
-  return race ? teamLogoUrl({ race, side }) : null;
-}
-function initials(name: string | undefined): string {
-  const words = (name ?? '').trim().split(/\s+/).filter(Boolean);
-  if (!words.length) return '—';
-  return words.length === 1 ? words[0]!.slice(0, 2).toUpperCase() : words.slice(0, 2).map((word) => word[0]!.toUpperCase()).join('');
-}
-/** Same formatting as PlayView's formatTeamValue; the FUMBBL API sends tv as a numeric string. */
-function formatTeamValue(raw: string | number | undefined): string | undefined {
-  const value = Number(raw);
-  if (!value || !Number.isFinite(value)) return undefined;
-  const thousands = value >= 10_000 ? Math.round(value / 1_000) : Math.round(value);
-  return t('spectateBrowser.text.tvP0K', { p0: thousands.toLocaleString() });
-}
-
-function onFilterEnter(): void {
-  const value = browserFilter.value.trim();
-  if (/^\d+$/.test(value)) spectate(Number(value));
-}
 
 /** Owner ruling (08-18): a Spectate click applies the fumbbl target itself, regardless of the
  *  global settings.activeServerTarget — App.vue's openSpectateGame connects with settings.url as-is,
@@ -223,15 +121,26 @@ function refreshForkList(): void {
   startForkPoll();
 }
 
+/** Requests are numbered: an answer (or a failure) older than the list on screen is dropped. */
+let listRequest = 0, listShown = 0, closed = false;
+async function fetchCurrent(): Promise<BrowserMatch[]> {
+  const res = await fetch(`${FUMBBL_SITE}/api/match/current`);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return liveMatchesFrom(await res.json());
+}
+
 async function refreshBrowser(): Promise<void> {
+  const mine = ++listRequest;
   browserListStatus.value = { kind: 'loading' };
   try {
-    const res = await fetch(`${FUMBBL_SITE}/api/match/current`);
-    browserMatches.value = (await res.json()) as BrowserMatch[];
+    const list = await fetchCurrent();
+    if (closed || mine < listShown) return;
+    listShown = mine;
+    browserMatches.value = list;
     browserListStatus.value = browserMatches.value.length ? { kind: 'none' } : { kind: 'empty' };
     void resolveCompetitionNames(browserMatches.value);
   } catch (error) {
-    browserListStatus.value = { kind: 'error', detail: String(error instanceof Error ? error.message : error) };
+    if (!closed && mine > listShown) browserListStatus.value = { kind: 'error', detail: String(error instanceof Error ? error.message : error) };
   }
 }
 
@@ -249,13 +158,15 @@ function startBrowserPoll(): void {
 }
 
 async function pollBrowser(): Promise<void> {
+  const mine = ++listRequest;
   try {
-    const res = await fetch(`${FUMBBL_SITE}/api/match/current`);
-    const incoming = (await res.json()) as BrowserMatch[];
-    mergeMatches(incoming);
+    const list = await fetchCurrent();
+    if (closed || mine < listShown) return;
+    listShown = mine;
+    mergeMatches(list);
     void resolveCompetitionNames(browserMatches.value);
-    if (browserListStatus.value.kind === 'none' || browserListStatus.value.kind === 'empty')
-      browserListStatus.value = browserMatches.value.length ? { kind: 'none' } : { kind: 'empty' };
+    // a poll that works also ends an earlier "Failed to load"
+    browserListStatus.value = browserMatches.value.length ? { kind: 'none' } : { kind: 'empty' };
   } catch {
     /* Transient failure: preserve the current rows and retry on the next poll. */
   }
@@ -301,556 +212,471 @@ function selectSpectateServer(target: 'fumbbl' | 'fork'): void {
   spectateSection.value = target;
 }
 
-// ---- Modern style (owner 11-03, spec-client-restyle-and-team-port lane 3) ----
-// The same list, polls and actions as above, drawn as League Manager panels: Live games (result cards), Find a game
-// (by id) and Filter (text, division, hide scores, past kick-off). Retro renders the template below.
+// ---- the tables (owner 12-09: one compact row per game; Competitive over Leagues; both looks share this markup) ----
 const modern = computed(() => settings.uiStyle === 'modern');
-const lmClass = computed(() => lmRootClass(settings.uiStyle));
 const findGameId = ref('');
 const findGameValid = computed(() => /^\d+$/.test(findGameId.value.trim()));
 function findGame(): void { if (findGameValid.value) spectate(Number(findGameId.value.trim())); }
-/** View filters: they change what this list shows, never the data. */
-const lmDivision = lmFilterState.division;
-const lmHideScores = lmFilterState.hideScores;
-const lmPastKickoff = lmFilterState.pastKickoff;
-const lmFilteredMatches = computed(() => filteredMatches.value.filter((match) => !lmPastKickoff.value || (match.half ?? 0) > 0));
-/** Division tabs: every competition group the live list has right now (the Retro list's own headings). */
-/** Owner 11-03: the competition buttons over the live list - one per group the live list has right now, with its live
- *  count, largest first, then by name (tidy names, as the sub-band headings). */
-const lmDivisions = computed(() => lmMergeGroups(groupByCompetition(browserMatches.value, competitionNames.value))
-  .map((g) => ({ key: g.key, label: g.label, count: g.matches.length }))
-  .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label)));
-/** Single-select: a button shows only its group; the selected one (or All) clears it. */
-function pickLmDivision(key: string): void { lmDivision.value = !key || lmDivision.value === key ? '' : key; }
-const lmGroups = computed(() => lmMergeGroups(groupByCompetition(lmFilteredMatches.value, competitionNames.value))
-  .filter((g) => !lmDivision.value || g.key === lmDivision.value));
-const lmShownCount = computed(() => lmGroups.value.reduce((n, g) => n + g.matches.length, 0));
-watch(lmDivisions, (list) => { if (lmDivision.value && !list.some((d) => d.key === lmDivision.value)) lmDivision.value = ''; });
-function clearLmFilters(): void { browserFilter.value = ''; lmDivision.value = ''; lmPastKickoff.value = false; }
-function lmSide(match: BrowserMatch, index: number) {
-  const side = team(match, index);
-  return { name: side?.name || '', coach: side?.coach || '', race: side?.race || undefined, tv: formatTeamValue(side?.tv), score: side?.score ?? 0 };
+
+interface RowTeam { name: string; coach: string; race?: string; tv?: string; score?: number }
+interface TableRow { id: number; tag?: string; competition?: string; teams: [RowTeam, RowTeam]; stage: string; watch?: () => void }
+/** `sort` null = plain column heads (Super FUMBBL's list, the walkthrough example). */
+interface TablePane {
+  id: LivePane | 'fork' | 'example'; title: string; firstColumn?: string; count: string; rows: TableRow[]; empty: string;
+  folded: boolean; ticks: number; sort: LiveSort | null;
 }
+
+/** "1,490k", from the gold pieces FUMBBL sent. */
+function teamValue(raw: string | number | undefined): string | undefined {
+  const value = Number(raw);
+  return value > 0 && Number.isFinite(value) ? `${Math.round(value / 1_000).toLocaleString()}k` : undefined;
+}
+const stageLabel = (m: { half: number; turn: number }): string => (m.half ? gameClockLabel(m) : t('replay.half.pregame'));
+function typeLabel(type: LiveType, short: boolean): string {
+  switch (type) {
+    case 'blackbox': return competitionLabel('d:blackbox', competitionNames);
+    case 'gamefinder': return competitionLabel('d:gamefinder', competitionNames);
+    case 'league': return t('lmBlades.live.league');
+    case 'tournament': return t('lmBlades.live.tournament');
+    case 'gfLeague': return short ? t('lmBlades.live.gfLeague') : competitionLabel('d:gfLeague', competitionNames);
+    case 'other': return t('lmBlades.group.other');
+  }
+}
+function liveRow(match: BrowserMatch, pane: LivePane): TableRow {
+  const side = (index: 0 | 1): RowTeam => {
+    const team = match.teams[index];
+    return { name: team?.name || '', coach: team?.coach || '', race: team?.race || undefined, tv: teamValue(team?.tv), score: team?.score ?? 0 };
+  };
+  return {
+    id: match.id, teams: [side(0), side(1)], stage: stageLabel(match), tag: typeLabel(typeOf(match, competitionNames), true),
+    competition: pane === 'leagues' ? competitionLabel(competitionKeyOf(match, competitionNames), competitionNames) : undefined,
+    watch: () => spectate(match.id),
+  };
+}
+
+const byPane = <T>(make: (pane: LivePane) => T): Record<LivePane, T> => ({ competitive: make('competitive'), leagues: make('leagues') });
+const paneMatches = computed(() => byPane((pane) => browserMatches.value.filter((m) => paneOf(m) === pane)));
+const searched = computed(() => byPane((pane) => searchMatches(paneMatches.value[pane], search.value)));
+const shown = computed(() => byPane((pane) => applyFilters(searched.value[pane], paneState[pane].filters.value, competitionNames)));
+/** Sorting on a hidden score would give it away: the column goes back to the default order while scores are hidden. */
+function sortOf(pane: LivePane): LiveSort {
+  const sort = paneState[pane].sort.value;
+  return hideScores.value && sort.column === 'score' ? DEFAULT_SORT : sort;
+}
+const paneTitle = (pane: LivePane): string => (pane === 'competitive' ? t('lmBlades.live.competitive') : t('lmBlades.live.leagues'));
+
+const panes = computed<TablePane[]>(() => {
+  if (spectateSection.value === 'fork') {
+    // The Super FUMBBL feed sends no race, team value or score: the row shows what it has, and "vs".
+    return [{
+      id: 'fork', title: t('spectateBrowser.gameList.superFumbblLiveGames'), count: String(forkGames.value.length), empty: forkStatus.value, folded: false, ticks: 0, sort: null,
+      rows: forkStatus.value ? [] : forkGames.value.map((g) => ({
+        id: g.gameId, teams: [{ name: g.homeTeam, coach: g.homeCoach }, { name: g.awayTeam, coach: g.awayCoach }], stage: stageLabel(g), watch: () => spectateFork(g.gameId),
+      })),
+    }];
+  }
+  return LIVE_PANES.map((pane) => {
+    const all = paneMatches.value[pane], rows = shown.value[pane], state = paneState[pane];
+    return {
+      id: pane, title: paneTitle(pane), firstColumn: pane === 'competitive' ? t('tournaments.contentPanel.type') : t('lmBlades.live.leagueTournament'),
+      count: rows.length === all.length ? String(all.length) : t('lmBlades.live.countOf', { shown: rows.length, total: all.length }),
+      rows: sortMatches(rows, sortOf(pane), all, competitionNames).map((m) => liveRow(m, pane)),
+      empty: all.length ? t('spectateBrowser.gameList.noLiveGamesMatch') : browserListStatus.value.kind === 'error' ? '' : (!browserMatches.value.length && browserStatus.value) || t('spectateBrowser.text.noLiveGamesRight'),
+      folded: state.folded.value, ticks: filterCount(state.filters.value), sort: sortOf(pane),
+    };
+  });
+});
+/** The client walkthrough points at the first row on screen; with none, at a static example row. */
+const firstRowPane = computed(() => panes.value.find((p) => !p.folded && p.rows.length)?.id ?? null);
+const examplePane = computed<TablePane>(() => ({
+  id: 'example', title: t('spectateBrowser.gameList.example'), firstColumn: t('lmBlades.live.leagueTournament'), count: '', empty: '', folded: false, ticks: 0, sort: null,
+  rows: [{
+    id: 0, tag: t('lmBlades.live.league'), competition: t('spectateBrowser.gameList.exampleLeague'), stage: gameClockLabel({ half: 2, turn: 3 }),
+    teams: [
+      { name: t('spectateBrowser.gameList.riversideReavers'), coach: t('spectateBrowser.gameList.examplecoach'), race: 'Human', score: 1 },
+      { name: t('spectateBrowser.gameList.ironjawKrumpaz'), coach: t('spectateBrowser.gameList.anothercoach'), race: 'Orc', score: 1 },
+    ],
+  }],
+}));
+const drawnPanes = computed(() => (props.tourExample && spectateSection.value === 'fumbbl' && !firstRowPane.value ? [examplePane.value, ...panes.value] : panes.value));
+const tourPane = computed(() => (drawnPanes.value[0]?.id === 'example' ? 'example' : firstRowPane.value));
+
+const isLivePane = (id: TablePane['id']): id is LivePane => id === 'competitive' || id === 'leagues';
+function toggleFold(pane: LivePane): void { paneState[pane].folded.value = !paneState[pane].folded.value; }
+function sortBy(id: TablePane['id'], column: LiveSortColumn): void { if (isLivePane(id)) paneState[id].sort.value = nextSort(sortOf(id), column); }
+function clearFilters(pane: LivePane): void { paneState[pane].filters.value = emptyFilters(); }
+const focusFilterButton = (pane: LivePane | null): void => { void nextTick(() => document.querySelector<HTMLElement>(`[data-filter-button="${pane}"]`)?.focus()); };
+function headsOf(pane: TablePane): { id: LiveSortColumn; label: string }[] {
+  return [
+    ...(pane.firstColumn ? [{ id: 'competition' as const, label: pane.firstColumn }] : []),
+    { id: 'home', label: t('lmBlades.replay.home') }, { id: 'score', label: t('lmBlades.score') }, { id: 'away', label: t('lmBlades.replay.away') }, { id: 'stage', label: t('lmBlades.live.stage') },
+  ];
+}
+/** Which way the arrow points. Largest competition first and most touchdowns first run downward. */
+function ariaSort(pane: TablePane, column: LiveSortColumn): 'ascending' | 'descending' | undefined {
+  if (pane.sort?.column !== column) return undefined;
+  const downFirst = column === 'competition' || column === 'score';
+  return downFirst !== pane.sort.reverse ? 'descending' : 'ascending';
+}
+
+// ---- the Filter window ----
+const filterPane = ref<LivePane | null>(null);
+function openFilter(pane: LivePane): void { filterPane.value = pane; }
+function closeFilter(): void {
+  const pane = filterPane.value;
+  filterPane.value = null;
+  focusFilterButton(pane);
+}
+function optionLabel(category: LiveCategory, value: string): string {
+  switch (category) {
+    case 'type': return typeLabel(value as LiveType, false);
+    case 'competition': return competitionLabel(value, competitionNames);
+    case 'race': return terms(value);
+    case 'tv': return value === 'under1000' ? t('lmBlades.live.tvUnder') : value === '1000to1500' ? t('lmBlades.live.tvLow') : value === '1500to2000' ? t('lmBlades.live.tvMid') : t('lmBlades.live.tvOver');
+    case 'stage': return value === 'pregame' ? t('replay.half.pregame') : value === 'half1' ? t('lmBlades.live.firstHalf') : value === 'half2' ? t('lmBlades.live.secondHalf') : t('replay.half.overtime');
+  }
+}
+function categoryLabel(category: LiveCategory): string {
+  switch (category) {
+    case 'type': return t('tournaments.contentPanel.type');
+    case 'competition': return t('lmBlades.live.leagueTournament');
+    case 'race': return t('coachStats.races.race');
+    case 'tv': return t('tournaments.teamSheet.teamValue');
+    case 'stage': return t('lmBlades.live.gameStage');
+  }
+}
+const filterCategories = computed<FilterCategory[]>(() => {
+  const pane = filterPane.value;
+  if (!pane) return [];
+  const filters = paneState[pane].filters.value;
+  return PANE_CATEGORIES[pane].map((id) => {
+    const options = categoryOptions(searched.value[pane], id, filters, competitionNames)
+      .map((o) => ({ ...o, label: optionLabel(id, o.value), on: filters[id].includes(o.value) }));
+    if (id !== 'tv' && id !== 'stage') options.sort((a, b) => a.label.localeCompare(b.label));
+    return { id, label: categoryLabel(id), ticked: filters[id].length, options, search: id === 'race' ? t('lmBlades.live.searchRaces') : id === 'competition' ? t('lmBlades.live.searchLeagues') : undefined };
+  });
+});
+function toggleFilter(category: LiveCategory, value: string): void {
+  const pane = filterPane.value;
+  if (pane) paneState[pane].filters.value = toggleValue(paneState[pane].filters.value, category, value);
+}
+
+// Crests are ours (teamLogoUrl, bundled / local), never FUMBBL's CDN; no race or a failed image: the initials box.
+const failedCrests = ref(new Set<string>());
+function crest(team: RowTeam, side: number): string | null {
+  const url = team.race ? teamLogoUrl({ race: team.race, side: side === 0 ? 'home' : 'away' }) : null;
+  return url && !failedCrests.value.has(url) ? url : null;
+}
+function onCrestError(url: string | null): void { if (url) failedCrests.value = new Set(failedCrests.value).add(url); }
+function initials(name: string): string {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return '—';
+  return words.length === 1 ? words[0]!.slice(0, 2).toUpperCase() : words.slice(0, 2).map((word) => word[0]!.toUpperCase()).join('');
+}
+const liveCount = computed(() => (spectateSection.value === 'fork' ? forkGames.value.length : browserMatches.value.length));
+const polling = computed(() => (spectateSection.value === 'fork' ? forkPolling.value : browserPolling.value));
 
 onMounted(refresh);
 watch(spectateSection, (target) => {
+  filterPane.value = null;
   if (target === 'fork') refreshForkList();
   else stopForkPoll();
 });
 onBeforeUnmount(() => {
+  closed = true; // an answer still on its way belongs to nobody
   stopBrowserPoll();
   stopForkPoll();
 });
 </script>
 
 <template>
-  <!-- Owner 11-03 (lane 3): the Modern Spectate blade - Live games as result cards, then Find a game and Filter in the
-       right column. Same data, polls and actions as the Retro template (v-else, unchanged). -->
-  <main v-if="modern" :class="[lmClass, 'lm-page', 'lm-spectate']" :aria-label="$t('spectateBrowser.spectateBrowser')" data-testid="lm-spectate">
-    <section class="lm-panel lm-grow" aria-labelledby="lm-live-h">
-      <header class="hm-band">
-        <h2 id="lm-live-h">{{ $t('lmBlades.spectate.liveGames') }}</h2>
-        <div class="lm-band-right">
-          <div v-if="forkFeaturesEnabled()" class="sf-tabs small" role="group" :aria-label="$t('spectateBrowser.spectateServer')">
-            <button class="sf-tab" type="button" :aria-pressed="spectateSection === 'fumbbl'" @click="selectSpectateServer('fumbbl')">{{ $t('spectateBrowser.fumbbl') }}</button>
-            <button class="sf-tab" type="button" :aria-pressed="spectateSection === 'fork'" @click="selectSpectateServer('fork')">{{ $t('spectateBrowser.superFumbbl') }}</button>
-          </div>
-          <span class="hm-cap lm-live"><span class="lm-dot" :data-on="spectateSection === 'fork' ? forkPolling : browserPolling" aria-hidden="true"></span>{{ $t('lmBlades.spectate.liveCount', { n: spectateSection === 'fork' ? forkGames.length : browserMatches.length }) }}</span>
-          <button class="sf-btn small" type="button" :aria-label="$t('spectateBrowser.refreshLiveGames')" :title="$t('spectateBrowser.refreshLiveGames')" @click="refreshSelected">{{ $t('lmBlades.refresh') }}</button>
+  <!-- Owner 12-09 / 12-14: Live Games as two stacked tables, Competitive over Leagues, each with its own Filter window.
+       Modern and Retro draw the same markup in their own colors and fonts. Home is the left column and Away the right,
+       as the column heads say. -->
+  <main :class="modern ? [lmRootClass(settings.uiStyle), 'lm-page', 'lm-spectate'] : ['spectate-browser', { 'theme-fumbbl': spectateSection === 'fumbbl' }]"
+    :aria-label="$t('spectateBrowser.spectateBrowser')" :data-testid="modern ? 'lm-spectate' : 'retro-spectate'">
+    <section class="lg-bar" :class="{ 'lm-panel': modern }" aria-labelledby="lg-title">
+      <header class="lg-bar-row" :class="{ 'hm-band': modern }">
+        <!-- Owner ruling (08-18): the FUMBBL / Super FUMBBL selector drives spectateSection only (see the script). Retro
+             reuses the header's own plate buttons (.server-plate, App.vue global style). -->
+        <div v-if="!modern" class="server-toggle" role="group" :aria-label="$t('spectateBrowser.spectateServer')">
+          <button type="button" class="server-plate server-plate-fumbbl" :data-active="spectateSection === 'fumbbl'"
+            :aria-pressed="spectateSection === 'fumbbl'" :title="$t('spectateBrowser.fumbbl')" @click="selectSpectateServer('fumbbl')">
+            <img :src="fumbblLogoUrl" :alt="$t('spectateBrowser.fumbbl')" />
+          </button>
+          <button v-if="forkFeaturesEnabled()" type="button" class="server-plate server-plate-super" :data-active="spectateSection === 'fork'"
+            :aria-pressed="spectateSection === 'fork'" :title="$t('spectateBrowser.superFumbbl')" @click="selectSpectateServer('fork')">
+            <img :src="superFumbblLogoUrl" :alt="$t('spectateBrowser.superFumbbl')" />
+          </button>
         </div>
+        <h2 id="lg-title" class="lg-title"><template v-if="modern">{{ $t('lmBlades.spectate.liveGames') }}</template><DisplayCaps v-else :text="$t('lmBlades.spectate.liveGames')" /></h2>
+        <span class="lg-live"><span class="lg-dot" :data-on="polling" aria-hidden="true"></span>{{ $t('lmBlades.spectate.liveCount', { n: liveCount }) }}</span>
+        <span class="lg-spacer"></span>
+        <div v-if="modern && forkFeaturesEnabled()" class="sf-tabs small" role="group" :aria-label="$t('spectateBrowser.spectateServer')">
+          <button class="sf-tab" type="button" :aria-pressed="spectateSection === 'fumbbl'" @click="selectSpectateServer('fumbbl')">{{ $t('spectateBrowser.fumbbl') }}</button>
+          <button class="sf-tab" type="button" :aria-pressed="spectateSection === 'fork'" @click="selectSpectateServer('fork')">{{ $t('spectateBrowser.superFumbbl') }}</button>
+        </div>
+        <template v-if="spectateSection === 'fumbbl'">
+          <input v-model="search" class="lg-input lg-search" type="search" autocomplete="off" data-testid="live-search" :aria-label="$t('lmBlades.live.searchTeamCoach')" :placeholder="$t('lmBlades.live.searchTeamCoach')" />
+          <label class="lg-check"><input v-model="hideScores" type="checkbox" data-testid="live-hide-scores" /> {{ $t('lmBlades.live.hideScores') }}</label>
+          <!-- A FUMBBL game id, so only beside FUMBBL's list -->
+          <form class="lg-find" data-testid="live-find" @submit.prevent="findGame">
+            <label for="lg-find-id">{{ $t('lmBlades.gameId') }}</label>
+            <input id="lg-find-id" v-model="findGameId" class="lg-input" type="text" inputmode="numeric" autocomplete="off" :placeholder="$t('lmBlades.spectate.gameIdExample')" />
+            <button :class="modern ? 'sf-btn small' : 'lg-button'" type="submit" :disabled="!findGameValid">{{ $t('lmBlades.spectate.watch') }}</button>
+          </form>
+        </template>
+        <button :class="modern ? 'sf-btn small' : 'lg-button'" type="button" data-testid="live-refresh" :title="$t('spectateBrowser.refreshLiveGames')" @click="refreshSelected">{{ $t('lmBlades.refresh') }}</button>
       </header>
-      <div v-if="spectateSection === 'fumbbl' && lmDivisions.length" class="lm-group-row" role="group" :aria-label="$t('lmBlades.spectate.division')" data-testid="lm-groups">
-        <button class="lm-group-btn" type="button" :aria-pressed="!lmDivision" @click="pickLmDivision('')">{{ $t('lmBlades.all') }} <span class="lm-group-n">{{ browserMatches.length }}</span></button>
-        <button v-for="d in lmDivisions" :key="d.key" class="lm-group-btn" type="button" :aria-pressed="lmDivision === d.key" :title="d.label" @click="pickLmDivision(d.key)"><span class="lm-group-name">{{ d.label }}</span> <span class="lm-group-n">{{ d.count }}</span></button>
-      </div>
-      <div class="lm-body lm-scroll" aria-live="polite">
-        <template v-if="spectateSection === 'fork'">
-          <p v-if="forkStatus" class="lm-empty">{{ forkStatus }}</p>
-          <template v-else>
-            <LmResultCard v-for="match in forkGames" :key="match.gameId"
-              :home="{ name: match.homeTeam, coach: match.homeCoach }" :away="{ name: match.awayTeam, coach: match.awayCoach }"
-              :right-side="viewerRightSide(match.homeCoach, match.awayCoach)"
-              :clock="phase(match)" score-mode="vs">
-              <template #actions><button class="sf-btn primary" type="button" @click="spectateFork(match.gameId)">{{ $t('lmBlades.spectate.spectate') }}</button></template>
-            </LmResultCard>
-          </template>
-        </template>
-        <template v-else>
-          <p v-if="browserStatus" class="lm-empty">{{ browserStatus }}</p>
-          <p v-else-if="lmShownCount === 0" class="lm-empty">{{ $t('spectateBrowser.gameList.noLiveGamesMatch') }}</p>
-          <template v-else>
-            <template v-for="(group, groupIndex) in lmGroups" :key="group.key">
-              <div class="lm-sub-band">
-                <h3 v-fit-text :data-tour="groupIndex === 0 ? 'spectate-league' : undefined" :title="group.label">{{ group.label }}</h3>
-                <span class="hm-cap">({{ group.matches.length }})</span>
-              </div>
-              <LmResultCard v-for="(match, matchIndex) in group.matches" :key="match.id"
-                :home="lmSide(match, 0)" :away="lmSide(match, 1)" :right-side="viewerRightSide(team(match, 0)?.coach, team(match, 1)?.coach)" :clock="phase(match)" :score-mode="lmHideScores ? 'hidden' : 'score'"
-                :data-tour="groupIndex === 0 && matchIndex === 0 ? 'spectate-phase' : undefined" :coach-tour="groupIndex === 0 && matchIndex === 0 ? 'spectate-coach' : undefined">
-                <template #actions><button class="sf-btn primary" type="button" :data-tour="groupIndex === 0 && matchIndex === 0 ? 'spectate-button' : undefined" @click="spectate(match.id)">{{ $t('lmBlades.spectate.spectate') }}</button></template>
-              </LmResultCard>
-            </template>
-          </template>
-          <!-- client walkthrough with no live game to point at: the static example card (as the Retro example row) -->
-          <template v-if="tourExample && (browserStatus || lmShownCount === 0)">
-            <div class="lm-sub-band" data-testid="spectate-tour-example"><h3 v-fit-text data-tour="spectate-league">{{ $t('spectateBrowser.gameList.exampleLeague') }}</h3><span class="hm-cap">{{ $t('spectateBrowser.gameList.example') }}</span></div>
-            <LmResultCard data-tour="spectate-phase" coach-tour="spectate-coach" clock="H2 T3"
-              :home="{ name: $t('spectateBrowser.gameList.riversideReavers'), coach: $t('spectateBrowser.gameList.examplecoach'), race: $t('spectateBrowser.gameList.human'), score: 1 }"
-              :away="{ name: $t('spectateBrowser.gameList.ironjawKrumpaz'), coach: $t('spectateBrowser.gameList.anothercoach'), race: $t('spectateBrowser.gameList.orc'), score: 1 }">
-              <template #actions><button class="sf-btn primary" type="button" data-tour="spectate-button" disabled :title="$t('spectateBrowser.gameList.example')">{{ $t('lmBlades.spectate.spectate') }}</button></template>
-            </LmResultCard>
-          </template>
-        </template>
-      </div>
     </section>
 
-    <aside class="lm-col">
-      <section class="lm-panel" aria-labelledby="lm-find-h">
-        <header class="hm-band"><h2 id="lm-find-h">{{ $t('lmBlades.spectate.findAGame') }}</h2><span class="hm-cap">{{ $t('lmBlades.spectate.byId') }}</span></header>
-        <form class="lm-body" @submit.prevent="findGame">
-          <label class="sf-k" for="lm-find-id">{{ $t('lmBlades.gameId') }}</label>
-          <div class="lm-row">
-            <input id="lm-find-id" v-model="findGameId" class="sf-input" type="text" inputmode="numeric" autocomplete="off" :placeholder="$t('lmBlades.spectate.gameIdExample')" />
-            <button class="sf-btn primary" type="submit" :disabled="!findGameValid">{{ $t('lmBlades.spectate.watch') }}</button>
-          </div>
-          <p class="lm-muted">{{ $t('lmBlades.spectate.findHelp') }}</p>
-        </form>
-      </section>
-
-      <section v-if="spectateSection === 'fumbbl'" class="lm-panel lm-grow" aria-labelledby="lm-filter-h">
-        <header class="hm-band"><h2 id="lm-filter-h">{{ $t('lmBlades.spectate.filter') }}</h2><button class="sf-btn small" type="button" @click="clearLmFilters">{{ $t('lmBlades.clear') }}</button></header>
-        <div class="lm-body">
-          <input v-model="browserFilter" class="sf-input" type="search" :aria-label="$t('spectateBrowser.filterLiveGamesBy')" :placeholder="$t('spectateBrowser.filterByTeamCoach')" />
-          <label class="sf-check"><input v-model="lmHideScores" type="checkbox" data-testid="lm-hide-scores" /> {{ $t('lmBlades.spectate.hideScores') }}</label>
-          <label class="sf-check"><input v-model="lmPastKickoff" type="checkbox" /> {{ $t('lmBlades.spectate.pastKickoff') }}</label>
-        </div>
-      </section>
-
-    </aside>
-  </main>
-  <main v-else class="spectate-browser" :class="{ 'theme-fumbbl': spectateSection === 'fumbbl' }" :aria-label="$t('spectateBrowser.spectateBrowser')">
-    <header class="browser-toolbar">
-      <!-- Owner ruling (08-18): FUMBBL / Super FUMBBL selector, restyled to reuse the header's own
-           branded plate buttons (.server-plate / .server-plate-fumbbl / .server-plate-super — App.vue
-           global <style>, not scoped, so the classes apply unchanged here). Drives spectateSection
-           only — see the script comment above. -->
-      <div class="server-toggle" role="group" :aria-label="$t('spectateBrowser.spectateServer')">
-        <button type="button" class="server-plate server-plate-fumbbl" :data-active="spectateSection === 'fumbbl'"
-          :aria-pressed="spectateSection === 'fumbbl'" :title="$t('spectateBrowser.fumbbl')" @click="selectSpectateServer('fumbbl')">
-          <img :src="fumbblLogoUrl" :alt="$t('spectateBrowser.fumbbl')" />
-        </button>
-        <button v-if="forkFeaturesEnabled()" type="button" class="server-plate server-plate-super" :data-active="spectateSection === 'fork'"
-          :aria-pressed="spectateSection === 'fork'" :title="$t('spectateBrowser.superFumbbl')" @click="selectSpectateServer('fork')">
-          <img :src="superFumbblLogoUrl" :alt="$t('spectateBrowser.superFumbbl')" />
-        </button>
-      </div>
-      <input
-        v-if="spectateSection === 'fumbbl'"
-        v-model="browserFilter"
-        class="browser-filter"
-        type="search"
-        :aria-label="$t('spectateBrowser.filterLiveGamesBy')"
-        :placeholder="$t('spectateBrowser.filterByTeamCoach')"
-        @keyup.enter="onFilterEnter"
-      />
-      <span class="toolbar-spacer" />
-      <span class="live-indicator"
-        :class="{ polling: spectateSection === 'fork' ? forkPolling : browserPolling }">{{ $t('spectateBrowser.live') }}</span>
-      <button class="refresh-button" type="button"
-        :aria-label="$t('spectateBrowser.refreshLiveGames')" :title="$t('spectateBrowser.refreshLiveGames')" @click="refreshSelected">↻</button>
-    </header>
-
-    <template v-if="spectateSection === 'fork'">
-      <h2 class="group-heading super-heading">{{ $t('spectateBrowser.superFumbbl2') }}</h2>
-      <section class="game-list super-list" :aria-label="$t('spectateBrowser.gameList.superFumbblLiveGames')" aria-live="polite">
-        <div v-if="forkStatus" class="list-status">{{ forkStatus }}</div>
-        <div v-else class="rows">
-          <!-- Owner 10-01: the fork's /games feed carries no race, TV or score - crests fall back to initials,
-               the race/TV lines are omitted and the centre keeps its truthful "vs". Owner 12-02: the viewer's team (else
-               the home team) right (forkSlots). -->
-          <article v-for="match in forkGames" :key="match.gameId" class="game-row">
-            <div class="row-team home">
-              <span class="row-logo logo-fallback" aria-hidden="true">{{ initials(forkSlots(match).left.name) }}</span>
-              <span class="row-text">
-                <strong class="row-name">{{ forkSlots(match).left.name || '—' }}</strong>
-                <small class="row-meta row-coach">{{ forkSlots(match).left.coach || '—' }}</small>
-              </span>
-            </div>
-            <div class="row-centre">
-              <span class="row-phase">{{ phase(match) }}</span>
-              <span class="row-score row-score-vs">vs</span>
-            </div>
-            <div class="row-right">
-              <div class="row-team away">
-                <span class="row-logo logo-fallback" aria-hidden="true">{{ initials(forkSlots(match).right.name) }}</span>
-                <span class="row-text">
-                  <strong class="row-name">{{ forkSlots(match).right.name || '—' }}</strong>
-                  <small class="row-meta row-coach">{{ forkSlots(match).right.coach || '—' }}</small>
-                </span>
-              </div>
-              <button class="bevel spectate-button" type="button" @click="spectateFork(match.gameId)"><DisplayCaps :text="$t('spectateBrowser.gameList.spectate')" /></button>
-            </div>
-          </article>
-        </div>
-      </section>
-    </template>
-
-    <template v-else>
-      <!-- Owner 09-15: the "▶ FUMBBL" heading under the FUMBBL plate is gone — the plate already names the source. -->
-      <section class="game-list testbed-list" :aria-label="$t('spectateBrowser.gameList.fumbblLiveGames')" aria-live="polite">
-        <div v-if="browserStatus" class="list-status">{{ browserStatus }}</div>
-        <div v-else-if="filteredMatches.length === 0" class="list-status">{{ $t('spectateBrowser.gameList.noLiveGamesMatch') }}</div>
-        <div v-else class="rows">
-          <template v-for="(group, groupIndex) in groupedMatches" :key="group.key">
-          <!-- Owner 12-02 ("Right side becomes the default Home position"; Sol 12-02): the viewer's team when the viewer
-               coaches one, else the home team (teams[0]), in the right box (liveSlots); the score reads left - right.
-               Each crest keeps its team's kit. The row-team home / away classes are the box positions. -->
-          <h3 class="competition-heading" :data-tour="groupIndex === 0 ? 'spectate-league' : undefined" :title="group.label">{{ group.label }} <span class="competition-count">{{ group.matches.length }}</span></h3>
-          <article v-for="(match, matchIndex) in group.matches" :key="match.id" class="game-row">
-            <div class="row-team home">
-              <img v-if="crest(team(match, liveSlots(match).left)?.race, kitOf(liveSlots(match).left))" class="row-logo" :src="crest(team(match, liveSlots(match).left)?.race, kitOf(liveSlots(match).left))!" alt="" />
-              <span v-else class="row-logo logo-fallback" aria-hidden="true">{{ initials(team(match, liveSlots(match).left)?.name) }}</span>
-              <span class="row-text">
-                <strong class="row-name">{{ team(match, liveSlots(match).left)?.name || '—' }}</strong>
-                <small :data-tour="groupIndex === 0 && matchIndex === 0 ? 'spectate-coach' : undefined" class="row-meta row-coach">{{ team(match, liveSlots(match).left)?.coach || '—' }}</small>
-                <small v-if="team(match, liveSlots(match).left)?.race" class="row-meta row-race">{{ team(match, liveSlots(match).left)?.race }}</small>
-                <small v-if="formatTeamValue(team(match, liveSlots(match).left)?.tv)" class="row-meta row-tv">{{ formatTeamValue(team(match, liveSlots(match).left)?.tv) }}</small>
-              </span>
-            </div>
-            <div class="row-centre">
-              <span :data-tour="groupIndex === 0 && matchIndex === 0 ? 'spectate-phase' : undefined" class="row-phase">{{ phase(match) }}</span>
-              <span class="row-score"><span class="row-score-n">{{ team(match, liveSlots(match).left)?.score ?? 0 }}</span><span class="row-score-dash">&ndash;</span><span class="row-score-n">{{ team(match, liveSlots(match).right)?.score ?? 0 }}</span></span>
-            </div>
-            <div class="row-right">
-              <div class="row-team away">
-                <img v-if="crest(team(match, liveSlots(match).right)?.race, kitOf(liveSlots(match).right))" class="row-logo" :src="crest(team(match, liveSlots(match).right)?.race, kitOf(liveSlots(match).right))!" alt="" />
-                <span v-else class="row-logo logo-fallback" aria-hidden="true">{{ initials(team(match, liveSlots(match).right)?.name) }}</span>
-                <span class="row-text">
-                  <strong class="row-name">{{ team(match, liveSlots(match).right)?.name || '—' }}</strong>
-                  <small class="row-meta row-coach">{{ team(match, liveSlots(match).right)?.coach || '—' }}</small>
-                  <small v-if="team(match, liveSlots(match).right)?.race" class="row-meta row-race">{{ team(match, liveSlots(match).right)?.race }}</small>
-                  <small v-if="formatTeamValue(team(match, liveSlots(match).right)?.tv)" class="row-meta row-tv">{{ formatTeamValue(team(match, liveSlots(match).right)?.tv) }}</small>
-                </span>
-              </div>
-              <button class="bevel spectate-button" type="button" :data-tour="groupIndex === 0 && matchIndex === 0 ? 'spectate-button' : undefined" @click="spectate(match.id)"><DisplayCaps :text="$t('spectateBrowser.gameList.spectate')" /></button>
-            </div>
-          </article>
+    <div class="lg-scroll" :class="{ 'lm-scroll': modern }">
+      <p v-if="spectateSection === 'fumbbl' && browserListStatus.kind === 'error'" class="lg-empty" role="status">{{ browserStatus }}</p>
+      <section v-for="pane in drawnPanes" :key="pane.id" class="lg-pane" :class="{ 'lm-panel': modern }" :data-pane="pane.id" :aria-labelledby="`lg-h-${pane.id}`"
+        :data-testid="pane.id === 'example' ? 'spectate-tour-example' : `live-pane-${pane.id}`">
+        <header class="lg-pane-head" :class="{ 'hm-band': modern }">
+          <h2 :id="`lg-h-${pane.id}`" class="lg-title">
+            <button v-if="isLivePane(pane.id)" class="lg-fold" type="button" :aria-expanded="!pane.folded" @click="toggleFold(pane.id)">
+              <span class="lg-chevron" :data-folded="pane.folded" aria-hidden="true"></span>
+              <template v-if="modern">{{ pane.title }}</template><DisplayCaps v-else :text="pane.title" />
+            </button>
+            <template v-else-if="modern">{{ pane.title }}</template><DisplayCaps v-else :text="pane.title" />
+          </h2>
+          <span v-if="pane.count" class="lg-count" aria-live="polite">{{ pane.count }}</span>
+          <span class="lg-spacer"></span>
+          <template v-if="isLivePane(pane.id)">
+            <button v-if="pane.ticks" class="lg-clear" type="button" :aria-label="$t('lmBlades.live.clearFor', { name: pane.title })" @click="clearFilters(pane.id); focusFilterButton(pane.id)">{{ $t('lmBlades.clear') }}</button>
+            <button :class="modern ? ['sf-btn small', { primary: pane.ticks }] : 'lg-button'" type="button" :data-filter-button="pane.id" :data-on="pane.ticks > 0" aria-haspopup="dialog"
+              :aria-label="$t('lmBlades.live.filterTitle', { name: pane.title }) + (pane.ticks ? ` (${pane.ticks})` : '')" @click="openFilter(pane.id)">{{ $t('lmBlades.spectate.filter') }}<template v-if="pane.ticks"> · {{ pane.ticks }}</template></button>
           </template>
-        </div>
-        <!-- Owner 10-06 (client walkthrough): no live games to point at - a static EXAMPLE row, same classes. Owner 12-02:
-             the home team (Riverside Reavers) on the right, as in the live rows. -->
-        <div v-if="tourExample && (browserStatus || filteredMatches.length === 0)" class="rows tour-example" data-testid="spectate-tour-example">
-          <h3 class="competition-heading" data-tour="spectate-league">{{ $t('spectateBrowser.gameList.exampleLeague') }} <span class="competition-count">{{ $t('spectateBrowser.gameList.example') }}</span></h3>
-          <div class="game-row" role="article" :aria-label="$t('spectateBrowser.gameList.exampleLiveGame')">
-            <div class="row-team home">
-              <span class="row-logo logo-fallback" aria-hidden="true">{{ initials('Ironjaw Krumpaz') }}</span>
-              <span class="row-text">
-                <strong class="row-name">{{ $t('spectateBrowser.gameList.ironjawKrumpaz') }}</strong>
-                <small class="row-meta row-coach" data-tour="spectate-coach">{{ $t('spectateBrowser.gameList.anothercoach') }}</small>
-                <small class="row-meta row-race">{{ $t('spectateBrowser.gameList.orc') }}</small>
-              </span>
-            </div>
-            <div class="row-centre">
-              <span class="row-phase" data-tour="spectate-phase">H2 T3</span>
-              <span class="row-score"><span class="row-score-n">1</span><span class="row-score-dash">&ndash;</span><span class="row-score-n">1</span></span>
-            </div>
-            <div class="row-right">
-              <div class="row-team away">
-                <span class="row-logo logo-fallback" aria-hidden="true">{{ initials('Riverside Reavers') }}</span>
-                <span class="row-text">
-                  <strong class="row-name">{{ $t('spectateBrowser.gameList.riversideReavers') }}</strong>
-                  <small class="row-meta row-coach">{{ $t('spectateBrowser.gameList.examplecoach') }}</small>
-                  <small class="row-meta row-race">{{ $t('spectateBrowser.gameList.human') }}</small>
-                </span>
-              </div>
-              <button class="bevel spectate-button" type="button" data-tour="spectate-button" disabled :title="$t('spectateBrowser.gameList.example')"><DisplayCaps :text="$t('spectateBrowser.gameList.spectate')" /></button>
-            </div>
-          </div>
-        </div>
+        </header>
+        <template v-if="!pane.folded">
+          <p v-if="!pane.rows.length" v-show="pane.empty" class="lg-empty">{{ pane.empty }}</p>
+          <table v-else class="lg-table" :data-first="!!pane.firstColumn" :aria-labelledby="`lg-h-${pane.id}`">
+            <thead>
+              <tr>
+                <th v-for="col in headsOf(pane)" :key="col.id" scope="col" :class="`c-${col.id}`" :aria-sort="ariaSort(pane, col.id)">
+                  <button v-if="pane.sort" type="button" class="lg-sort" :data-sort="col.id" :disabled="col.id === 'score' && hideScores" @click="sortBy(pane.id, col.id)">{{ col.label }}</button>
+                  <template v-else>{{ col.label }}</template>
+                </th>
+                <th scope="col" class="c-watch"><span class="lg-sr">{{ $t('lmBlades.spectate.spectate') }}</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(row, rowIndex) in pane.rows" :key="row.id" class="lg-row">
+                <td v-if="pane.firstColumn" class="c-competition" :data-tour="pane.id === tourPane && rowIndex === 0 ? 'spectate-league' : undefined" :title="row.competition">
+                  <span class="lg-tag">{{ row.tag }}</span> <span v-if="row.competition" class="lg-competition">{{ row.competition }}</span>
+                </td>
+                <template v-for="(team, side) in row.teams" :key="side">
+                  <td v-if="side === 1" class="c-score">
+                    <span v-if="team.score == null" class="lg-score" data-vs="true">{{ $t('lmBlades.vs') }}</span>
+                    <span v-else-if="hideScores" class="lg-score" data-hidden="true">? &ndash; ?</span>
+                    <span v-else class="lg-score">{{ row.teams[0].score }} &ndash; {{ row.teams[1].score }}</span>
+                  </td>
+                  <td :class="side === 0 ? 'c-home' : 'c-away'">
+                    <div class="lg-team">
+                      <img v-if="crest(team, side)" class="lg-crest" :src="crest(team, side)!" alt="" @error="onCrestError(crest(team, side))" />
+                      <span v-else class="lg-crest lg-initials" aria-hidden="true">{{ initials(team.name) }}</span>
+                      <span class="lg-who">
+                        <strong class="lg-name" :title="team.name">{{ team.name || '—' }}</strong>
+                        <span class="lg-sub"><span class="lg-coach" :data-tour="pane.id === tourPane && rowIndex === 0 && side === 0 ? 'spectate-coach' : undefined">{{ team.coach || '—' }}</span><template v-if="team.race"> · {{ terms(team.race) }}</template><template v-if="team.tv"> · {{ team.tv }}</template></span>
+                      </span>
+                    </div>
+                  </td>
+                </template>
+                <td class="c-stage" :data-tour="pane.id === tourPane && rowIndex === 0 ? 'spectate-phase' : undefined">{{ row.stage }}</td>
+                <td class="c-watch">
+                  <button :class="modern ? 'sf-btn small primary' : 'bevel'" type="button" data-testid="live-spectate" :data-tour="pane.id === tourPane && rowIndex === 0 ? 'spectate-button' : undefined"
+                    :disabled="!row.watch" :aria-label="`${$t('lmBlades.spectate.spectate')}: ${row.teams[0].name} / ${row.teams[1].name}`" @click="row.watch?.()">
+                    <template v-if="modern">{{ $t('lmBlades.spectate.spectate') }}</template><DisplayCaps v-else :text="$t('lmBlades.spectate.spectate')" />
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </template>
       </section>
-    </template>
+    </div>
+
+    <LiveGamesFilter v-if="filterPane" :key="filterPane" :title="$t('lmBlades.live.filterTitle', { name: paneTitle(filterPane) })" :categories="filterCategories"
+      :any-ticked="filterCount(paneState[filterPane].filters.value) > 0" :showing="$t('lmBlades.live.showing', { shown: shown[filterPane].length, total: paneMatches[filterPane].length })"
+      @toggle="toggleFilter" @clear="clearFilters(filterPane)" @close="closeFilter" />
   </main>
 </template>
 
 <style scoped>
+/* One set of rules for both looks; each look only sets the --lg-* values. Modern takes panels, bands, buttons and tabs
+   from lm-theme.css / lm-blades.css. */
+.lm-spectate {
+  --lg-text: var(--ui-text); --lg-muted: var(--ui-muted); --lg-line: var(--sf-panel-line); --lg-mark: var(--ui-heading); --lg-stage: var(--sf-gold);
+  --lg-head: var(--ui-surface-2); --lg-well: var(--ui-surface-2); --lg-hover: color-mix(in srgb, var(--ui-hover) 50%, transparent);
+  --lg-name-font: var(--font-body); --lg-score-font: var(--font-heading);
+}
+.sf-lm.lm-page.lm-spectate { display: flex; flex-direction: column; gap: 14px; }
+
+/* Retro: the Play blade's parchment, forest and carmine. */
 .spectate-browser {
+  --lg-text: var(--ui-forest, #1A401C); --lg-muted: color-mix(in srgb, var(--ui-forest, #1A401C) 74%, transparent); --lg-line: color-mix(in srgb, var(--ui-forest, #1A401C) 30%, transparent);
+  --lg-mark: #790004; --lg-stage: #790004; --lg-head: var(--ui-old-lace, #F8F5E7); --lg-well: var(--ui-old-lace, #F8F5E7); --lg-hover: var(--ui-old-lace, #F8F5E7);
+  --lg-name-font: inherit; --lg-score-font: var(--font-display);
   box-sizing: border-box;
   display: flex;
   flex: 1;
   flex-direction: column;
   gap: 12px;
   width: 100%;
-  /* Owner ruling (08-18, viewport reflow): was a hard 1440px cap, same idiom as TeamBuilder's
-     08-17 reflow — relaxed to a generous ceiling so the blade keeps growing with the window. */
-  max-width: var(--console-column-width, min(2200px, 94vw));
+  max-width: var(--console-column-width, min(2200px, 94vw)); /* the blades' shared column (owner 10-12) */
   min-height: 0;
   margin: 0 auto;
-  padding: clamp(18px, 1.4vw, 28px) clamp(20px, 1.6vw, 32px);
+  padding: clamp(14px, 1.2vw, 24px) clamp(16px, 1.4vw, 28px);
   color: var(--ui-text);
   background: var(--ui-surface);
 }
+/* Owner ruling (08-18): with the FUMBBL section showing, the blade's own surface wears FUMBBL's cream; Super FUMBBL
+   keeps the dark theme around the parchment table. */
+.spectate-browser.theme-fumbbl { color: var(--ui-forest); background: var(--ui-eggshell); color-scheme: light; } /* light: an empty tick box reads empty on the cream */
+.server-toggle { display: flex; flex: 0 0 auto; gap: 0.45rem; }
+.server-toggle .server-plate { width: clamp(120px, 6vw, 160px); height: clamp(46px, 2.4vw, 62px); }
+.server-toggle .server-plate-fumbbl img { max-width: clamp(98px, 5vw, 132px); max-height: clamp(22px, 1.1vw, 30px); }
+.server-toggle .server-plate-super img { max-width: clamp(102px, 5.2vw, 138px); max-height: clamp(38px, 2vw, 52px); }
 
-/* Owner ruling (08-18, addition to ruling 2/3): when the FUMBBL section is showing, the blade's OWN
-   surface (background/panels/list rows) themes to the FUMBBL brand — the cream/parchment the header's
-   FUMBBL plate already uses. Reuses the EXISTING fixed brand tokens (theme-independent CONSOLE_PALETTE
-   entries in apps/tauri/src/game/theme.ts: --ui-eggshell / --ui-old-lace / --ui-forest — the same colors
-   the header .server-plate-fumbbl plate is built from) rather than minting new --fumbbl-* hexes, since
-   that token set already exists. Scoped (this file is `<style scoped>`) to THIS blade's own elements only
-   — the app shell/header and the Super FUMBBL section are untouched (Super FUMBBL keeps the dark theme).
-   Instant swap, no transition, per the ruling. */
-.spectate-browser.theme-fumbbl {
-  color: var(--ui-forest);
-  background: var(--ui-eggshell);
-}
-.theme-fumbbl .browser-filter {
-  border-color: var(--ui-forest);
-  color: var(--ui-forest);
-  background: var(--ui-old-lace);
-}
-.theme-fumbbl .browser-filter::placeholder { color: color-mix(in srgb, var(--ui-forest) 55%, transparent); }
-.theme-fumbbl .refresh-button {
-  border-color: var(--ui-forest);
-  color: var(--ui-forest);
-  background: var(--ui-old-lace);
-}
-.theme-fumbbl .testbed-heading { color: var(--ui-forest); }
-.theme-fumbbl .game-list {
-  border-color: var(--ui-forest);
-  background: var(--ui-eggshell);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, .18);
-}
-.theme-fumbbl .list-status { color: color-mix(in srgb, var(--ui-forest) 65%, transparent); }
+/* ---- the top bar */
+.lg-bar { flex: none; }
+.lg-bar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.sf-lm .lg-bar-row.hm-band { align-items: center; justify-content: flex-start; border-bottom: 0; }
+.spectate-browser .lg-title { margin: 0; font: 800 22px/1.1 var(--font-display); color: var(--lg-mark); white-space: nowrap; }
+.spectate-browser:not(.theme-fumbbl) .lg-bar { --lg-text: var(--ui-text); --lg-muted: var(--ui-muted); --lg-line: var(--ui-border); --lg-mark: var(--ui-skill-strength); --lg-well: var(--ui-surface-2); }
+.lg-live { display: inline-flex; align-items: center; gap: 8px; color: var(--lg-muted); font-size: 14px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; }
+.lg-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--lg-muted); }
+.lg-dot[data-on='true'] { background: #e33333; box-shadow: 0 0 0 3px rgb(227 51 51 / .25); }
+.lg-spacer { flex: 1 1 0; }
+.lg-input { box-sizing: border-box; min-height: 36px; padding: 0 12px; border: 1px solid var(--lg-line); border-radius: 2px; color: var(--lg-text); background: var(--lg-well); font: inherit; font-size: 15px; }
+.lg-input::placeholder { color: var(--lg-muted); }
+.lg-search { flex: 0 1 280px; min-width: 180px; }
+.lg-check { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; color: var(--lg-text); font-size: 15px; white-space: nowrap; cursor: pointer; }
+.lg-check input { width: 18px; height: 18px; margin: 0; accent-color: var(--lg-mark); }
+.lg-find { display: inline-flex; align-items: center; gap: 8px; color: var(--lg-muted); font-size: 14px; white-space: nowrap; }
+.lg-find .lg-input { width: 130px; }
+.lg-button { min-height: 36px; padding: 0 14px; border: 2px outset color-mix(in srgb, var(--lg-text) 24%, var(--lg-well)); border-radius: 4px; color: var(--lg-text); background: var(--lg-well); font: inherit; font-size: 15px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+.lg-button:hover:not(:disabled) { filter: brightness(1.06); }
+.lg-button:disabled { opacity: .5; cursor: default; }
+.lg-button[data-on='true'] { border-color: #a83236; color: #fff; background: #790004; }
 
-.browser-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
+/* ---- the two tables: the page's one scroller holds both */
+.lg-scroll { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; gap: 14px; overflow-x: hidden; overflow-y: auto; scrollbar-gutter: stable; padding-bottom: 12px; }
+.lg-pane { flex: none; color: var(--lg-text); }
+.sf-lm .lg-pane.lm-panel { overflow: clip; } /* clip, not hidden: the column heads stay put inside the page's scroller */
+.spectate-browser .lg-pane { overflow: clip; border: 1px solid var(--ui-forest, #1A401C); border-radius: 6px; background: var(--ui-eggshell, #E7DDC7); box-shadow: 0 4px 14px rgb(0 0 0 / .18); }
+.lg-pane-head { display: flex; align-items: center; gap: 12px; }
+.sf-lm .lg-pane-head.hm-band { justify-content: flex-start; padding: 7px 14px; }
+.spectate-browser .lg-pane-head { padding: 8px 14px; border-bottom: 1px solid var(--lg-line); }
+.lg-fold { display: inline-flex; align-items: center; gap: 10px; padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; }
+.lg-chevron { width: 0; height: 0; border: 5px solid transparent; border-top-color: currentColor; border-bottom-width: 0; }
+.lg-chevron[data-folded='true'] { transform: rotate(-90deg); }
+.lg-count { color: var(--lg-muted); font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lg-clear { padding: 4px 0; border: 0; background: none; color: var(--lg-text); font: inherit; font-size: 14px; text-decoration: underline; cursor: pointer; }
+.lg-empty { margin: 0; padding: 14px 16px; color: var(--lg-muted); font-size: 15px; }
 
-.server-toggle {
-  display: flex;
-  flex: 0 0 auto;
-  gap: 0.45rem;
-}
+.lg-table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: 15px; }
+.lg-table th { position: sticky; top: var(--lg-stick, 0px); z-index: 1; padding: 6px 12px; border-bottom: 1px solid var(--lg-line); background: var(--lg-head); color: var(--lg-muted); font-size: 12px; font-weight: 700; letter-spacing: .08em; text-align: left; text-transform: uppercase; }
+.lg-table td { padding: 6px 12px; border-bottom: 1px solid var(--lg-line); vertical-align: middle; }
+.lg-table tbody tr:last-child td { border-bottom: 0; }
+.lg-table tbody tr:hover td { background: var(--lg-hover); }
+.lg-table .c-competition { width: clamp(180px, 20vw, 400px); }
+.lg-table .c-score { width: 96px; text-align: center; }
+.lg-table .c-away { text-align: right; }
+.lg-table .c-stage { width: 104px; }
+.lg-table .c-watch { width: 160px; text-align: right; }
+.lg-sort { padding: 2px 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-align: inherit; text-transform: inherit; cursor: pointer; }
+.lg-sort:hover:not(:disabled) { color: var(--lg-text); }
+.lg-sort:disabled { cursor: default; }
+th[aria-sort] .lg-sort { color: var(--lg-text); }
+th[aria-sort] .lg-sort::after { content: '\25BE'; margin-left: 6px; color: var(--lg-mark); }
+th[aria-sort='ascending'] .lg-sort::after { content: '\25B4'; }
+.c-competition { overflow: hidden; }
+.lg-tag { display: inline-block; margin-right: 4px; padding: 2px 6px; border: 1px solid var(--lg-line); border-radius: 2px; background: var(--lg-well); color: var(--lg-text); font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; }
+.lg-competition { color: var(--lg-text); font-size: 14px; overflow-wrap: anywhere; }
+.lg-team { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.c-away .lg-team { flex-direction: row-reverse; }
+.lg-crest { box-sizing: border-box; flex: none; width: 36px; height: 36px; object-fit: contain; image-rendering: pixelated; }
+.lg-initials { display: grid; place-items: center; border: 1px solid var(--lg-line); border-radius: 3px; background: var(--lg-well); font-size: 13px; font-weight: 700; }
+.lg-who { display: grid; min-width: 0; }
+.lg-name, .lg-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lg-name { font-family: var(--lg-name-font); font-size: 16px; font-weight: 700; line-height: 1.25; }
+.lg-sub { color: var(--lg-muted); font-size: 13px; line-height: 1.3; }
+.lg-coach { color: var(--lg-text); }
+.lg-score { font: 700 21px/1.1 var(--lg-score-font); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.spectate-browser .lg-score { color: var(--lg-mark); font-weight: 800; }
+.lg-score[data-hidden='true'], .lg-score[data-vs='true'] { color: var(--lg-muted); font-size: 17px; }
+.c-stage { color: var(--lg-stage); font-weight: 700; }
+.lg-table th.c-stage { color: var(--lg-muted); }
+.lg-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+:is(.lg-input, .lg-check input, .lg-button, .lg-fold, .lg-clear, .lg-sort, .bevel):focus-visible { outline: 2px solid var(--ui-focus, #ff3b3b); outline-offset: 2px; }
 
-/* Owner ruling (08-18): the FUMBBL / Super FUMBBL selector reuses the header's own .server-plate
-   button design verbatim (App.vue global <style>) rather than a bespoke pill — see the template
-   comment. No plate CSS is duplicated here.
-
-   Owner ruling (08-18, viewport reflow): the plates themselves scale up in THIS blade only —
-   these size/img rules win over the App.vue global .server-plate defaults on specificity
-   (two classes vs one) without touching the header's own fixed-size plates. */
-.server-toggle .server-plate {
-  width: clamp(132px, 7vw, 190px);
-  height: clamp(52px, 2.8vw, 76px);
-}
-.server-toggle .server-plate-fumbbl img { max-width: clamp(108px, 5.8vw, 155px); max-height: clamp(24px, 1.3vw, 35px); }
-.server-toggle .server-plate-super img { max-width: clamp(112px, 6vw, 160px); max-height: clamp(42px, 2.3vw, 60px); }
-
-.browser-filter {
-  flex: 1;
-  max-width: clamp(520px, 42vw, 820px); /* owner 09-15: wide enough for the full placeholder */
-  min-width: 320px;
-  box-sizing: border-box;
-  border: 1px solid var(--ui-border);
-  border-radius: 4px;
-  padding: clamp(7px, 0.55vw, 11px) clamp(12px, 0.9vw, 18px);
-  color: var(--ui-text);
-  background: var(--ui-surface-2);
-  font: inherit;
-  font-size: max(var(--ui-min-primary-text-size, 16px), clamp(13px, 1vw, 17px));
-}
-
-.browser-filter::placeholder { color: var(--ui-muted); }
-.browser-filter:focus-visible,
-.refresh-button:focus-visible,
-.spectate-button:focus-visible {
-  outline: 2px solid var(--ui-focus-halo);
-  box-shadow: 0 0 0 4px var(--ui-focus);
-}
-
-.toolbar-spacer { flex: 1; }
-.live-indicator {
-  color: var(--ui-success);
-  font-size: max(var(--ui-min-text-size, 12px), clamp(12px, 0.85vw, 15px));
-  letter-spacing: .1em;
-}
-.live-indicator.polling { animation: live-pulse 2s ease-in-out infinite; }
-
-.refresh-button {
-  display: grid;
-  place-items: center;
-  width: clamp(32px, 2.2vw, 42px);
-  height: clamp(30px, 2.1vw, 40px);
-  padding: 0;
-  border: 2px outset color-mix(in srgb, var(--ui-text) 24%, var(--ui-surface-2));
-  border-radius: 4px;
-  color: var(--ui-text);
-  background: var(--ui-surface-2);
-  font: inherit;
-  font-size: max(var(--ui-min-primary-text-size, 16px), clamp(17px, 1.2vw, 22px));
-  cursor: pointer;
-}
-
-.refresh-button:hover { filter: brightness(1.25); }
-
-.group-heading {
-  margin: 0;
-  font-size: max(var(--ui-min-primary-text-size, 16px), clamp(13px, 0.95vw, 16px));
-  font-weight: 500;
-  letter-spacing: .16em;
-}
-.super-heading { color: var(--ui-skill-strength); }
-.testbed-heading { color: var(--ui-gold); }
-/* Owner 09-07: competition sub-headings inside the FUMBBL list (tournament group · tournament, or division · scheduler). */
-.competition-heading {
-  margin: 10px 0 2px;
-  padding: 4px 10px;
-  font-family: var(--font-display);
-  font-size: max(var(--ui-min-text-size, 12px), 0.95rem);
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: #1b4a2a; /* owner 09-07: dark green (no gold), on a firmer beige plate */
-  border-left: 3px solid #1b4a2a;
-  background: rgba(0, 0, 0, 0.14);
-}
-.competition-count { margin-left: 8px; font-size: 0.8em; opacity: 0.7; }
-
-.game-list {
-  min-height: 0;
-  overflow: auto;
-  scrollbar-gutter: stable both-edges; /* the scroll bar must not push the rows (and the score) off the centre line */
-  border: 1px solid var(--ui-border);
-  border-radius: 6px;
-  background: var(--ui-surface);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, .55);
-}
-/* Owner 08-19: fill the viewport instead of a fixed 560px cap — the blade is already a flex column
-   (flex:1 + min-height:0 up the chain from .shell's 100vh), so the list grows to the spare height
-   and its own overflow:auto only scrolls once rows exceed the filled space. */
-.super-list,
-.testbed-list { flex: 1 1 auto; }
-
-.rows { display: grid; align-content: start; gap: 10px; padding: 10px; }
-/* Owner 10-01: game rows speak the Play blade's language (PlayView.vue .game-row / .row-* / .bevel, duplicated here -
-   no shared extraction). THREE bevelled panels lifted off an eggshell row: home | phase over score | away; the right
-   column holds the away panel AND the Spectate button (.row-right) so the outer columns are equal and the centre
-   panel sits on the row's centre line. The Play palette applies to the rows in both lists. */
-.game-row {
-  --pb-text: var(--ui-forest, #1A401C);
-  --pb-muted: color-mix(in srgb, var(--ui-forest, #1A401C) 62%, transparent);
-  --pb-line: color-mix(in srgb, var(--ui-forest, #1A401C) 28%, transparent);
-  --pb-carmine: #790004;
-  /* S85: as on the Play blade - the centre panel is the smallest and on the page's centre line; the right column is
-     shared by the away panel and the Spectate button (.row-right). */
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(170px, .26fr) minmax(0, 1fr);
-  align-items: stretch;
-  gap: 12px;
-  padding: 12px 14px;
-  border: 1px solid var(--pb-line);
-  border-radius: 4px;
-  color: var(--pb-text);
-  background: var(--ui-eggshell, #E7DDC7);
-}
-.row-team, .row-centre {
-  box-sizing: border-box;
-  padding: 10px 14px;
-  border: 1px solid color-mix(in srgb, var(--pb-text) 30%, transparent);
-  border-radius: 6px;
-  background: var(--ui-old-lace, #F8F5E7);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .9), inset 0 -3px 0 rgba(26, 64, 28, .12), 0 3px 7px rgba(26, 64, 28, .24);
-}
-.row-team { display: flex; align-items: center; gap: 14px; min-width: 0; }
-.row-right { display: flex; align-items: stretch; gap: 12px; min-width: 0; }
-.row-right > .row-team { flex: 1 1 0; }
-.row-right > .bevel { align-self: center; flex: none; }
-.row-team.away { flex-direction: row-reverse; text-align: right; }
-.row-logo { box-sizing: border-box; flex: 0 0 128px; width: 128px; height: 128px; object-fit: contain; image-rendering: pixelated; }
-.logo-fallback { display: grid; place-items: center; border: 1px solid var(--pb-line); border-radius: 4px; color: var(--pb-text); background: var(--ui-old-lace, #F8F5E7); font-size: 28px; letter-spacing: .06em; }
-.row-text { display: grid; gap: 6px; min-width: 0; } /* name / coach / race / TV, evenly spaced */
-.row-name { color: var(--pb-text); font-size: 24px; font-weight: 500; line-height: 1.15; overflow-wrap: break-word; }
-.row-meta { color: var(--pb-muted); font-size: 18px; line-height: 1.2; overflow-wrap: break-word; }
-.row-coach { color: var(--pb-text); } /* coach names in the darker green */
-.row-centre { display: grid; justify-items: center; align-content: center; gap: 6px; min-width: 0; }
-.row-phase { color: var(--pb-text); font-size: 18px; letter-spacing: .12em; text-transform: uppercase; white-space: nowrap; }
-.row-score {
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
-  column-gap: .35em;
-  align-items: baseline;
-  justify-self: stretch;
-  color: var(--pb-carmine);
-  font-family: var(--font-display);
-  font-size: 42px;
-  font-weight: 800;
-  line-height: 1;
-  text-shadow: 2px 2px 0 rgba(26, 64, 28, .18);
-  white-space: nowrap;
-}
-.row-score-n:first-child { text-align: right; }
-.row-score-n:last-child { text-align: left; }
-/* Fork rows: no score on the wire - the truthful "vs", centred in the score's style. */
-.row-score.row-score-vs { display: block; justify-self: center; }
-
-/* The Play blade's Black/Red action button (PlayView .bevel + .resume-button sizing). */
+/* The Play blade's Black/Red action button, at a table row's size. */
 .bevel {
-  padding: 12px 26px;
+  padding: 7px 14px;
   border: 2px outset #a83236;
   border-radius: 4px;
   color: #fff;
   background: var(--pb-carmine, #790004);
   box-shadow: 0 2px 6px rgba(0, 0, 0, .35);
   font-family: var(--font-display);
-  font-size: 24px;
+  font-size: 17px;
   font-weight: 800;
   letter-spacing: .04em;
   line-height: 1;
   text-transform: uppercase;
   text-shadow: 2px 2px 0 #000;
-  /* Graduate C lettering (DisplayCaps): the small capitals are finer than Nuffle's, and the 2px shadow closes their
-     counters (an S reads as an 8). They take a 1px shadow; the Nuffle lead letter keeps the button's own. */
+  /* Graduate C lettering (DisplayCaps): the small capitals take a 1px shadow (2px closes their counters). */
   --display-caps-rest-shadow: 1px 1px 0 #000;
+  white-space: nowrap;
   cursor: pointer;
 }
 .bevel:hover:not(:disabled) { filter: brightness(1.25); }
 .bevel:disabled { opacity: .45; cursor: default; filter: none; }
-.spectate-button { font-size: 22px; padding: 10px 22px; white-space: nowrap; }
 
-.list-status {
-  padding: 20px;
-  color: var(--ui-muted);
-  font-size: max(var(--ui-min-primary-text-size, 16px), clamp(13px, 0.95vw, 16px));
-  text-align: center;
+/* ---- short or narrow windows: the page itself scrolls, so the tables take their full height */
+@media (max-width: 1100px), (max-height: 720px) {
+  .sf-lm.lm-page.lm-spectate .lg-scroll { flex: none; max-height: none; overflow: visible; }
+  .spectate-browser { overflow-x: hidden; overflow-y: auto; }
+  .spectate-browser .lg-scroll { flex: none; overflow: visible; }
+  /* the page's own padding is inside its scroller: the heads stick above it, so no row shows over them */
+  .sf-lm.lm-page.lm-spectate { --lg-stick: -18px; }
+  .spectate-browser { --lg-stick: calc(-1 * clamp(14px, 1.2vw, 24px)); }
 }
-
-@keyframes live-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: .35; }
+/* ---- narrow windows and phones: a row becomes two lines (teams and score; then competition, stage and the button), so
+   the names keep their room */
+@media (max-width: 1280px) {
+  .lg-table, .lg-table thead, .lg-table tbody { display: block; }
+  .lg-table thead tr { display: flex; flex-wrap: wrap; gap: 2px 14px; padding: 6px 12px; border-bottom: 1px solid var(--lg-line); background: var(--lg-head); }
+  .lg-table thead { position: sticky; top: var(--lg-stick, 0px); z-index: 1; }
+  .lg-table th { position: static; width: auto !important; padding: 0; border: 0; background: none; }
+  .lg-table th.c-watch { display: none; }
+  .lg-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(96px, auto) minmax(0, 1fr); align-items: center; gap: 6px 8px; padding: 8px 10px; border-bottom: 1px solid var(--lg-line); }
+  .lg-table td { width: auto !important; padding: 0; border: 0; background: none !important; }
+  .lg-row:hover { background: var(--lg-hover); }
+  .lg-row .c-home { order: 1; } .lg-row .c-score { order: 2; } .lg-row .c-away { order: 3; }
+  .lg-row .c-competition { order: 4; } .lg-row .c-stage { order: 5; text-align: center; } .lg-row .c-watch { order: 6; }
+  .lg-table[data-first='false'] .c-stage { grid-column: 1 / 3; text-align: left; }
 }
-
-/* Windows under ~1500px: the away panel shares its column with the Spectate button, so shrink the crest, the centre
-   panel and the team name rather than wrap names letter by letter. */
-@media (max-width: 1500px) {
-  .spectate-button { font-size: 20px; padding: 10px 12px; }
-  .row-logo { flex-basis: 88px; width: 88px; height: 88px; }
-  .row-name { font-size: 20px; }
-  .row-score { font-size: 34px; }
-}
-
 @media (max-width: 640px) {
-  .spectate-browser { padding: 12px; }
-  .browser-filter { order: 2; max-width: none; width: 100%; }
-  .toolbar-spacer { display: none; }
-  .live-indicator { margin-left: auto; }
-  .bevel { font-size: 18px; padding: 10px 18px; }
-  .game-row { grid-template-columns: 1fr; }
-  .row-right { flex-direction: column; }
-  .row-right > .bevel { align-self: stretch; }
-  .row-logo { width: 64px; height: 64px; flex-basis: 64px; }
-  .logo-fallback { font-size: 18px; }
-  .row-team.away { flex-direction: row; text-align: left; }
+  .sf-lm.lm-page.lm-spectate { --lg-stick: -12px; }
+  .spectate-browser { --lg-stick: -12px; padding: 12px; }
+  .lg-search { flex: 1 1 200px; }
+  .lg-pane-head { flex-wrap: wrap; }
+  .lg-name, .lg-sub { white-space: normal; overflow-wrap: anywhere; }
+  /* the competition takes its own line, so the stage and the button never squeeze the team names */
+  .lg-row .c-competition { grid-column: 1 / -1; }
+  .lg-table[data-first] .c-stage { grid-column: 1; text-align: left; }
+  .lg-row .c-watch { grid-column: 2 / -1; }
+}
+/* phones: Home over Away, the score beside them */
+@media (max-width: 520px) {
+  .lg-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .lg-row .c-score { grid-column: 2; grid-row: 1 / 3; }
+  .lg-row .c-home, .lg-row .c-away { grid-column: 1; text-align: left; }
+  .c-away .lg-team { flex-direction: row; }
+  .lg-row .c-watch { grid-column: 2; }
 }
 </style>

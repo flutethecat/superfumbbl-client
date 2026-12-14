@@ -62,6 +62,9 @@
 [data-touch='on'] .tm select,
 [data-touch='on'] .lm-replay button,
 [data-touch='on'] .lm-page button,
+[data-touch='on'] .spectate-browser button,
+[data-touch='on'] [data-testid='live-filter'] button,
+[data-touch='on'] [data-testid='live-filter'] label,
 [data-touch='on'] .modal-backdrop button {
   min-height: var(--touch-target, 48px);
 }

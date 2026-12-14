@@ -621,7 +621,8 @@ export function validateSpectatorCheckpoint(value: SpectatorCheckpoint): void {
     || !(kickoff.kickingSide === null || oneOf(TEAM_SIDES, kickoff.kickingSide))
     || !(kickoff.weatherMageRoll === null || numbers(kickoff.weatherMageRoll))
     || !Array.isArray(kickoff.pendingPrayerEffects)
-    || kickoff.pendingPrayerEffects.some((pending) => !object(pending) || !keys(pending, ['roll', 'team'])
+    || kickoff.pendingPrayerEffects.some((pending) => !object(pending) || !keys(pending, 'selected' in pending ? ['roll', 'team', 'selected'] : ['roll', 'team'])
+      || ('selected' in pending && typeof pending.selected !== 'string')
       || !Number.isInteger(pending.roll) || pending.roll < 1 || pending.roll > 16 || typeof pending.team !== 'string')) fail(23);
   if (kickoff.pendingWinner !== null && (!object(kickoff.pendingWinner) || !keys(kickoff.pendingWinner, ['result', 'roll'])
     || typeof kickoff.pendingWinner.result !== 'string' || !numbers(kickoff.pendingWinner.roll))) fail(24);

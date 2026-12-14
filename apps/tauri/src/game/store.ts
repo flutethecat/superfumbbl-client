@@ -103,7 +103,7 @@ import { captureSppBreakdown, collectSppGainParts, type SppGainOccurrence, type 
 import type { LogTagToken } from './logTags';
 import { logTimestamp } from './logTime';
 
-import { PRAYER_TABLE, prayerForPlayerEventMessage, type PrayerCatalogEntry } from './prayerCatalog';
+import { PRAYER_TABLE, prayerForPlayerEventMessage, prayerSelectedPlayerCopy, type PrayerCatalogEntry } from './prayerCatalog';
 import { applyServerAddPlayer } from './serverAddPlayer';
 import { stopPresentationSounds, playSound, setFastReplaySilent, setSoundsSuppressed, setSoundWeather, onSoundError, resetSoundErrorReports } from './sounds';
 // Owner 10-23: a sound that fails to load/decode lands in the client log (and so in bug reports), not only
@@ -1681,6 +1681,8 @@ const spectatorNoticesRetiredFor = shallowRef<SpectatorPublishedPosition | null>
 function retireSpectatorNotices(): void {
   spectatorNoticesRetiredFor.value = spectatorPublication.position.value;
 }
+/** The published position's "is making a prayer choice" card waits for its own frame's prayer splashes (held in publish, let go by present). */
+const publishedPrayerWaitHeld = ref(false);
 /** Owner 11-04: the touchback waiting notice is hidden while the kick-off ball is still on its way out (holdTouchbackCard). */
 const touchbackCardHeld = ref(false);
 const state = new Proxy(legacyState, {
@@ -1688,6 +1690,7 @@ const state = new Proxy(legacyState, {
     const position = spectatorPublication.position.value;
     if (position) {
       if ((key === 'chargeWaiting' || key === 'touchbackWaiting' || key === 'kickoffWaiting' || key === 'keywordWaiting' || key === 'solidDefenceWaiting' || key === 'swarmingWaiting' || key === 'quickSnapWaiting' || key === 'pickMeUpWaiting' || key === 'pushWaiting' || key === 'reRollWaiting' || key === 'onTheBallWaiting' || key === 'useInducementWaiting') && spectatorNoticesRetiredFor.value === position) return null;
+      if (key === 'prayerChoiceWait' && publishedPrayerWaitHeld.value) return null;
       if (key === 'keywordWaiting' && !offerTransportAlive) return null; // Sol r1: a position drained after the socket closed never re-raises it
       if (key === 'swarmingWaiting' && !offerTransportAlive) return null; // Sol r2 P2-2: likewise
       if (key === 'quickSnapWaiting' && !offerTransportAlive) return null; // owner 11-01: likewise
@@ -2071,7 +2074,8 @@ const WEATHER_CHANGE_CINE_MS = 2800;
 const COIN_CINE_MS = 6200;
 const PRAYER_CINE_MS = 2600; // owner ruling 08-17: one FIFO'd banner per rolled prayer
 let prayerAnnounceSeq = 0;
-type PendingPrayerEffect = { entry: PrayerCatalogEntry; team: string };
+/** `selected` = the player whose selection splash was already queued (Intensive Training). */
+type PendingPrayerEffect = { entry: PrayerCatalogEntry; team: string; selected?: string };
 const pendingPrayerEffects: PendingPrayerEffect[] = [];
 const RIOTOUS_CINE_MS = 4200; // mirrors the SpectateView auto-hide window (masterChef family)
 const KNOWN_ANIMATION_TYPES = KNOWN_PROJECTILE_ANIMATION_TYPES;
@@ -3710,6 +3714,10 @@ function swarmingSplashState(splash: SwarmingSplash): NonNullable<typeof state.s
 }
 /** Sol r1 P2-4: the release of the published review route's on-screen Swarming hold (dismissShownCine resolves it). */
 let publishedCineRelease: (() => void) | null = null;
+/** A #67 FIFO card was dropped without its turn: whatever waited behind it goes on. */
+function wakePregameAfterFifoDrop(): void {
+  if (pregameCineQueue.length || pregameDrainedCallbacks.length || pendingPregameWait !== null) scheduleGameTimeout(pumpPregameCine, 0);
+}
 /** Sol r1 P2-3: retire the displayed and every queued Swarming splash (#67 FIFO) - catch-up entry,
  *  catch-up cleanup, resets, seeks, socket close. The occurrence keys stay spent, so nothing re-fires afterwards. */
 function clearSwarmingSplash(): void {
@@ -3721,6 +3729,7 @@ function clearSwarmingSplash(): void {
   if (presentation.presenting?.kind === 'cine' && presentation.presenting.id.startsWith('swarming:')) presentation.presenting.release();
   publishedCineRelease?.(); // the published hold fails open too: nothing waits on a splash that is gone
   state.swarmingSplash = null;
+  wakePregameAfterFifoDrop();
 }
 function surfaceSwarmingSplash(reports: readonly Record<string, unknown>[], g: GameJson | null, occurrence: string | null): void {
   for (const splash of freshSwarmingSplashes(reports, g, occurrence)) {
@@ -4085,7 +4094,10 @@ type PregameCineStep = {
   clear?: () => void;
   holdMs: number;
   kind?: 'fan' | 'weather' | 'coin' | 'kickoff' | 'prayer';
+  order: number;
 };
+/** One order over both splash queues (this one and the kick-off cards on the #67 FIFO): received first, shown first. */
+let splashOrder = 0;
 const pregameCineQueue: PregameCineStep[] = [];
 let pregameCineBusyUntil = 0;
 let pregameCineTimer: ReturnType<typeof setTimeout> | null = null;
@@ -4100,12 +4112,30 @@ function isDismissibleCineShowing() {
   return !!(state.coinToss || state.weatherCine || state.fanFactorCine || state.kickoffCine || state.swarmingSplash || blockingSplashCine.value);
 }
 
+/** A #67 FIFO card that comes before this queue's next step (or the queue's drained work): on screen, waiting for this
+ *  queue, or still behind other FIFO work. Its own end (finish) pumps this queue again. */
+function fifoCardComesFirst(): boolean {
+  if (presentation.presenting?.kind === 'cine') return true;
+  const next = pregameCineQueue[0]?.order ?? Number.POSITIVE_INFINITY;
+  return [...inFlightFifoCines.keys()].some((ev) => ev.order < next)
+    || presentation.queue.some((ev) => ev.kind === 'cine' && ev.order < next);
+}
+/** Show the card that was waiting for the steps before it: they are done. */
+function releaseWaitingFifoCard(): void {
+  const entry = pregameDrainedCallbacks.find((e) => e.order != null && e.order < (pregameCineQueue[0]?.order ?? Number.POSITIVE_INFINITY));
+  if (!entry) return;
+  pregameDrainedCallbacks = pregameDrainedCallbacks.filter((e) => e !== entry);
+  cancelGameTimeout(entry.cap);
+  entry.run();
+}
+
 function pumpPregameCine() {
   armPregameWaitWatchdog(); // #170/PW-2: progress observed — restart the quiescence watchdog (no-op if nothing held)
   if (pregameCineTimer) return; // already waiting to fire the next step
   // Click-to-dismiss: fire the next only when the previous has been dismissed (dismissCine); never schedule an auto-advance.
   if (settings.clickDismissCinematics) {
     if (isQueuedCineShowing()) return;
+    if (fifoCardComesFirst()) { releaseWaitingFifoCard(); return; }
     const step = pregameCineQueue.shift();
     if (step?.kind === 'prayer') {
       step.fire();
@@ -4128,6 +4158,7 @@ function pumpPregameCine() {
     pregameCineTimer = scheduleGameTimeout(() => { pregameCineTimer = null; pumpPregameCine(); }, wait + presentationMs(PREGAME_CINE_GAP_MS));
     return;
   }
+  if (fifoCardComesFirst()) { releaseWaitingFifoCard(); return; }
   const step = pregameCineQueue.shift();
   if (!step) { flushPendingPregameWait(); runPregameDrainedCallbacks(); return; } // #170 + Slice 2: queue drained → release held wait + FIFO cine
   step.fire();
@@ -4173,7 +4204,8 @@ function armPregameWaitWatchdog(): void {
   }, PREGAME_WAIT_WATCHDOG_MS);
 }
 function pregameCineBusy(): boolean {
-  return pregameCineQueue.length > 0 || isQueuedCineShowing() || pregameCineBusyUntil > Date.now();
+  return pregameCineQueue.length > 0 || isQueuedCineShowing() || pregameCineBusyUntil > Date.now()
+    || presentation.presenting?.kind === 'cine' || inFlightFifoCines.size > 0 || presentation.queue.some((ev) => ev.kind === 'cine');
 }
 function flushPendingPregameWait(): void {
   if (pendingPregameWaitWatchdog) { cancelGameTimeout(pendingPregameWaitWatchdog); pendingPregameWaitWatchdog = null; }
@@ -4188,12 +4220,13 @@ function flushPendingPregameWait(): void {
  *  queues by shared membership. Fires immediately if not busy; else queued behind the pump's drain hook WITH a
  *  fail-open cap (Meero SR-248 🟡) so a STUCK pregame cine can never freeze the card — wedge-immunity lives HERE and
  *  is inherited by every caller, not re-derived per call. `once` guards the drain-vs-cap double-fire. */
-let pregameDrainedCallbacks: { run: () => void; cap: ReturnType<typeof setTimeout>; onCancel?: () => void }[] = [];
+/** `order` = a #67 FIFO card waiting for the steps received before it. */
+let pregameDrainedCallbacks: { order?: number; run: (capped?: boolean) => void; cap: ReturnType<typeof setTimeout>; onCancel?: () => void }[] = [];
 /** Sol r2 P2-1: every #67 FIFO cine taken off the queue and not yet completed (waiting on the pregame drain, or on screen),
  *  with its idempotent `finish` (clears its field, frees the slot, resolves its promise). */
-const inFlightFifoCines = new Map<{ label: string }, () => void>();
+const inFlightFifoCines = new Map<{ label: string; order: number }, () => void>();
 /** Cancel one in-flight FIFO cine: drop its pending pregame-drain callback and cap, then finish it (never shown later). */
-function cancelInFlightFifoCine(ev: { label: string }): void {
+function cancelInFlightFifoCine(ev: { label: string; order: number }): void {
   const finish = inFlightFifoCines.get(ev);
   if (!finish) return;
   pregameDrainedCallbacks = pregameDrainedCallbacks.filter((entry) => {
@@ -4203,19 +4236,23 @@ function cancelInFlightFifoCine(ev: { label: string }): void {
   });
   finish();
 }
-function onPregameDrained(cb: () => void, capMs: number, onCancel?: () => void): void {
-  if (!pregameCineBusy()) { cb(); return; }
+function onPregameDrained(cb: (capped: boolean) => void, capMs: number, onCancel?: () => void, order?: number): void {
+  // A card waits only for what came before it; everything else waits for all of it.
+  const free = order != null && presentation.presenting?.kind !== 'cine'
+    ? !isQueuedCineShowing() && pregameCineBusyUntil <= Date.now() && !((pregameCineQueue[0]?.order ?? Number.POSITIVE_INFINITY) < order)
+    : !pregameCineBusy();
+  if (free) { cb(false); return; }
   let fired = false;
-  const once = () => { if (fired) return; fired = true; cb(); };
+  const once = (capped = false) => { if (fired) return; fired = true; cb(capped); };
   const cap = scheduleGameTimeout(() => {
     log('system', `⚠ Slice2 pregame-drain cap (${capMs}ms) fired — releasing the FIFO cine gate`);
     pregameDrainedCallbacks = pregameDrainedCallbacks.filter((e) => e.run !== once);
-    once();
+    once(true);
   }, capMs);
   // Owner/Kallus item-583: a teardown (clearPregameCine) RESOLVES a still-pending gate via `onCancel` instead of
   // silent-drop — the caller passes its idempotent `finish` so the awaiting presentEvent Promise resolves (no
   // orphan, cap honoured) WITHOUT firing `cb`/arm (no stale card shown into a fresh game).
-  pregameDrainedCallbacks.push({ run: once, cap, onCancel });
+  pregameDrainedCallbacks.push({ order, run: once, cap, onCancel });
 }
 function runPregameDrainedCallbacks(): void {
   if (!pregameDrainedCallbacks.length || pregameCineBusy()) return; // still busy → wait for the next drain
@@ -4255,7 +4292,7 @@ function dismissShownCine() {
 }
 
 function enqueuePregameCine(fire: () => void, holdMs: number, kind?: PregameCineStep['kind'], clear?: () => void) {
-  pregameCineQueue.push({ fire, clear, holdMs, kind });
+  pregameCineQueue.push({ fire, clear, holdMs, kind, order: ++splashOrder });
   pumpPregameCine();
 }
 
@@ -4276,7 +4313,7 @@ function enqueuePriorityCoinReveal(fire: () => void, holdMs: number): void {
     if (pregameCineTimer) { cancelGameTimeout(pregameCineTimer); pregameCineTimer = null; }
     pregameCineBusyUntil = 0;
   }
-  pregameCineQueue.unshift({ fire, holdMs, kind: 'coin' });
+  pregameCineQueue.unshift({ fire, holdMs, kind: 'coin', order: 0 });
   pumpPregameCine();
 }
 
@@ -4329,6 +4366,7 @@ function collapseStalePregameCine() {
     // releases the queued kickoff splash (auto mode: the pump's own timer is already armed → re-pump no-ops).
     pregameCineQueue.push({
       kind: 'coin',
+      order: queuedCoin.order,
       holdMs: presentationMs(COIN_COMPRESSED_MS),
       fire: () => {
         queuedCoin.fire();
@@ -4355,7 +4393,8 @@ function collapseStalePregameCine() {
   // Restart the pump NOW: drop the stale busy window + inter-cine gap so the kept steps (compressed coin →
   // kickoff splash) fire immediately; an emptied queue drains → flushPendingPregameWait() inside the pump.
   if (pregameCineTimer) { cancelGameTimeout(pregameCineTimer); pregameCineTimer = null; }
-  pregameCineBusyUntil = 0;
+  // A coin kept on screen keeps it for its flash (click-to-dismiss: the pump already waits for the coin itself).
+  pregameCineBusyUntil = state.coinToss && !settings.clickDismissCinematics ? Date.now() + presentationMs(COIN_COMPRESSED_MS) : 0;
   pumpPregameCine();
 }
 
@@ -4378,6 +4417,7 @@ function clearPregameCine() {
   state.swarmingSplash = null;
   state.prayerAnnounce = null;
   pendingPrayerEffects.length = 0;
+  for (const finish of [...inFlightFifoCines.values()]) finish(); // its card is gone from the screen: never left holding the queues
 }
 
 /** #174: the kickoff victim-splash computed by `detectPregameCinematics` but NOT yet surfaced — it must wait for
@@ -4425,7 +4465,10 @@ function flushPendingMasterChef(): void {
 }
 
 const prayerDialogDrainArms = new Set<string>();
-
+/** The live prayer choice a catch-up (join / reconnect) landed on: it mounts directly, with no selection splash. */
+let prayerChoiceCaughtUp: string | null = null;
+/** The live prayer choice whose wait behind the splashes ran out its cap: it opens whatever is still queued (fail open). */
+let prayerChoiceOverdue: string | null = null;
 
 
 /**
@@ -4436,8 +4479,10 @@ function syncInteractivePrayerPresentation(): boolean {
   const g = game.value;
   if (!g) { state.prayerChoiceWait = null; return false; }
   const prayer = interactivePrayerDialog(g);
+  if (!prayer) prayerChoiceOverdue = null; // that choice is over
   if (!prayer || playback.catchingUp) {
     state.prayerChoiceWait = null;
+    prayerChoiceCaughtUp = prayer ? prayer.instanceKey : null;
     return !!prayer && playback.catchingUp;
   }
   // A reconnect can land directly on a live prayer dialog after historical rolls were intentionally collapsed.
@@ -4445,6 +4490,7 @@ function syncInteractivePrayerPresentation(): boolean {
   const liveEntry = prayer.entry;
   if (liveEntry && !pendingPrayerEffects.some((pending) => pending.entry.roll === liveEntry.roll)) {
     pendingPrayerEffects.push({ entry: liveEntry, team: prayer.team });
+    prayerChoiceCaughtUp = prayer.instanceKey; // its roll was never shown here: a reconnect or a join, so the choice mounts directly
   }
   const myTeamId = (myPlayTeam(g) as { teamId?: string } | undefined)?.teamId ?? '';
   const mine = play.active && myTeamId === prayer.ownerTeamId;
@@ -4452,13 +4498,25 @@ function syncInteractivePrayerPresentation(): boolean {
     ? humanReRollSurface()
     : true;
   if (!hasInteractiveSurface) return false;
-  if (pregameCineBusy()) {
+  // Owner 12-14: the Prayers splash names the player picked for Intensive Training before the skill picker. Queued here,
+  // ahead of the busy check, so the picker (or the other coach's wait card) follows it through the same barrier.
+  if (prayer.kind === 'skill' && liveEntry && prayerChoiceCaughtUp !== prayer.instanceKey) {
+    const selected = String((g.dialogParameter as { playerId?: string } | null)?.playerId ?? '');
+    const pending = pendingPrayerEffects.find((candidate) => candidate.entry.roll === liveEntry.roll);
+    if (selected && pending && pending.selected !== selected) {
+      pending.selected = selected;
+      const copy = prayerSelectedPlayerCopy(liveEntry.name, playerName(g, selected), true);
+      enqueuePrayerAnnouncement(liveEntry, pending.team, copy.text, copy.lines, selected);
+    }
+  }
+  if (pregameCineBusy() && prayerChoiceOverdue !== prayer.instanceKey) {
     state.prayerChoiceWait = null;
     if (prayer.kind === 'skill' && state.selectSkill?.instanceKey === prayer.instanceKey) state.selectSkill = null;
     if (!prayerDialogDrainArms.has(prayer.instanceKey)) {
       prayerDialogDrainArms.add(prayer.instanceKey);
-      onPregameDrained(() => {
+      onPregameDrained((capped) => {
         prayerDialogDrainArms.delete(prayer.instanceKey);
+        if (capped) prayerChoiceOverdue = prayer.instanceKey;
         const current = game.value ? interactivePrayerDialog(game.value) : null;
         if (!current || current.instanceKey !== prayer.instanceKey) return;
         syncInteractivePrayerPresentation();
@@ -4519,7 +4577,7 @@ function detectPregameCinematics(reports: Record<string, unknown>[], g: GameJson
   // owner ruling 08-17 (audit P2): Prayers to Nuffle — captured from ReportPrayerRoll (`roll` 1-16 + `teamName`, both wire-sent), announced below via the shared pregame-cine FIFO. Array: multiple prayers can roll in one frame, each announces separately, in roll order.
   const prayerRolls: { roll: number; team: string }[] = [];
   const prayerPlayerEvents = new Map<PrayerCatalogEntry, { playerId: string; message: string }[]>();
-  const prayerWasted: string[] = [];
+  const prayerWasted: { name: string; playerId: string }[] = [];
   const throwAtPlayers: { playerId: string; roll: number; successful: boolean }[] = [];
   // #140 (owner concede item): defected players — captured from ReportDefectingPlayers, surfaced below.
   // #141 (owner ball-flight item): punt/swoop direction — captured from Report{Punt,Swoop}Direction, surfaced below.
@@ -4621,7 +4679,7 @@ function detectPregameCinematics(reports: Record<string, unknown>[], g: GameJson
       }
     } else if (id === 'prayerWasted') {
       const name = String(report.prayer ?? report.name ?? '').trim();
-      if (name) prayerWasted.push(name);
+      if (name) prayerWasted.push({ name, playerId: String(report.playerId ?? '') });
     } else if (id === 'throwAtPlayer') {
       const playerId = String(report.playerId ?? '');
       const roll = Number(report.roll);
@@ -4835,12 +4893,16 @@ function detectPregameCinematics(reports: Record<string, unknown>[], g: GameJson
         entry.roll === 16 && events.length === 1 ? events[0]!.playerId : undefined,
       );
     }
-    for (const wastedName of prayerWasted) {
-      const entry = PRAYER_TABLE.find((candidate) => normKey(candidate.name) === normKey(wastedName));
+    for (const wasted of prayerWasted) {
+      const entry = PRAYER_TABLE.find((candidate) => normKey(candidate.name) === normKey(wasted.name));
       if (!entry) continue;
       const pendingIndex = pendingPrayerEffects.findIndex((pending) => pending.entry.roll === entry.roll);
       const pending = pendingIndex >= 0 ? pendingPrayerEffects.splice(pendingIndex, 1)[0] : null;
-      if (pending) enqueuePrayerAnnouncement(entry, pending.team, `${entry.name} is wasted`, ['No eligible recipient was available.']);
+      if (!pending) continue;
+      if (wasted.playerId) { // owner 12-14: the server picked a player who has no skill to learn - name him and say so
+        const copy = prayerSelectedPlayerCopy(entry.name, playerName(g, wasted.playerId), false);
+        enqueuePrayerAnnouncement(entry, pending.team, copy.text, copy.lines, wasted.playerId);
+      } else enqueuePrayerAnnouncement(entry, pending.team, `${entry.name} is wasted`, ['No eligible recipient was available.']);
     }
     for (const result of throwAtPlayers) {
       noteRockThrowResolving(); // owner 10-04: the turn splash waits for this rock
@@ -6988,7 +7050,12 @@ async function pauseSpectatorView(): Promise<void> {
           noteInterceptionTagFrame(position.model,
             stepped ? (event.command.reportList as { reports?: Record<string, unknown>[] } | undefined)?.reports ?? [] : [],
             !stepped, stepped ? (event.command as { animation?: unknown }).animation ?? null : null);
-        }
+          // The "is making a prayer choice" card waits for its own frame's prayer splashes. Held here, before Vue draws the
+          // position: present() runs a microtask later, shows the splashes and lets the card go.
+          publishedPrayerWaitHeld.value = stepped && kickoffWeatherPresentation(previous!.durableProjection.kickoffWeather,
+            (event.command.reportList as { reports?: Record<string, unknown>[] } | undefined)?.reports ?? [], position.model, previous!.model)
+            .pregame.some((cue) => cue.kind === 'prayer');
+        } else if (snap) publishedPrayerWaitHeld.value = false;
       }
       spectatorPublication.publish(position, snap);
       // Beefee 10-26 (g1956976, "No ball marker shown on Quick Snap event"): a played kickoffScatter reveals its landing
@@ -7269,6 +7336,7 @@ async function pauseSpectatorView(): Promise<void> {
             seq: (state.prayerAnnounce?.seq ?? 0) + 1 }; },
           () => { state.prayerAnnounce = null; }, PREGAME_CINE_GAP_MS)) return;
       }
+      publishedPrayerWaitHeld.value = false;
       for (const cue of pregameByKind('rockMiss')) {
         const rock = cue as Extract<PregamePresentationCue, { kind: 'rockMiss' }>;
         if (signal.aborted) return;
@@ -8280,7 +8348,7 @@ type PresentationEvent =
   // (the kickoff event splash, and a Weather-Change follow-on dice child). `show`/`clear` are the state setters
   // captured at enqueue; `dwellMs` is the auto-mode hold (click-dismiss releases via dismissCine). It fires only
   // after any non-migrated compressed pregame cine (g821 coin/weather) has drained. Presentation-only; sets no model.
-  | { kind: 'cine'; label: string; show: () => void; clear: () => void; dwellMs: number };
+  | { kind: 'cine'; label: string; order: number; show: () => void; clear: () => void; dwellMs: number };
 
 /** #174: WHAT SURVIVES a flush that runs (total-by-construction — a new kind fails to compile unclassified; catches OMISSION only, a wrong class still compiles). ⚠ SR-115 RULED split: this map = DISPOSITION; the `kind === 'step'` literal in flushStalePresentation = TRIGGER. Do NOT "finish the job" by making the trigger read this map — that one edit changes behaviour (beats alone would start triggering flushes) and no defect requires it. */
 const FLUSH_DISPOSITION: Record<PresentationEvent['kind'], 'discard' | 'preserve'> = {
@@ -8613,6 +8681,9 @@ function presentEvent(ev: PresentationEvent): Promise<void> {
         try { ev.clear(); } catch (e) { log('system', `#67 cine clear failed: ${String(e)}`); }
         presentation.presenting = null;
         resolve();
+        // Prayers queued, or a choice held, behind this card: nothing else tells the pregame pump that the card is gone
+        // (Cheering Fans -> Intensive Training). Scheduled, so a teardown that finishes the card drops it.
+        wakePregameAfterFifoDrop();
       };
       const arm = () => {
         if (armed || done) return; armed = true;
@@ -8628,7 +8699,7 @@ function presentEvent(ev: PresentationEvent): Promise<void> {
       // fresh game while we wait un-armed RESOLVES this Promise (no orphan) without showing a stale card.
       // Sol r2 P2-1: the handle lives from dequeue (here, possibly still waiting on the pregame drain) to completion.
       inFlightFifoCines.set(ev, finish);
-      onPregameDrained(arm, kickoffCinePregameCapMs(), finish);
+      onPregameDrained(arm, kickoffCinePregameCapMs(), finish, ev.order);
     });
   }
   if (ev.kind === 'beat') {
@@ -8972,9 +9043,11 @@ function resolveKickGateBeforeFirstStep(): void {
   if (p && (p.kind === 'cine' || (p.kind === 'kickDescend' && p.requeue?.kind === 'kickArc'))) {
     p.release(); // release() nulls presentation.presenting + resolves the awaiting presentEvent promise
   }
+  for (const ev of [...inFlightFifoCines.keys()]) cancelInFlightFifoCine(ev); // a card still waiting for its turn is over too
   if (presentation.queue.some((e) => e.kind === 'kickArc' || e.kind === 'cine')) {
     for (const e of presentation.queue) if (e.kind === 'cine') { try { e.clear(); } catch (err) { log('system', `U8 cine resolve: ${String(err)}`); } }
     presentation.queue = presentation.queue.filter((e) => e.kind !== 'kickArc' && e.kind !== 'cine');
+    wakePregameAfterFifoDrop();
   }
   if (barrierResolved && (state.kickDescend || state.kickAim)) clearAuthoritativeKickPresentation(false);
 }
@@ -9348,7 +9421,7 @@ function enqueueFifoCine(label: string, show: () => void, clear: () => void, dwe
     show = () => { try { showCard(); } finally { markKickoffCardShown(fifoKickoffCards, token); } };
     clear = () => { try { clearCard(); } finally { finishKickoffCard(fifoKickoffCards, token); } };
   }
-  presentation.queue.push({ kind: 'cine', label, show, clear, dwellMs });
+  presentation.queue.push({ kind: 'cine', label, order: ++splashOrder, show, clear, dwellMs });
   void pumpPresentation();
 }
 
@@ -9679,6 +9752,7 @@ function resetPresentation(): void {
     presentation.presenting = null;
   }
   presentation.running = false;
+  wakePregameAfterFifoDrop();
   plannerQueueWake(); // decision 7: a reset emptied the queue
   retirePresentationActivation(); // teardown = the terminal activation retirement (also drops the retire latch)
   presentation.recvActivation = null;
@@ -15879,7 +15953,7 @@ function resetPlayback() {
   state.prayerAnnounce = null; // owner 08-17 (audit P2): no stale prayer announcement across games / reconnects
   prayerAnnounceSeq = 0;
   state.prayerChoiceWait = null;
-  prayerDialogDrainArms.clear();
+  prayerDialogDrainArms.clear(); prayerChoiceCaughtUp = null; prayerChoiceOverdue = null;
   latestDwarfenWisdomRoll = null;
   state.defectors = null; // #140: no stale defector list across games / reconnects
   state.endGameStats = null; // #169: no stale end-of-match results across games / reconnects
@@ -15971,7 +16045,7 @@ function clearCinematics(hardGameBoundary = false) {
   state.prayerAnnounce = null; // owner 08-17 (audit P2): flush the prayer announcement on a game change
   prayerAnnounceSeq = 0;
   state.prayerChoiceWait = null;
-  prayerDialogDrainArms.clear();
+  prayerDialogDrainArms.clear(); prayerChoiceCaughtUp = null; prayerChoiceOverdue = null;
   state.defectors = null; // #140: flush the defector list on a game change
   state.endGameStats = null; // #169: flush the end-of-match results on a game change
   state.ballDirection = null; // #141: flush the punt/swoop direction on a game change
@@ -16095,6 +16169,7 @@ function cancelSpectatorPresentation(): void {
   stopPresentationSounds();
   spectatorRendererCancellation?.cancel();
   clearSpectatorTransientState();
+  publishedPrayerWaitHeld.value = false;
   settleInterceptionTagOnCancel(); // review 11-12: a cancelled flight never leaves a callback that reveals it later
 }
 /** Internal seam for verifying timer ownership before Pause activation. */
@@ -20231,6 +20306,7 @@ export function installSelectSkillTestHarness(
   const priorPosition = state.selectPosition;
   const priorPositionKey = selectPositionHandledInstanceKey;
 
+  pendingPrayerEffects.length = 0; // an earlier harness's unresolved prayer is not this one's
   selectSkillHandledInstanceKey = null;
   state.selectSkill = null;
   selectPositionHandledInstanceKey = null;
@@ -20384,6 +20460,8 @@ export function installPrayerPresentationTestHarness(
   cineShowing(): boolean;
   setCatchingUp(on: boolean): void;
   settleCatchup(): void;
+  /** The first step of the drive arrives: whatever is left of the kick-off is resolved. */
+  firstStep(): void;
   dispose(): void;
 } {
   const priorGame = game.value;
@@ -20409,7 +20487,7 @@ export function installPrayerPresentationTestHarness(
   state.selectSkill = null;
   state.playerPick = null;
   state.rockThrow = null;
-  prayerDialogDrainArms.clear();
+  prayerDialogDrainArms.clear(); prayerChoiceCaughtUp = null; prayerChoiceOverdue = null; coinRevealShown = false;
   game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
   game.value.turnMode = 'regular';
   play.active = seat !== 'spectator';
@@ -20433,6 +20511,7 @@ export function installPrayerPresentationTestHarness(
     if (prayer?.kind === 'player' && play.active) drivePregameStep();
   };
   return {
+    firstStep: resolveKickGateBeforeFirstStep,
     apply(reports, dialog, commandNr) {
       applyFrame({
         receivedAt: Date.now(),
@@ -20458,7 +20537,7 @@ export function installPrayerPresentationTestHarness(
       clearPregameCine();
       pregameHandled.clear();
       for (const key of priorHandled) pregameHandled.add(key);
-      prayerDialogDrainArms.clear();
+      prayerDialogDrainArms.clear(); prayerChoiceCaughtUp = null; prayerChoiceOverdue = null;
       state.prayerAnnounce = priorAnnouncement;
       prayerAnnounceSeq = priorAnnouncementSeq;
       state.prayerChoiceWait = priorWait;
@@ -31558,6 +31637,7 @@ function handleGameShutdown(code: number) {
   // Review round 3: retire the interceptor tag BEFORE the throw cues go (a cleared cue must not reveal a pending one):
   // a pending tag (and its flight cap) is discarded, a shown one released through its read floor.
   setInterceptionTag(retireInterceptionTag(interceptionTagRef.value, Date.now()));
+  clearPregameCine(); // first, so the card that clearCinematics ends wakes nothing queued behind it
   clearCinematics(); // B12/D1/D5: drop the previous game's queued splashes/animations/assets
   log('system', `match shut down by server: ${reason}`);
 }

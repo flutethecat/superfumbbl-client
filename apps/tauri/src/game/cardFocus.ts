@@ -335,7 +335,10 @@ export function handlePadFocusEvent(event: PadEvent): boolean {
     if (pitch) return false;
     const items = focusableControls(scope.el);
     const next = nextControl(items, ensureFocus(scope), dir);
-    if (next) { scope.focused = next; scope.keyboard = false; }
+    if (next) {
+      scope.focused = next; scope.keyboard = false;
+      if (scope.options.scroll) next.scrollIntoView?.({ block: 'nearest' }); // a long list follows the focus
+    }
     refreshPadFocus();
     return true;
   };

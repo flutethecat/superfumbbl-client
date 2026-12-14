@@ -4,13 +4,15 @@ import { projectKickScatterPreview, type KickScatterPreview } from './kickElecti
 import { kickoffArcNeedsDecisionDwell } from './kickoffArcDwell';
 import { kickoffBannerPalette, kickoffOutcome, type KickoffBannerPalette, type KickoffOutcome } from './kickoffMiniPhases';
 import { playerName } from './reportFormatter';
-import { PRAYER_TABLE, prayerForPlayerEventMessage } from './prayerCatalog';
+import { PRAYER_TABLE, prayerForPlayerEventMessage, prayerSelectedPlayerCopy } from './prayerCatalog';
+import { isIntensiveTrainingMode } from './passiveSpectatorProjection';
 
 export interface KickoffWeatherContext {
   kickingSide: TeamSide | null;
   pendingWinner: { result: string; roll: number[] } | null;
   weatherMageRoll: number[] | null;
-  pendingPrayerEffects: { roll: number; team: string }[];
+  /** `selected` = the player whose selection splash was already shown (Intensive Training). */
+  pendingPrayerEffects: { roll: number; team: string; selected?: string }[];
 }
 
 export const createKickoffWeatherContext = (
@@ -80,7 +82,7 @@ export function kickoffWeatherPresentation(
   const pregame: PregamePresentationCue[] = [];
   const prayerRolls: { roll: number; team: string }[] = [];
   const playerEvents: { playerId: string; message: string }[] = [];
-  const prayerWasted: string[] = [];
+  const prayerWasted: { name: string; playerId: string }[] = [];
   const throwAtPlayers: { playerId: string; roll: number; successful: boolean }[] = [];
 
   for (const report of reports) {
@@ -144,7 +146,7 @@ export function kickoffWeatherPresentation(
       if (playerId && message) playerEvents.push({ playerId, message });
     } else if (id === 'prayerWasted') {
       const name = String(report.prayer ?? report.name ?? '').trim();
-      if (name) prayerWasted.push(name);
+      if (name) prayerWasted.push({ name, playerId: String(report.playerId ?? '') });
     } else if (id === 'throwAtPlayer') {
       const playerId = String(report.playerId ?? '');
       const roll = Number(report.roll);
@@ -178,13 +180,28 @@ export function kickoffWeatherPresentation(
       ...(entry.roll === 16 ? { playerId: event.playerId } : {}) });
   }
   for (const wasted of prayerWasted) {
-    const entry = PRAYER_TABLE.find((candidate) => normalized(candidate.name) === normalized(wasted));
+    const entry = PRAYER_TABLE.find((candidate) => normalized(candidate.name) === normalized(wasted.name));
     if (!entry) continue;
     const pendingIndex = context.pendingPrayerEffects.findIndex((pending) => pending.roll === entry.roll);
     if (pendingIndex < 0) continue;
     const pending = context.pendingPrayerEffects.splice(pendingIndex, 1)[0]!;
     pregame.push({ kind: 'prayer', roll: entry.roll, name: entry.name, icon: entry.icon, team: pending.team,
-      text: `${entry.name} is wasted`, lines: ['No eligible recipient was available.'] });
+      ...(wasted.playerId
+        ? { ...prayerSelectedPlayerCopy(entry.name, playerName(game, wasted.playerId), false), playerId: wasted.playerId }
+        : { text: `${entry.name} is wasted`, lines: ['No eligible recipient was available.'] }) });
+  }
+  // Owner 12-14: the player the server picked for Intensive Training, named before the skill choice. After the resolved and wasted
+  // prayers above, so a second Intensive Training in the same frame names its own player (as the live store does).
+  const choice = game.dialogParameter as { dialogId?: string; playerId?: string; skillChoiceMode?: string } | null | undefined;
+  if (choice?.dialogId === 'selectSkill' && choice.playerId && isIntensiveTrainingMode(choice.skillChoiceMode)) {
+    const pending = context.pendingPrayerEffects.find((candidate) => candidate.roll === 16);
+    const entry = PRAYER_TABLE[15];
+    const playerId = String(choice.playerId);
+    if (pending && entry && pending.selected !== playerId) {
+      pending.selected = playerId;
+      pregame.push({ kind: 'prayer', roll: entry.roll, name: entry.name, icon: entry.icon, team: pending.team,
+        ...prayerSelectedPlayerCopy(entry.name, playerName(game, playerId), true), playerId });
+    }
   }
   for (const result of throwAtPlayers) {
     const entry = PRAYER_TABLE[13]!;

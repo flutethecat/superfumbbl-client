@@ -33,6 +33,8 @@ export const POSITION_TYPE_BY_NAME: Record<string, RingType> = {
   berserker: 'blitzer',
   bilerotvomitflesh: 'star',
   blitzra: 'blitzer',
+  // Owner 12-14 (JLeav bug report g1973236): the Black Orc team ringed all purple.
+  blackorc: 'blocker',
   bloater: 'blocker',
   // owner 09-07: Khorne (fork roster_khorne.xml) — Bloodseeker = blocker, Bloodspawn = big guy, Khorngor = blitzer,
   // Bloodborn Marauder = lineman
@@ -71,6 +73,7 @@ export const POSITION_TYPE_BY_NAME: Record<string, RingType> = {
   ghoul: 'catcher',
   glorielsummerbloom: 'star',
   goblin: 'lineman',
+  goblinbruiser: 'lineman', // owner 12-14: Black Orc team
   // Owner 2026-12-04: Night Goblins (FUMBBL roster 10440) - Squig Herder purple, Squig Wrangler (Ball & Chain) gold,
   // Squig Hopper red (blitzer), Cave Squig green (blocker), Night Goblin Lineman grey.
   squigherder: 'special',
@@ -220,6 +223,19 @@ export const RING_TYPE_COLORS: Record<RingType, number> = {
   star: 0xf5c518, // gold
   ballchain: 0xf5c518, // gold, like a star's ring, but NOT a star (no star silhouette): owner 12-04 Squig Wrangler
 };
+
+/** Owner 12-14: the role words the server sends on a roster position (`keywords`, e.g. ['Blocker', 'Orc']), strongest
+ *  first. Race words and 'Special' name no role. A Runner rings as a catcher, as in the name heuristic. */
+const RING_TYPE_BY_KEYWORD: readonly (readonly [string, RingType])[] = [
+  ['bigguy', 'bigguy'], ['blitzer', 'blitzer'], ['thrower', 'thrower'], ['blocker', 'blocker'],
+  ['catcher', 'catcher'], ['runner', 'catcher'], ['lineman', 'lineman'],
+];
+
+/** Ring type from the server's position keywords, for a position no name rule knows (null when none names a role). */
+export function ringTypeForKeywords(keywords: readonly unknown[] | null | undefined): RingType | null {
+  const words = new Set((keywords ?? []).map((word) => normalizePositionName(String(word))));
+  return RING_TYPE_BY_KEYWORD.find(([word]) => words.has(word))?.[1] ?? null;
+}
 
 /** Look up an owner-curated ring type by position name (null if not listed). */
 export function ringTypeForName(name: string | undefined): RingType | null {

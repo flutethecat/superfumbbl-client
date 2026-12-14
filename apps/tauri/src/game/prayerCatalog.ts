@@ -61,3 +61,11 @@ export function prayerForPlayerEventMessage(value: unknown): PrayerCatalogEntry 
   const message = String(value ?? '').trim();
   return PRAYER_TABLE.find((entry) => entry.playerEventMessage === message) ?? null;
 }
+
+/** Owner 12-14 (Fesz bug report g1973719): the Prayers splash names the player the server picked for a prayer that gives
+ *  ONE player a new skill (Intensive Training), before the skill picker; and says when that player cannot learn one, in
+ *  which case the server wastes the prayer (IntensiveTrainingHandler: no eligible Primary skill for his position). */
+export function prayerSelectedPlayerCopy(entryName: string, name: string, valid: boolean): { text: string; lines: string[] } {
+  return { text: $t('hud.prayers.selectedPlayer.selected', { name, prayer: entryName }),
+    lines: [$t(valid ? 'hud.prayers.selectedPlayer.next' : 'hud.prayers.selectedPlayer.notValid')] };
+}

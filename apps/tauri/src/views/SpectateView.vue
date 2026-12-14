@@ -99,7 +99,7 @@ import { bindBallOutCue, modernScatterCue, modernThrowOrigin } from '../game/bal
 import CoachCornerCounts from '../components/CoachCornerCounts.vue';
 import CoachClockTag from '../components/CoachClockTag.vue';
 import { teamBoxCounts } from '../game/dugoutCounts';
-import { mySideFrom, rightSideTeam, sideSlots } from '../game/viewSides';
+import { mySideFrom, pitchRightSideTeam, sideSlots } from '../game/viewSides';
 import QuickBarButton from '../components/QuickBarButton.vue';
 import ConnectionQualityIcon from '../components/ConnectionQualityIcon.vue';
 import QuickBarPopTip from '../components/QuickBarPopTip.vue';
@@ -1850,9 +1850,9 @@ const quickSuperLogo = ref<HTMLImageElement | null>(null);
 const quickSuperLogoSrc = useSuperFumbblLogoMip(quickSuperLogo, () => [settings.uiLayout['config-bar'], panelScaleResizeActive['config-bar']]);
 const COACH_ACTIVE_SCALE_MULTIPLIER = 1.09;
 function coachPanelIsPlaying(id: string): boolean {
-  if (id === 'coach-home') return gameStore.state.playingIsHome;
-  if (id === 'coach-away') return !gameStore.state.playingIsHome;
-  return false;
+  // the ids name the left and right plate (see coachSlots); the team in that plate follows the view
+  const side = id === 'coach-home' ? sbSlots.value.left : id === 'coach-away' ? sbSlots.value.right : null;
+  return side != null && (side === 'home') === gameStore.state.playingIsHome;
 }
 function ensurePanelEntry(id: string, el: HTMLElement) {
   if (settings.uiLayout[id]) return settings.uiLayout[id]!;
@@ -16979,7 +16979,8 @@ const awayBoxCounts = computed(() => teamBoxCounts(gameStore.game.value, 'away',
 // Owner 12-02 ("home teams are displayed on the right side of the scoreboard"; "Spectate sees the true value, local
 // player sees their own"): the scoreboard row's screen slots. Right = the seated coach's own team, else the real home
 // team (viewSides.ts). The coach plates, score, turn badges, prayer tags, RES/OUT tabs and resource chips follow it.
-const sbSlots = computed(() => sideSlots(rightSideTeam(mySideFrom(gameStore.myTeamIsHome.value, isPlayMode.value && gameStore.isPlaying.value))));
+// Owner 12-14: in East-West the panels follow the end zones as drawn (pitchRightSideTeam).
+const sbSlots = computed(() => sideSlots(pitchRightSideTeam(appliedPitchView.value, mySideFrom(gameStore.myTeamIsHome.value, isPlayMode.value && gameStore.isPlaying.value))));
 const sbLeftPanel = computed(() => (sbSlots.value.left === 'home' ? homePanel.value : awayPanel.value));
 /** Sol 12-02: the penalty shootout's two teams in slot order (name, tally, win), the right-side team second. */
 const shootoutSlots = computed(() => {

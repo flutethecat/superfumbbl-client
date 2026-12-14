@@ -63,8 +63,6 @@
 .sf-lm .lm-scroll { flex: 1 1 0; min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-gutter: stable; }
 /* a body that fills its panel and shows only what fits (Recently watched), never a scrollbar */
 .sf-lm .lm-fill { flex: 1 1 0; min-height: 0; overflow: hidden; }
-.sf-lm .lm-sub-band { display: flex; align-items: center; gap: 10px; margin: 6px 0 2px; padding: 6px 4px; border-bottom: 2px solid var(--sf-panel-line); }
-.sf-lm .lm-sub-band h3 { margin: 0; min-width: 0; padding-right: 0.2em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 18px/1.15 var(--sf-band-title-font); color: var(--ui-heading); } /* owner 11-05: v-fit-text shrinks a long heading to fit; the right padding keeps the italic slant inside the clip */
 .sf-lm .lm-muted { margin: 0; color: var(--ui-muted); font-size: 14px; }
 .sf-lm .lm-empty { margin: 0; padding: 14px 0; color: var(--ui-muted); font-size: 15px; }
 .sf-lm .lm-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
@@ -93,20 +91,6 @@
 .sf-lm .lm-list-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--sf-panel-line); }
 .sf-lm .lm-list-row > div { flex: 1 1 auto; min-width: 0; }
 .sf-lm .lm-list-row strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-/* ---- Spectate: one button per live competition over the list (owner 11-03). The row wraps, never scrolls
-   sideways; a long name clips with an ellipsis (its full name is the title). */
-.sf-lm .lm-group-row { flex: none; display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; padding: 10px 16px 4px; }
-.sf-lm .lm-group-btn {
-  display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; min-height: 30px; box-sizing: border-box; margin: 0; padding: 0 10px;
-  font: 11px/1 var(--sf-band-font); text-transform: uppercase; letter-spacing: .06em; color: var(--ui-text); cursor: pointer;
-  background: var(--ui-surface-2); border: 1px solid var(--sf-panel-line); border-radius: 2px; box-shadow: var(--sf-bevel);
-}
-.sf-lm .lm-group-btn:hover { border-color: var(--ui-heading); }
-.sf-lm .lm-group-btn[aria-pressed="true"] { color: var(--ui-text-on-primary); background: var(--ui-primary); border-color: var(--ui-primary); }
-.sf-lm .lm-group-btn:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: 2px; }
-.sf-lm .lm-group-name { min-width: 0; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sf-lm .lm-group-n { flex: none; color: inherit; opacity: .8; font-variant-numeric: tabular-nums; }
 
 /* ---- the Play coach banner (views/console/play/CoachCard.vue, unchanged) rehoused in a panel: its own colour
    variables read the Modern tokens here, so it follows Dark / Light */
