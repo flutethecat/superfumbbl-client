@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { installReplayCssSpeed } from '../game/replay/replayCssSpeed';
 import { updateHintAfterReport } from '../game/updateSignal';
 import { dodgePills, type PillBounds, type PillBox } from '../game/pillDodge';
 import { interceptionPlayerName, interceptionTagSquare, isKaboomSkill, kaboomBlastShown, kaboomBombHolder, kaboomDecorationReady } from '../game/interceptionTag';
@@ -4700,7 +4701,7 @@ watchKickoffArcDecisionDwell({
   catchingUp: () => gameStore.playbackCatchingUp.value,
   mayHold: () => kickoffCineHoldGuard(kickoffArcSettled, 'unchanged').mayHold,
   hold: (ms) => renderer?.holdBallKickIn(ms),
-  dwellMs: presentationMs(KICKOFF_CINE_MS),
+  get dwellMs() { return presentationMs(KICKOFF_CINE_MS); }, // at the replay speed of that moment
 });
 
 // kickoffScatter is a public server reveal, not a flight: publish its target/dice to every seat and tag the
@@ -14147,6 +14148,7 @@ let rendererMountActive = false;
 // Owner 2026-07-08: the "I ♥ name" signs are now assigned at GAME START and held on
 // the sign-holders' placards through the game (see the game watcher →
 // renderer.setPregameSigns) — replacing the old periodic single-sign timer.
+let uninstallReplayCssSpeed: (() => void) | null = null;
 onMounted(async () => {
   rendererMountActive = true;
   // Astra (report fix): the pad card-focus interceptor is global and already live (controllerRuntime), so its guard is
@@ -16022,6 +16024,7 @@ onMounted(async () => {
   window.addEventListener('blur', clearPan); // stop the glide if focus leaves the window
   window.addEventListener('pointerdown', onGlobalPointerDown);
   document.addEventListener('fullscreenchange', syncFullscreenSouthPanRange);
+  uninstallReplayCssSpeed = installReplayCssSpeed();
   window.addEventListener('resize', syncFullscreenSouthPanRange);
   syncFullscreenSouthPanRange();
   // dev aid: reachable from the browser console / preview tooling
@@ -16060,6 +16063,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('blur', clearPan);
   window.removeEventListener('pointerdown', onGlobalPointerDown);
   document.removeEventListener('fullscreenchange', syncFullscreenSouthPanRange);
+  uninstallReplayCssSpeed?.();
   window.removeEventListener('resize', syncFullscreenSouthPanRange);
   cancelLogResize();
   window.removeEventListener('pointermove', moveSetupBrowser);

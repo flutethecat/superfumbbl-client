@@ -62,7 +62,7 @@ export {
   type D6FaceVariant,
   type D6FaceSize,
 } from './d6';
-export { presentationMs, setPresentationMode, SPECTATOR_PACING_FACTOR, type PresentationMode } from './presentationTiming';
+export { presentationMs, presentationLoopMs, presentationCapMs, presentationFloorMs, setPresentationMode, setPresentationSpeed, currentPresentationSpeed, SPECTATOR_PACING_FACTOR, type PresentationMode } from './presentationTiming';
 export { SPIKE_CURSOR, SPIKE_CURSOR_HOTSPOT, SPIKE_CURSOR_PRIMED } from './cursors';
 export * from './setup';
 export * from './setupTemplates';

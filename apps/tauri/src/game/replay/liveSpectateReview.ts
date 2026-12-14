@@ -16,6 +16,8 @@ export interface SpectatorPresentationAdapter {
   /** Optional synchronous cue for accelerated playback only; silent seek never calls this. */
   presentCollapsed?(event: SpectatorEvent): void;
   cancelTransients(): void;
+  /** Accelerated playback: the next event presents this many times faster. `cancelTransients` ends it. */
+  setPresentationSpeed?(speed: number): void;
   prepareReturn?(): Promise<void>;
   onChange?(): void;
 }

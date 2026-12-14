@@ -41,10 +41,15 @@ function positionLabel(checkpoint: SpectatorCheckpoint | null): string {
 export class LiveSpectateTransport {
   readonly review: LiveSpectateReview;
   private readonly autoPlayer: ReplayAutoPlayer;
-  constructor(readonly history: LiveSpectateHistory, adapter: SpectatorPresentationAdapter) {
+  constructor(readonly history: LiveSpectateHistory, private readonly adapter: SpectatorPresentationAdapter) {
     this.review = new LiveSpectateReview(history, adapter);
     this.autoPlayer = new ReplayAutoPlayer({
-      step: (present) => this.review.stepForward(present),
+      step: async (presentationSpeed) => {
+        adapter.setPresentationSpeed?.(presentationSpeed);
+        const advanced = await this.review.stepForward();
+        if (!advanced) adapter.setPresentationSpeed?.(1);
+        return advanced;
+      },
       nextRealTimeDelayMs: () => this.nextDelay(),
       onState: () => adapter.onChange?.(),
       onError: () => this.review.pausePlayback(),
@@ -128,6 +133,7 @@ export class LiveSpectateTransport {
   }
   async stepForward(): Promise<boolean> {
     this.pause();
+    this.adapter.setPresentationSpeed?.(1); // a single step plays at its normal length
     return this.review.stepForward();
   }
   async turn(direction: -1 | 1): Promise<boolean> {

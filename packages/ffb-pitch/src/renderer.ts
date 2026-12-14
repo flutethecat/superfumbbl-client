@@ -167,7 +167,7 @@ import {
   type D6FaceVariant,
 } from './d6';
 import { ACTION_DIE_TUMBLE_MS, nextTumbleFace, type ActionDiceLayer, type ActionDieFaceSource, type ActionDieSlot } from './actionDice3d';
-import { presentationMs, setPresentationMode as configurePresentationMode, type PresentationMode } from './presentationTiming';
+import { presentationCapMs, presentationFloorMs, presentationLoopMs, presentationMs, setPresentationMode as configurePresentationMode, type PresentationMode } from './presentationTiming';
 import { panGlideStep } from './panGlide';
 import { SQUARE_MARK_LABEL_MAX_CHARS, playerMarkLabelScale, shapePlayerMarkLabel, shapeSquareMarkLabel } from './markLabels';
 import { SPIKE_CURSOR, SPIKE_CURSOR_PRIMED } from './cursors';
@@ -1010,7 +1010,7 @@ export function kickArcLongestLegitMs(): number {
       + 6 * presentationMs(KICK_HOP_SEGMENT_MS) + presentationMs(KICK_CLEAR_TAIL_MS));
 }
 export function kickArcGateCapMs(): number {
-  return Math.ceil(kickArcLongestLegitMs() * 1.25);
+  return Math.max(presentationCapMs(KICK_ARC_GATE_CAP_MS), Math.ceil(kickArcLongestLegitMs() * 1.25));
 }
 // The store barrier cap and renderer arc-in-flight cap both read this one value, so they can never diverge again.
 // #185 KA-4 (Meero SR-182): fail-open ONLY — this must EXCEED the complete legitimate presentation and never
@@ -3402,16 +3402,15 @@ export class PitchRenderer {
    *  picker (50/100/150/200/300/400; default STEP_BEAT_MS=150). Scales every move tween — the full-path o66 walk,
    *  the incremental defender walk, and the demo/generic paths. Set from settings.moveSpeedMs (setMoveStepMs). */
   private moveStepBaseMs = STEP_BEAT_MS;
-  moveStepMs: number = presentationMs(STEP_BEAT_MS);
+  /** Read live, so a change of the replay speed reaches the very next square. */
+  get moveStepMs(): number { return presentationMs(this.moveStepBaseMs); }
   setMoveStepMs(ms: number): void {
     this.moveStepBaseMs = Math.max(1, ms);
-    this.moveStepMs = presentationMs(this.moveStepBaseMs);
   }
   setPresentationMode(mode: PresentationMode): void {
     if (mode !== this.presentationMode) this.resetAutoDirectorCamera(true);
     this.presentationMode = mode;
     configurePresentationMode(mode);
-    this.moveStepMs = presentationMs(this.moveStepBaseMs);
   }
 
   /** Historical replay catch-up applies many authoritative snapshots without their
@@ -6125,11 +6124,12 @@ export class PitchRenderer {
     });
     // On-pitch action d6 (owner 2026-07-03 r3): a quick back-out pop-in, a hold,
     // then a fade. ~1.6s total; self-removing.
-    const DIE_IN = presentationMs(ACTION_DIE_IN_MS);
-    const DIE_HOLD = presentationMs(ACTION_DIE_HOLD_MS);
-    const DIE_OUT = presentationMs(ACTION_DIE_OUT_MS);
     app.ticker.add(() => {
       const now = performance.now();
+      // Read per frame: the replay speed changes while the pitch is up, and the turnover / reroll releases stamp live values.
+      const DIE_IN = presentationMs(ACTION_DIE_IN_MS);
+      const DIE_HOLD = presentationMs(ACTION_DIE_HOLD_MS);
+      const DIE_OUT = presentationMs(ACTION_DIE_OUT_MS);
       if (this.actionDice.length === 0) { this.lastActionDiceTick = 0; this.lastActionDiceHoldTick = 0; this.actionDice3d?.sync([], 0, now); return; }
       // Owner 09-28 (S7 v3): per-tick delta for the suspended-backstop clock (independent of the 3D layer's delta).
       const holdDt = this.lastActionDiceHoldTick ? now - this.lastActionDiceHoldTick : 0;
@@ -6150,8 +6150,8 @@ export class PitchRenderer {
         // Known limitation (Sol, live review only, INFERRED): a pre-splash presentation chain (armour / injury /
         // apothecary / send-off) longer than ~6 s can fade the die before its splash; not addressed here.
         if (die.holdUntilTurnover) {
-          if (this.turnoverSplashShowing) die.splashSuspendMs = Math.min(presentationMs(5000), (die.splashSuspendMs ?? 0) + holdDt);
-          if ((now - die.start) - (die.splashSuspendMs ?? 0) > presentationMs(6000)) {
+          if (this.turnoverSplashShowing) die.splashSuspendMs = Math.min(presentationCapMs(5000), (die.splashSuspendMs ?? 0) + holdDt);
+          if ((now - die.start) - (die.splashSuspendMs ?? 0) > presentationCapMs(6000)) {
             die.holdUntilTurnover = false;
             if (now - die.start > DIE_IN + DIE_HOLD) die.start = now - (DIE_IN + DIE_HOLD);
           }
@@ -6299,7 +6299,7 @@ export class PitchRenderer {
     app.ticker.add(() => {
       if (this.activeMarker) {
         // Owner: the current-player badge pulses in size (grows/shrinks).
-        const p = 0.5 + 0.5 * Math.sin(performance.now() / presentationMs(360));
+        const p = 0.5 + 0.5 * Math.sin(performance.now() / presentationLoopMs(360));
         this.activeMarker.node.scale.set(this.activeMarker.baseScale * (0.86 + 0.28 * p));
       }
       // Shared live-play-adopted active-player pop — on an active-player change
@@ -6307,7 +6307,7 @@ export class PitchRenderer {
       // the "selected unit" juice used by 2D sprite/tactics games. Idle = 1x.
       // Owner 09-05: the carrier's cyan glow ring breathes slightly (~8% over a ~1.3 s cycle, alpha 0.34-0.46).
       if (this.ballHalo && !this.ballHalo.destroyed) {
-        const w = Math.sin(performance.now() / presentationMs(205));
+        const w = Math.sin(performance.now() / presentationLoopMs(205));
         this.ballHalo.scale.set(1 + 0.08 * w);
         this.ballHalo.alpha = 0.4 + 0.06 * w;
       }
@@ -6322,7 +6322,7 @@ export class PitchRenderer {
         // Owner 2026-07-07: after the selection pop, the active-player glow BREATHES — grows
         // slightly and shrinks on a ~1s cycle (never fully static while a player is active).
         if (!this.haloPulseStart) {
-          this.activeHalo.scale.set(haloDecor * (1 + 0.06 * Math.sin(performance.now() / presentationMs(159))));
+          this.activeHalo.scale.set(haloDecor * (1 + 0.06 * Math.sin(performance.now() / presentationLoopMs(159))));
         }
       }
       // Owner: the CHOSEN push option pulses while the others sit faded.
@@ -6343,7 +6343,7 @@ export class PitchRenderer {
       this.updatePersistentPlayerArrows(performance.now());
       if (this.ballMarker) {
         this.ballMarker.node.position.y =
-          this.ballMarker.baseY - Math.abs(Math.sin(performance.now() / presentationMs(350))) * (this.ballMarker.bob ?? 6);
+          this.ballMarker.baseY - Math.abs(Math.sin(performance.now() / presentationLoopMs(350))) * (this.ballMarker.bob ?? 6);
       }
       // Owner 09-15: on a planned walk the token is HELD at the presentation cursor between FIFO steps while the
       // ball is drawn at the model (already-applied) square — the ball ran ahead of the carrier. The tween ticker
@@ -6362,7 +6362,7 @@ export class PitchRenderer {
         // faster — a bigger ATTENTION beat so the eye tracks where the ball is heading; a settled loose ball
         // keeps the calm breathe. ⚠ Magnitudes are a first pass — flagged for the owner's eyeball to tune.
         const bouncing = !this.ballAtRest;
-        const t = 0.5 + 0.5 * Math.sin(performance.now() / presentationMs(bouncing ? 240 : 420));
+        const t = 0.5 + 0.5 * Math.sin(performance.now() / presentationLoopMs(bouncing ? 240 : 420));
         const aLo = bouncing ? 0.4 : 0.55;
         const sLo = bouncing ? 0.8 : 0.9;
         const sHi = bouncing ? 1.34 : 1.08;
@@ -6378,8 +6378,8 @@ export class PitchRenderer {
     app.ticker.add(() => {
       if (this.blockDiceSprites.length === 0 || this.blockFaceTextures.length === 0) return;
       const face =
-        this.blockFaceTextures[Math.floor(performance.now() / presentationMs(PitchRenderer.DICE_FACE_MS)) % this.blockFaceTextures.length]!;
-      const index = Math.floor(performance.now() / presentationMs(PitchRenderer.DICE_FACE_MS));
+        this.blockFaceTextures[Math.floor(performance.now() / presentationLoopMs(PitchRenderer.DICE_FACE_MS)) % this.blockFaceTextures.length]!;
+      const index = Math.floor(performance.now() / presentationLoopMs(PitchRenderer.DICE_FACE_MS));
       for (const sprite of this.blockDiceSprites) {
         const side = this.blockDiceSpriteSides.get(sprite) ?? null;
         const set = side ? this.blockFaceSetFor(side) : null;
@@ -16264,7 +16264,7 @@ export class PitchRenderer {
     this.effectsLayer.addChild(reticle);
     const tick = () => {
       if (reticle.destroyed) { this.app?.ticker.remove(tick); return; }
-      reticle.alpha = 0.75 + 0.25 * Math.sin(performance.now() / presentationMs(260)); // gentle pulse
+      reticle.alpha = 0.75 + 0.25 * Math.sin(performance.now() / presentationLoopMs(260)); // gentle pulse
     };
     this.app.ticker.add(tick);
     this.kickTarget = { g: reticle, tick, square: [x, y] };
@@ -16485,7 +16485,7 @@ export class PitchRenderer {
     const t0 = performance.now();
     const tick = () => {
       if (g.destroyed) { this.app?.ticker.remove(tick); return; }
-      g.scale.set(1 + 0.12 * Math.sin((performance.now() - t0) / presentationMs(130))); // quick pulse
+      g.scale.set(1 + 0.12 * Math.sin((performance.now() - t0) / presentationLoopMs(130))); // quick pulse
     };
     this.app.ticker.add(tick);
     const clear = this.scheduleTimer(() => this.clearBlockTargetCue(), lifeMs);
@@ -16514,8 +16514,8 @@ export class PitchRenderer {
     const tick = () => {
       if (node.destroyed) { this.app?.ticker.remove(tick); return; }
       const t = performance.now() - t0;
-      node.scale.set(scale * (1 + 0.12 * Math.sin(t / presentationMs(130)))); // quick pulse
-      node.y = baseY - 3 * scale * Math.max(0, Math.sin(t / presentationMs(260))); // gentle bob
+      node.scale.set(scale * (1 + 0.12 * Math.sin(t / presentationLoopMs(130)))); // quick pulse
+      node.y = baseY - 3 * scale * Math.max(0, Math.sin(t / presentationLoopMs(260))); // gentle bob
     };
     this.app.ticker.add(tick);
     const clear = this.scheduleTimer(() => this.clearFoulTargetCue(), lifeMs);
@@ -18027,10 +18027,10 @@ export class PitchRenderer {
   private rerollResultPinUntil = 0;
   setRerollResultPending(pending: boolean): void {
     if (pending) {
-      this.rerollResultPinUntil = performance.now() + presentationMs(REROLL_RESULT_PIN_CAP_MS);
+      this.rerollResultPinUntil = performance.now() + presentationCapMs(REROLL_RESULT_PIN_CAP_MS);
       // the cap is autonomous: at expiry the pin drops and anything still held for a closed offer is released
       const until = this.rerollResultPinUntil;
-      this.scheduleTimer(() => { if (this.rerollResultPinUntil === until) this.setRerollResultPending(false); }, presentationMs(REROLL_RESULT_PIN_CAP_MS) + 20);
+      this.scheduleTimer(() => { if (this.rerollResultPinUntil === until) this.setRerollResultPending(false); }, presentationCapMs(REROLL_RESULT_PIN_CAP_MS) + 20);
       return;
     }
     if (this.rerollResultPinUntil === 0) return;
@@ -18581,7 +18581,7 @@ export class PitchRenderer {
       // no fans on an empty square: the victim's held token must still be drawn (a short grace covers the first refresh)
       if (run.playerId) {
         if (this.injuryHeldDrawn.has(run.playerId) || this.ttmCrowdLandingShown(run.playerId)) victimSeen = true;
-        else if (victimSeen || now >= presentationMs(CROWD_STOMP_VICTIM_GRACE_MS)) { this.retireCrowdStomp(run); return; }
+        else if (victimSeen || now >= presentationCapMs(CROWD_STOMP_VICTIM_GRACE_MS)) { this.retireCrowdStomp(run); return; }
       }
       if (!ringsDone && now >= IN_MS) {
         ringsDone = true;
@@ -18701,7 +18701,7 @@ export class PitchRenderer {
     let cleanup: () => void = () => {};
     const tick = () => {
       const e = performance.now() - t0;
-      if (e >= FLY_MS + presentationMs(60) || this.app !== app || rock.destroyed) { cleanup(); return; }
+      if (this.app !== app || rock.destroyed || (struck && e >= FLY_MS + presentationMs(60))) { cleanup(); return; } // `struck`: a long frame never skips the impact
       const t = Math.min(1, e / FLY_MS);
       rock.position.x = from.x + (target.x - from.x) * t;
       rock.position.y = from.y + (target.y - from.y) * t - Math.sin(t * Math.PI) * ARC; // lob
@@ -23216,7 +23216,7 @@ export class PitchRenderer {
     let scales = stops.map(stopScale);
     const travelMs = exit ? (stops.length - 1) * hopMs : 0;
     const fadeMs = presentationMs(250);
-    const stampMs = Math.max(450, presentationMs(1200));
+    const stampMs = Math.max(presentationFloorMs(450), presentationMs(1200));
     const last = cue.path.at(-1)!;
     const stampSquare = exit ? stampAnchorSquare(last, exit) : last;
     const nodes: Container[] = [];
@@ -23348,7 +23348,7 @@ export class PitchRenderer {
     if (this.destroyed || !this.app) return;
     const app = this.app;
     const startAt = performance.now() + Math.max(0, delayMs);
-    const stampMs = Math.max(450, presentationMs(1200));
+    const stampMs = Math.max(presentationFloorMs(450), presentationMs(1200));
     // Round 2 P2-2: next to HIM - half a square from his crowd square back towards the pitch (a full-distance swoop can
     // end several squares beyond the edge; the ball's edge-crossing anchor would leave the plate at the sideline).
     const stampSquare: [number, number] = [exit[0] + 0.5 * Math.sign(last[0] - exit[0]), exit[1] + 0.5 * Math.sign(last[1] - exit[1])];

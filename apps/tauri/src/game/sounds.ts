@@ -674,6 +674,10 @@ export function waitForSoundUrlsRetirement(urls: ReadonlySet<string>): Promise<v
 // up. The store toggles this around the catch-up drain.
 let suppressed = false;
 export function setSoundsSuppressed(v: boolean): void { suppressed = v; }
+/** A replay playing at 8x or faster is silent. Its own flag: the catch-up drain and a seek toggle `suppressed`. */
+let fastReplaySilent = false;
+export function setFastReplaySilent(v: boolean): void { fastReplaySilent = v; }
+export function isFastReplaySilent(): boolean { return fastReplaySilent; }
 
 /** Stop already-started cues when presentation ownership changes (HTML elements and Web Audio sources,
  *  including Web Audio plays still decoding). */
@@ -733,7 +737,7 @@ function reportSoundError(soundId: string, src: string, audio: HTMLAudioElement)
 }
 
 export function playSound(soundId: string | null | undefined): void {
-  if (!soundId || suppressed || soundEventOff(soundId)) return;
+  if (!soundId || suppressed || fastReplaySilent || soundEventOff(soundId)) return;
   for (const listener of [...soundCueListeners]) {
     try { listener(soundId); } catch { /* presentation-only */ }
   }

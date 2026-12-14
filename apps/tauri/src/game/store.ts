@@ -82,7 +82,7 @@ import {
   type SessionState,
 } from '@fumbbl40k/ffb-protocol';
 import { createThrownCrowdProjection, reduceThrownCrowdProjection } from './thrownCrowdBlood';
-import { SETUP_TEMPLATES, validateSetup, setupLimitsFromGameOptions, interceptors, passRange, BlockPipeline, PIPELINE_TIMINGS, BEAT_MS, PlayerStateBase, PlayerStateFlag, rendersOnPitch, KICKOFF_CINE_MS, ballThrowArcMs, ttmThrowMs, ttmBounceHopMs, isD6FaceValue, kickArcGateCapMs, presentationMs, setPresentationMode, surfLandingSquare, isCrowdSquare, thrownCrowdLanding, type BloodSpotRelocation, type SetupTemplateSide, type SetupValidation, type InjuryTokenHold } from '@fumbbl40k/ffb-pitch';
+import { SETUP_TEMPLATES, validateSetup, setupLimitsFromGameOptions, interceptors, passRange, BlockPipeline, PIPELINE_TIMINGS, BEAT_MS, PlayerStateBase, PlayerStateFlag, rendersOnPitch, KICKOFF_CINE_MS, ballThrowArcMs, ttmThrowMs, ttmBounceHopMs, isD6FaceValue, kickArcGateCapMs, presentationMs, presentationCapMs, presentationFloorMs, currentPresentationSpeed, setPresentationMode, setPresentationSpeed, surfLandingSquare, isCrowdSquare, thrownCrowdLanding, type BloodSpotRelocation, type SetupTemplateSide, type SetupValidation, type InjuryTokenHold } from '@fumbbl40k/ffb-pitch';
 import { createGameSession } from './gameSessionFactory';
 import { activeGameServerVersion, lastServerVersion, pastriesSeatRefusal, APPROVED_FFB_SERVER_VERSIONS, serverHasBb2025WizardTargeting, serverSupportsApothecaryChoiceFlag, serverVersionBlock, setGameConnectionVersionSource, rememberReplayServerVersion } from './serverVersionGate';
 import { noteClientVersionForReplay } from './clientVersionGate';
@@ -105,7 +105,7 @@ import { logTimestamp } from './logTime';
 
 import { PRAYER_TABLE, prayerForPlayerEventMessage, type PrayerCatalogEntry } from './prayerCatalog';
 import { applyServerAddPlayer } from './serverAddPlayer';
-import { stopPresentationSounds, playSound, setSoundsSuppressed, setSoundWeather, onSoundError, resetSoundErrorReports } from './sounds';
+import { stopPresentationSounds, playSound, setFastReplaySilent, setSoundsSuppressed, setSoundWeather, onSoundError, resetSoundErrorReports } from './sounds';
 // Owner 10-23: a sound that fails to load/decode lands in the client log (and so in bug reports), not only
 // on the web console. One line per source (sounds.ts dedupes). Linux/WebKitGTK without GStreamer plugins
 // is the known case (OP Train, Debian .deb).
@@ -1814,7 +1814,7 @@ function armRerollChainSound(sound: string, failedBatch: ActionDiceBatchState | 
       playSound(sound);
     }, Math.max(0, at - Date.now())));
   };
-  const resultFailOpen = presentationMs(RESULT_DIE_SHOWN_FAILOPEN_MS);
+  const resultFailOpen = presentationCapMs(RESULT_DIE_SHOWN_FAILOPEN_MS);
   if (failedBatch && failedShownAt === null) whenActionDiceShown(failedBatch, publishInMs + resultFailOpen, (msUntilShown, reported) => { failedShownAt = Date.now() + (reported ? msUntilShown : 0); arm(); });
   let published = false;
   addActionDicePublicationHook(rerolled, (batch) => {
@@ -1893,7 +1893,7 @@ watch(() => settings.uiMode, (mode) => { if (mode === 'classic') { ttmLandingHol
 function beginTtmLandingHold(playerId: string, batch: ActionDiceBatchState | null): void {
   if (!batch || playback.catchingUp || !ttmLandingHoldApplies()) return;
   const shown = ttmLandingHold.begin(playerId, {
-    readMs: presentationMs(TTM_LANDING_PROMPT_READ_MS), safetyMarginMs: presentationMs(TTM_LANDING_PROMPT_SAFETY_MS),
+    readMs: presentationMs(TTM_LANDING_PROMPT_READ_MS), safetyMarginMs: presentationCapMs(TTM_LANDING_PROMPT_SAFETY_MS),
   });
   whenActionDiceShown(batch, null, (msUntilShown) => shown(msUntilShown));
 }
@@ -2028,7 +2028,7 @@ function armInterceptionTagStage(occurrence: number, throwSeqBefore: number | nu
     : { occurrence, seq: null, baseline: current };
   // a lost flight cue (no renderer, a dropped callback): its own result still shows, never another pass's
   interceptionTagStageCap = globalThis.setTimeout(() => { interceptionTagStageCap = null; showPendingInterceptionTag(occurrence); },
-    presentationMs(INTERCEPTION_TAG_FLIGHT_CAP_MS));
+    presentationCapMs(INTERCEPTION_TAG_FLIGHT_CAP_MS));
 }
 /** A cancelled spectator presentation (pause / seek / go live) settles the armed flight now: the published position
  *  already holds that flight's result. A seek / new position then drops the tag through its snapshot publication. */
@@ -2242,8 +2242,8 @@ export function turnoverSplashReady(
   sendOffCardUp = false,
 ): boolean {
   // owner 11-16: a send-off card on screen holds the splash until it clears, under its own (longer) fail-open cap
-  if (sendOffCardUp) return waitedMs >= presentationMs(TURNOVER_SEND_OFF_CAP_MS);
-  if (waitedMs >= presentationMs(TURNOVER_SETTLE_CAP_MS)) return true; // fail-open cap wins unconditionally
+  if (sendOffCardUp) return waitedMs >= presentationCapMs(TURNOVER_SEND_OFF_CAP_MS);
+  if (waitedMs >= presentationCapMs(TURNOVER_SETTLE_CAP_MS)) return true; // fail-open cap wins unconditionally
   return waitedMs >= presentationMs(minimumDelayMs) && otherAnimsSettled && !ballInFlight();
 }
 
@@ -2301,7 +2301,7 @@ function rockThrowResolving(): boolean {
     waitedMs: Date.now() - rockThrowResolveStartedAt,
     active: rockImpactGate !== null || injuryQueue.length > 0 || injuryPlaying || !!state.injurySplash || !!state.prayerAnnounce,
     minimumMs: rockThrowFlightMs() + rockImpactBeatMs() + presentationMs(300),
-    capMs: presentationMs(ROCK_THROW_RESOLVE_CAP_MS),
+    capMs: presentationCapMs(ROCK_THROW_RESOLVE_CAP_MS),
   });
   if (decision === 'release') rockThrowResolveStartedAt = null;
   return decision === 'hold';
@@ -2323,7 +2323,7 @@ function spellResolving(): boolean {
     waitedMs: Date.now() - spellResolveStartedAt,
     active: pendingFireballBeats > 0 || injuryQueue.length > 0 || injuryPlaying || !!state.injurySplash,
     minimumMs: presentationMs(300), // the gap before a held injury reaches the queue
-    capMs: presentationMs(SPELL_RESOLVE_CAP_MS),
+    capMs: presentationCapMs(SPELL_RESOLVE_CAP_MS),
   });
   if (decision === 'release') spellResolveStartedAt = null;
   return decision === 'hold';
@@ -2802,7 +2802,7 @@ function failedMoveHoldWaitMs(): number {
   const pending = movementStepsPendingFor(hold.playerId);
   if (pending !== hold.pending) { hold.pending = pending; hold.progressAt = now; }
   if (pending > 0) {
-    if (now - hold.progressAt >= presentationMs(FAILED_DRAIN_CAP_MS)) { failedMoveHold = null; return 0; } // fail-open: late, never never
+    if (now - hold.progressAt >= presentationCapMs(FAILED_DRAIN_CAP_MS)) { failedMoveHold = null; return 0; } // fail-open: late, never never
     const waitingPrompt = queuedPromptSince();
     if (waitingPrompt !== null && now - waitingPrompt >= MOVE_ROLL_PROMPT_QUEUE_CAP_MS) { failedMoveHold = null; return 0; }
     return FAILED_MOVE_HOLD_POLL_MS;
@@ -3313,7 +3313,7 @@ function pumpApothecaryFixUps(): void {
       apothecaryFixUpTimer = null;
       pumpApothecaryFixUps();
     }, APOTHECARY_FIX_UP_GAP_MS);
-  }, Math.max(450, presentationMs(APOTHECARY_FIX_UP_HOLD_MS)));
+  }, Math.max(presentationFloorMs(450), presentationMs(APOTHECARY_FIX_UP_HOLD_MS)));
 }
 /** Called for every applied frame with the model AFTER it. One line per server occurrence (game + the report's
  *  commandNr + player): a frame applied twice (a resend) cannot show it twice and catch-up shows nothing. A claim the
@@ -3469,7 +3469,7 @@ function pumpPastriesSplash(): void {
   pastriesSplashTimer = scheduleGameTimeout(() => {
     state.pastriesSplash = null;
     pastriesSplashTimer = scheduleGameTimeout(() => { pastriesSplashTimer = null; pumpPastriesSplash(); pumpGettingEvenSplash(); }, PASTRIES_SPLASH_GAP_MS);
-  }, Math.max(450, presentationMs(PASTRIES_SPLASH_HOLD_MS)));
+  }, Math.max(presentationFloorMs(450), presentationMs(PASTRIES_SPLASH_HOLD_MS)));
 }
 /** Called for every applied frame / presented review position: `before` = the open Pastries offer at frame start. */
 function surfacePastriesSplash(lane: 'live' | 'review', before: PastriesOffer | null, reports: readonly Record<string, unknown>[], g: GameJson | null, commandNr: number | null): void {
@@ -3535,7 +3535,7 @@ function pumpGettingEvenSplash(): void {
   gettingEvenSplashTimer = scheduleGameTimeout(() => {
     state.gettingEvenSplash = null;
     gettingEvenSplashTimer = scheduleGameTimeout(() => { gettingEvenSplashTimer = null; pumpGettingEvenSplash(); pumpPastriesSplash(); }, PASTRIES_SPLASH_GAP_MS);
-  }, Math.max(450, presentationMs(GETTING_EVEN_SPLASH_HOLD_MS)));
+  }, Math.max(presentationFloorMs(450), presentationMs(GETTING_EVEN_SPLASH_HOLD_MS)));
 }
 function surfaceGettingEvenSplash(reports: readonly Record<string, unknown>[], g: GameJson | null, commandNr: number | null): void {
   const splashes = gettingEvenSplashes(reports, g);
@@ -3615,7 +3615,7 @@ function surfaceHitAndRunSplash(lane: 'live' | 'review', before: HitAndRunBefore
     if (silent()) return;
     state.hitAndRunSplash = { side, text, playerId: nowhere.playerId, seq: ++hitAndRunSplashSeq };
     hitAndRunSplashTimer = scheduleGameTimeout(() => { state.hitAndRunSplash = null; hitAndRunSplashTimer = null; },
-      Math.max(450, presentationMs(REROLL_SPLASH_HOLD_MS)));
+      Math.max(presentationFloorMs(450), presentationMs(REROLL_SPLASH_HOLD_MS)));
   };
   // This frame's follow-up, dice and pill are set up after this call: look once they are.
   hitAndRunSplashTimer = scheduleGameTimeout(show, 0);
@@ -5788,7 +5788,7 @@ function injuryStepMs(base: number): number {
 // derive from the shared, owner-tunable PIPELINE_TIMINGS.rockThrow family.
 const rockThrowFlightMs = () => PIPELINE_TIMINGS.rockThrow.flightMs;
 const rockImpactBeatMs = () => PIPELINE_TIMINGS.rockThrow.impactBeatMs;
-const rockThrowBackstopMs = () => rockThrowFlightMs() + rockImpactBeatMs() + presentationMs(1000);
+const rockThrowBackstopMs = () => rockThrowFlightMs() + rockImpactBeatMs() + presentationCapMs(1000);
 // Owner 2026-07-08: how long the 🧛 vampire-feed marker reads over the bitten Thrall before its injury roll plays (the marker announces the feed, then the injury lands).
 const VAMPIRE_BITE_MS = 850;
 // Owner 2026-07-07: when a block ends in a knockdown, the attacker still gets to
@@ -6092,7 +6092,7 @@ function presentInjuryEvent(event: InjuryEvent) {
   const startInjury = () => {
     if (sppGeneration !== casualtySppGeneration) return;
     const started = Date.now();
-    const waitCapMs = presentationMs(INJURY_AFTER_ARMOUR_CAP_MS + (armourCue ? FOLLOWUP_ARMOUR_BACKSTOP_MS : 0));
+    const waitCapMs = presentationCapMs(INJURY_AFTER_ARMOUR_CAP_MS) + (armourCue ? presentationCapMs(FOLLOWUP_ARMOUR_BACKSTOP_MS) : 0);
     const tick = () => {
       if (sppGeneration !== casualtySppGeneration) return;
       armourPublishedWakes.delete(tick);
@@ -6110,7 +6110,7 @@ function presentInjuryEvent(event: InjuryEvent) {
       // Owner 10-20 (with the 10-13 rule as its floor): nor an armour-cue pill whose dice were NOT withheld behind a
       // follow/stay still resolving (the deciding coach's own follow): it pops with the indicator's gap, where withheld
       // dice would have been released - never ahead of the follow/stay.
-      if ((armourSkippedEvents.has(event) || followGated) && Date.now() < passiveFollowPillAfter && (passiveFollowIndicatorLanded || Date.now() - started < presentationMs(INJURY_AFTER_ARMOUR_CAP_MS))) {
+      if ((armourSkippedEvents.has(event) || followGated) && Date.now() < passiveFollowPillAfter && (passiveFollowIndicatorLanded || Date.now() - started < presentationCapMs(INJURY_AFTER_ARMOUR_CAP_MS))) {
         scheduleGameTimeout(tick, followGated ? Math.max(1, Math.min(50, passiveFollowPillAfter - Date.now())) : 50);
         return;
       }
@@ -6913,7 +6913,7 @@ async function pauseSpectatorView(): Promise<void> {
         if (card && landing && isRightStuffReRolledAction(card.reRolledAction) && card.playerId === String(landing.playerId)) {
           // held from the publication itself (no frame of the card before present() runs); the die's show times it
           const shown = ttmLandingHold.begin(card.playerId, {
-            readMs: presentationMs(TTM_LANDING_PROMPT_READ_MS), safetyMarginMs: presentationMs(TTM_LANDING_PROMPT_SAFETY_MS),
+            readMs: presentationMs(TTM_LANDING_PROMPT_READ_MS), safetyMarginMs: presentationCapMs(TTM_LANDING_PROMPT_SAFETY_MS),
           });
           spectatorLandingDieShown = (batch) => whenActionDiceShown(batch, null, (msUntilShown) => shown(msUntilShown));
         }
@@ -7271,9 +7271,12 @@ async function pauseSpectatorView(): Promise<void> {
       }
       for (const cue of pregameByKind('rockMiss')) {
         const rock = cue as Extract<PregamePresentationCue, { kind: 'rockMiss' }>;
-        if (!await holdSurface(rockThrowBackstopMs(),
-          () => { state.rockThrow = { square: rock.square, miss: true, seq: (state.rockThrow?.seq ?? 0) + 1 }; },
-          () => { state.rockThrow = null; }, PREGAME_CINE_GAP_MS)) return;
+        if (signal.aborted) return;
+        state.rockThrow = { square: rock.square, miss: true, seq: (state.rockThrow?.seq ?? 0) + 1 };
+        if (!await presentStages([
+          { delayBefore: rockThrowBackstopMs(), present: () => { state.rockThrow = null; } }, // already in real time: holdSurface would scale it twice
+          { delayBefore: presentationMs(PREGAME_CINE_GAP_MS), present: () => {} },
+        ], signal)) return;
       }
       for (const cue of pregameByKind('riotousRookies')) {
         const rookies = cue as Extract<PregamePresentationCue, { kind: 'riotousRookies' }>;
@@ -7582,14 +7585,15 @@ async function pauseSpectatorView(): Promise<void> {
         } }], signal)) return;
         const shownSeq = state.followupIndicator?.seq;
         const landed = Date.now();
-        scheduleGameTimeout(() => { if (state.followupIndicator?.seq === shownSeq) state.followupIndicator = null; }, PIPELINE_TIMINGS.followStay.holdMs);
+        const indicatorMs = PIPELINE_TIMINGS.followStay.holdMs;
+        scheduleGameTimeout(() => { if (state.followupIndicator?.seq === shownSeq) state.followupIndicator = null; }, indicatorMs);
         if (follow.followed) {
           scheduleGameTimeout(() => {
             if (!signal.aborted) state.deferMove = { playerId: follow.attackerId, action: 'release', seq: (state.deferMove?.seq ?? 0) + 1 };
           }, releaseDelay);
         }
         const gap = presentationMs(followupArmourGapMs());
-        while (Date.now() - landed < PIPELINE_TIMINGS.followStay.holdMs && !(Date.now() - landed >= gap && armourFollows())) {
+        while (Date.now() - landed < indicatorMs && !(Date.now() - landed >= gap && armourFollows())) {
           if (!await presentStages([{ delayBefore: 25, present: () => {} }], signal)) return;
         }
       }
@@ -7637,7 +7641,7 @@ async function pauseSpectatorView(): Promise<void> {
         };
         let found = resolving();
         const waitStarted = Date.now();
-        while (!found && Date.now() - waitStarted < presentationMs(FOLLOWUP_ARMOUR_BACKSTOP_MS)) {
+        while (!found && Date.now() - waitStarted < presentationCapMs(FOLLOWUP_ARMOUR_BACKSTOP_MS)) {
           if (!await presentStages([{ delayBefore: 50, present: () => {} }], signal)) return;
           found = resolving();
         }
@@ -7791,8 +7795,12 @@ async function pauseSpectatorView(): Promise<void> {
       if ((spectatorTransport?.playback.speed ?? REAL_TIME_REPLAY_SPEED) >= 4) return;
       playSound(event.command.sound as string | null | undefined);
     },
-    cancelTransients: cancelSpectatorPresentation,
-    onChange: () => { spectatorReviewRevision.value++; },
+    cancelTransients: () => { setPresentationSpeed(1); cancelSpectatorPresentation(); },
+    setPresentationSpeed,
+    onChange: () => {
+      spectatorReviewRevision.value++;
+      followReplayPlayback(transport.playback.playing, transport.playback.speed);
+    },
   });
   if (!transport.review.adoptDisplayed(checkpoint)) { transport.dispose(); return; }
   // Install the gate before cancellation or publication can trigger reactive callbacks.
@@ -8379,7 +8387,7 @@ function startPassPacingThrow(event: Extract<PassPacingEvent, { kind: 'throw' }>
   if (passPacingTimer) cancelGameTimeout(passPacingTimer);
   passPacingTimer = scheduleGameTimeout(
     () => { passPacingTimer = null; completePassPacingVisual('throw', id, seq); },
-    ballThrowArcMs('pass') + presentationMs(250),
+    ballThrowArcMs('pass') + presentationCapMs(250),
   );
 }
 
@@ -8410,7 +8418,7 @@ function drainPassPacing(): void {
   passPacingTimer = scheduleGameTimeout(() => {
     passPacingTimer = null;
     completePassPacingVisual('scatter', id);
-  }, duration + presentationMs(100));
+  }, duration + presentationCapMs(100));
 }
 
 function completePassPacingVisual(kind: 'throw' | 'scatter' | 'ballOut', id: number, throwSeq?: number): void {
@@ -9104,7 +9112,7 @@ function liveKickoffKickCommandNr(): number | null {
 function stageKickoffCatch(playerId: string, sound?: string): StagedKickoffCatch {
   const staged: StagedKickoffCatch = {
     kind: 'kickoffCatch', playerId, kick: liveKickoffKickCommandNr(), sound, arms: [], published: false,
-    ms: Math.max(KICKOFF_CATCH_READ_MS, presentationMs(CATCH_BEAT_MS)),
+    ms: Math.max(presentationFloorMs(KICKOFF_CATCH_READ_MS), presentationMs(CATCH_BEAT_MS)),
   };
   presentation.queue.push(staged);
   void pumpPresentation();
@@ -9776,7 +9784,7 @@ function armDeferredFailedFenceCap(): void {
   const token = held.token;
   held.cap = scheduleGameTimeout(() => {
     if (deferredFailedFence?.token === token) releaseDeferredFailedFence(true);
-  }, presentationMs(FAILED_DRAIN_CAP_MS));
+  }, presentationCapMs(FAILED_DRAIN_CAP_MS));
 }
 /** Publish (or drop) the fence held behind a failed roll's walk: walk-gate release, cap, or teardown. */
 function releaseDeferredFailedFence(publish: boolean): void {
@@ -11918,7 +11926,7 @@ function applyFrameContents(frame: QueuedFrame) {
       };
       if (broken) armourGateUntil = Math.max(armourGateUntil, Date.now() + estimate + armourReadMs());
       holdPlayback(estimate + (broken ? armourReadMs() : 0));
-      scheduleGameTimeout(() => releaseArmourAfterFollow(0), presentationMs(FOLLOWUP_ARMOUR_BACKSTOP_MS));
+      scheduleGameTimeout(() => releaseArmourAfterFollow(0), presentationCapMs(FOLLOWUP_ARMOUR_BACKSTOP_MS));
     } else if (passiveFollowIndicatorLanded && Date.now() < passiveFollowPillAfter) { // owner 10-25 (Sol r1 P2-3): every seat that emitted one (a Classic FILE replay included)
       // Astra r2 P1-2: the indicator has landed but its 250 ms beat is still running - the dice (and the pill) wait out
       // the REST of it: indicator + beat, on every seat.
@@ -12718,7 +12726,7 @@ function applyFrameContents(frame: QueuedFrame) {
       showCaptainIfCurrent();
     } };
     pendingBlockTeamCaptain = waiting;
-    rerollStageTimers.push(scheduleGameTimeout(() => { if (pendingBlockTeamCaptain === waiting) waiting.show(); }, presentationMs(TEAM_CAPTAIN_BLOCK_FAILOPEN_MS)));
+    rerollStageTimers.push(scheduleGameTimeout(() => { if (pendingBlockTeamCaptain === waiting) waiting.show(); }, presentationCapMs(TEAM_CAPTAIN_BLOCK_FAILOPEN_MS)));
   }
   {
     const rr = reports.find(
@@ -12999,7 +13007,7 @@ function applyFrameContents(frame: QueuedFrame) {
         const rescuedHold = rescuedMove ? failBeat + presentationMs(RESCUED_MOVE_ROLL_HOLD.resultReadMs) : 0;
         // Astra B2: the REROLLED die gets its own show anchor (resultShown below). Until the view reports it, these
         // deadlines are provisional: they allow for a late show (camera pan, render-order floor) up to the fail-open.
-        const resultFailOpen = moveReroll ? presentationMs(RESULT_DIE_SHOWN_FAILOPEN_MS) : 0;
+        const resultFailOpen = moveReroll ? presentationCapMs(RESULT_DIE_SHOWN_FAILOPEN_MS) : 0;
         if (rescuedMove) {
           const until = Date.now() + rescuedHold + resultFailOpen;
           const floor = Date.now() + failBeat + resultFailOpen + presentationMs(MOVE_ROLL_VIEW_FLOOR_MS);
@@ -13047,7 +13055,7 @@ function applyFrameContents(frame: QueuedFrame) {
         // Owner 10-20 / Astra P2-1: any other kept reroll's captain splash is anchored on the rerolled die's show too
         // (its own publication hook - a movement reroll's hook above already feeds resultShown).
         if (captainKept && !captainKept.rerolledBlock && !moveReroll && reRolledRolls.length > 0) {
-          const showFailOpen = presentationMs(RESULT_DIE_SHOWN_FAILOPEN_MS);
+          const showFailOpen = presentationCapMs(RESULT_DIE_SHOWN_FAILOPEN_MS);
           actionDicePublicationHooks.set(reRolledRolls, (resultBatch) => {
             const publishedAt = Date.now();
             whenActionDiceShown(resultBatch, showFailOpen, (msUntilShown, reported) => captainAfterShown(reported ? Date.now() + msUntilShown : publishedAt));
@@ -13137,7 +13145,7 @@ function applyFrameContents(frame: QueuedFrame) {
       if (captainKept && !captainKept.rerolledBlock && !rerollUse) {
         if (reRolledRolls.length > 0 && firstRollsBatch) {
           const publishedAt = Date.now();
-          whenActionDiceShown(firstRollsBatch, presentationMs(RESULT_DIE_SHOWN_FAILOPEN_MS), (msUntilShown, reported) => captainAfterShown(reported ? Date.now() + msUntilShown : publishedAt));
+          whenActionDiceShown(firstRollsBatch, presentationCapMs(RESULT_DIE_SHOWN_FAILOPEN_MS), (msUntilShown, reported) => captainAfterShown(reported ? Date.now() + msUntilShown : publishedAt));
         } else scheduleTeamCaptain(presentationMs(REROLL_BEAT_MS + TEAM_CAPTAIN_AFTER_RESULT_MS));
       }
       // Owner 10-13: a failed TTM landing - its reroll card (surfaced below by the followups of this same frame) waits
@@ -13446,7 +13454,7 @@ function applyFrameContents(frame: QueuedFrame) {
       const ind = { playerName: name, square, followed, seq: followIndicatorSeq };
       const landsAt = Date.now() + blockPipeline.resolveDelay() + PIPELINE_TIMINGS.followStay.afterPushMs;
       lastFollowIndicatorLandsAt = Math.max(lastFollowIndicatorLandsAt, landsAt);
-      passiveFollowPillAfter = Date.now() + presentationMs(FOLLOWUP_ARMOUR_BACKSTOP_MS); passiveFollowIndicatorLanded = false; // owner 10-14
+      passiveFollowPillAfter = Date.now() + presentationCapMs(FOLLOWUP_ARMOUR_BACKSTOP_MS); passiveFollowIndicatorLanded = false; // owner 10-14
       // Owner 2026-07-06 (pacing 1): the indicator lands +500 behind the push arrow; keep subsequent frames held until it's had airtime (delay + 1400). Phase 2: the driver owns this beat's schedule + the single holdPlayback.
       blockPipeline.scheduleResolved(() => {
         state.followupIndicator = ind;
@@ -14820,7 +14828,7 @@ function touchdownResolutionMustWait(frame: QueuedFrame | undefined): boolean {
     movementPending, now: Date.now(),
     holdSince: touchdownResolutionHoldSince, movementSeenAt: touchdownMovementSeenAt,
     // Owner 12-09: a pass is thrown as the passer arrives (no arrival beat); the touchdown keeps its scorer beat.
-    capMs: presentationMs(TOUCHDOWN_RESOLUTION_HOLD_CAP_MS), arrivalBeatMs: touchdown ? presentationMs(TOUCHDOWN_ARRIVAL_BEAT_MS) : 0,
+    capMs: presentationCapMs(TOUCHDOWN_RESOLUTION_HOLD_CAP_MS), arrivalBeatMs: touchdown ? presentationMs(TOUCHDOWN_ARRIVAL_BEAT_MS) : 0,
   });
   // Sol r1 P2-1: a server prompt queued behind the pass (a pass reroll, an interception) keeps the movement holds'
   // prompt contract - it waits at most MOVE_ROLL_PROMPT_QUEUE_CAP_MS from receipt, then the pass and everything up to
@@ -14854,7 +14862,7 @@ const BALL_CHAIN_CATCH_READ_MS = 450;
 let ballOutSeq = 0;
 let lastBallOutExit: { from: [number, number]; exit: [number, number] } | null = null;
 function ballOutHoldWallMs(cue: BallOutCue): number {
-  return presentationMs(ballOutTravelMs(cue)) + Math.max(450, presentationMs(ballOutHoldMs(cue) - ballOutTravelMs(cue)));
+  return presentationMs(ballOutTravelMs(cue)) + Math.max(presentationFloorMs(450), presentationMs(ballOutHoldMs(cue) - ballOutTravelMs(cue)));
 }
 function armBallOut(cue: BallOutCue, delayMs = 0): void {
   if (playback.catchingUp) return; // snap-only catch-up shows the result, never the travel
@@ -15174,7 +15182,7 @@ function ballBounceHoldWaitMs(frame: QueuedFrame, pacing: boolean, dialogQueued:
   if (pacing && (movementPendingTestProbe ?? movementPresentationPending)()) {
     const now = monotonicMs();
     if (ballBounceMovementWaitSince === 0) ballBounceMovementWaitSince = now;
-    movement = now - ballBounceMovementWaitSince < presentationMs(BALL_BOUNCE_MOVEMENT_WAIT_CAP_MS);
+    movement = now - ballBounceMovementWaitSince < presentationCapMs(BALL_BOUNCE_MOVEMENT_WAIT_CAP_MS);
   } else ballBounceMovementWaitSince = 0;
   if (!teardown && !movement) { ballBounceMovementWaitSince = 0; clearBallBounceHold(); return 0; }
   const hold = ballBounceHoldFor(frame);
@@ -31912,7 +31920,18 @@ function cachedSavedSetup(setupName: string): SavedSetupPayload | null {
   };
 }
 
+let pausedReplaySpeedTimer: ReturnType<typeof setTimeout> | null = null;
+/** Owner 08-17: sound plays up to 4x; a replay that plays by itself at 8x or faster (index >= 4) is silent. */
+function followReplayPlayback(playing: boolean, speed: ReplaySpeed): void {
+  setFastReplaySilent(playing && speed >= 4 && speed !== REAL_TIME_REPLAY_SPEED);
+  // A paused replay lets the animations under way finish at the speed they started with, then everything is normal again.
+  if (pausedReplaySpeedTimer !== null) clearTimeout(pausedReplaySpeedTimer);
+  pausedReplaySpeedTimer = playing || currentPresentationSpeed() === 1 ? null : setTimeout(() => { pausedReplaySpeedTimer = null; setPresentationSpeed(1); }, 3000);
+}
+
 function clearReplaySession(): void {
+  setPresentationSpeed(1);
+  followReplayPlayback(false, replay.speed);
   replaySessionGeneration += 1;
   replayPresentationEpoch += 1;
   replayAutoPlayer?.dispose();
@@ -31937,6 +31956,7 @@ function clearReplaySession(): void {
 
 function replayPresentationReset(_controllerEpoch: number): void {
   replayPresentationEpoch += 1;
+  setPresentationSpeed(1);
   resetPlayback();
   clearCinematics(true);
   state.chargeWaiting = null; state.touchbackWaiting = null; state.kickoffWaiting = null; state.keywordWaiting = null; state.solidDefenceWaiting = null; state.swarmingWaiting = null; state.quickSnapWaiting = null; state.pickMeUpWaiting = null; state.pushWaiting = null; state.reRollWaiting = null; state.useInducementWaiting = null; // S48: a seek drops the notice; the next applied frame re-derives it
@@ -31959,7 +31979,7 @@ async function waitForReplayPresentation(epoch: number): Promise<void> {
       && !presentation.presenting
       && (void replayPresentationIdleProbe, true),
     now: () => Date.now(),
-    waitFrame: () => new Promise<void>((resolve) => setTimeout(resolve, 16)),
+    waitFrame: () => new Promise<void>((resolve) => setTimeout(resolve, Math.max(4, 16 / currentPresentationSpeed()))),
     timeoutMs: 30_000,
     onTimeout: () => {
       log('system', 'replay: presentation watchdog released a stalled command');
@@ -32212,17 +32232,20 @@ function installReplayBundle(bundle: ReplayBundle, preflighted?: PreflightedRepl
   applyFixedFieldFlip(game.value);
   let autoPlayer!: ReplayAutoPlayer;
   autoPlayer = new ReplayAutoPlayer({
-    step: async (present) => {
+    step: async (presentationSpeed) => {
       if (replaySessionGeneration !== sessionGeneration || replayController !== controller) return false;
-      return present
-        ? controller.commandForward()
-        : controller.commandForwardWithoutPresentation();
+      // Owner 12-14: every speed plays the animations, a fast one plays them faster.
+      setPresentationSpeed(presentationSpeed);
+      const advanced = await controller.commandForward();
+      if (!advanced && replaySessionGeneration === sessionGeneration) setPresentationSpeed(1); // the end of the replay
+      return advanced;
     },
     nextRealTimeDelayMs: () => controller.nextRealTimeDelayMs(),
     onState: ({ playing, speed }) => {
       if (replaySessionGeneration !== sessionGeneration || replayAutoPlayer !== autoPlayer) return;
       replay.playing = playing;
       replay.speed = speed;
+      followReplayPlayback(playing, speed);
     },
     onError: (error) => {
       if (replaySessionGeneration !== sessionGeneration || replayAutoPlayer !== autoPlayer) return;
@@ -34265,27 +34288,33 @@ export const gameStore = {
   replaySetSpeed(speed: ReplaySpeed): void { replayAutoPlayer?.setSpeed(speed); },
   replayCommandForward(): Promise<boolean> {
     replayAutoPlayer?.pause();
+    setPresentationSpeed(1); // a single step plays at its normal length
     return replayController?.commandForward() ?? Promise.resolve(false);
   },
   replayCommandBackward(): boolean {
     replayAutoPlayer?.pause();
+    setPresentationSpeed(1);
     return replayController?.commandBackward() ?? false;
   },
   replayTurnForward(): boolean {
     replayAutoPlayer?.pause();
+    setPresentationSpeed(1);
     return replayController?.turnForward() ?? false;
   },
   replayTurnBackward(): boolean {
     replayAutoPlayer?.pause();
+    setPresentationSpeed(1);
     return replayController?.turnBackward() ?? false;
   },
   /** Owner 09-27: the replayer's ">>" / "<<" — next / previous player activation. */
   replayActivationForward(): boolean {
     replayAutoPlayer?.pause();
+    setPresentationSpeed(1);
     return replayController?.activationForward() ?? false;
   },
   replayActivationBackward(): boolean {
     replayAutoPlayer?.pause();
+    setPresentationSpeed(1);
     return replayController?.activationBackward() ?? false;
   },
   replaySeek(cursor: number): void {

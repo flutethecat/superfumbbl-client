@@ -274,6 +274,8 @@ export function placeBackfillJoinCommands(replay: readonly Readonly<Record<strin
  *  - actingPlayer.skillsGrantedBy: the server fills it (ActingPlayer.addGrantedSkill, e.g. Wisdom of the White Dwarf)
  *    without emitting a model change, so a replay reduction never reconstructs it (Astra 10-15 round 11, upstream source).
  *  null and an absent field are treated alike (dialogParameter, targetSelectionState: null vs absent in the evidence).
+ *  In actingPlayer so are false and an empty list: a newer server adds such a field to every snapshot, while the replay
+ *  names it only once it is set (awaitingActionDeclaration, 2026-12-14, game 1973792: no live game got its history).
  *  Everything compared is listed in backfillContinuityProjection; anything else (markers, rosters, clocks, results
  *  other than the score) is not part of the check. */
 export const BACKFILL_CONTINUITY_IGNORED: Readonly<{ turnData: ReadonlySet<string>; actingPlayer: ReadonlySet<string> }> = Object.freeze({
@@ -312,7 +314,13 @@ export function backfillContinuityProjection(model: Readonly<GameJson>): Record<
     actingPlayer: (() => {
       // usedSkills is a server-side HashSet (ActingPlayer.toJsonValue): membership counts, order does not (Astra round 10).
       const record = continuityRecord(game.actingPlayer, BACKFILL_CONTINUITY_IGNORED.actingPlayer);
-      if (isPlainObject(record) && Array.isArray(record.usedSkills)) record.usedSkills = [...record.usedSkills].map((skill) => JSON.stringify(skill)).sort();
+      // initialAdjacentPartnerIds is one too.
+      if (isPlainObject(record)) {
+        for (const [key, value] of Object.entries(record)) {
+          if (value === false || (Array.isArray(value) && value.length === 0)) delete record[key];
+          else if (Array.isArray(value) && (key === 'usedSkills' || key === 'initialAdjacentPartnerIds')) record[key] = value.map((entry) => JSON.stringify(entry)).sort();
+        }
+      }
       return record;
     })(),
     score: [score(result.teamResultHome), score(result.teamResultAway)],

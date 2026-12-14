@@ -30,13 +30,20 @@ export const REPLAY_SPEED_LABELS = ['0.5×', '1×', '2×', '4×', '8×', '16×',
 export type ReplaySpeedIndex = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 export type ReplaySpeed = ReplaySpeedIndex | typeof REAL_TIME_REPLAY_SPEED;
 
+/** How many times faster than 1x a replay speed plays its animations. 0.5x only waits longer between commands, and real
+ *  time follows the recorded clock: both animate at their normal length. */
+export function replayPresentationSpeed(speed: ReplaySpeed): number {
+  return speed === REAL_TIME_REPLAY_SPEED || speed <= 1 ? 1 : REPLAY_TIMER_SETTINGS[1] / REPLAY_TIMER_SETTINGS[speed];
+}
+
 export interface ReplayAutoPlayerState {
   playing: boolean;
   speed: ReplaySpeed;
 }
 
 export interface ReplayAutoPlayerOptions {
-  step(present: boolean): Promise<boolean>;
+  /** Present the next command, with its animations `presentationSpeed` times faster than normal. */
+  step(presentationSpeed: number): Promise<boolean>;
   onState?(state: Readonly<ReplayAutoPlayerState>): void;
   onError?(error: unknown): void;
   /** Delay from the command immediately before the cursor to the command at the cursor. */
@@ -112,11 +119,13 @@ export class ReplayAutoPlayer {
     this.emit();
   }
 
-  private arm(generation: number): void {
+  /** `stepMs`: how long the command before this delay took to present. From 8x up it counts towards the delay - there the
+   *  presentation itself takes longer than the timer, and adding the two would play at about half the chosen speed. */
+  private arm(generation: number, stepMs = 0): void {
     if (!this.playing || this.disposed || this.timer || this.stepping) return;
     const delayMs = this.speed === REAL_TIME_REPLAY_SPEED
       ? this.nextRealTimeDelay()
-      : REPLAY_TIMER_SETTINGS[this.speed];
+      : Math.max(0, REPLAY_TIMER_SETTINGS[this.speed] - (this.speed >= 4 ? stepMs : 0));
     this.timer = this.scheduleTimer(() => {
       this.timer = null;
       void this.tick(generation);
@@ -135,8 +144,9 @@ export class ReplayAutoPlayer {
   private async tick(generation: number): Promise<void> {
     if (!this.playing || this.disposed || generation !== this.generation || this.stepping) return;
     this.stepping = true;
+    const startedAt = this.now();
     try {
-      const advanced = await this.options.step(this.speed <= 1 || this.speed === REAL_TIME_REPLAY_SPEED);
+      const advanced = await this.options.step(replayPresentationSpeed(this.speed));
       if (generation !== this.generation || this.disposed) return;
       if (!advanced) {
         this.playing = false;
@@ -151,7 +161,7 @@ export class ReplayAutoPlayer {
       this.options.onError?.(error);
     } finally {
       this.stepping = false;
-      if (this.playing && !this.disposed) this.arm(this.generation);
+      if (this.playing && !this.disposed) this.arm(this.generation, Math.max(0, this.now() - startedAt));
     }
   }
 
