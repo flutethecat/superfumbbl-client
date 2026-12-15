@@ -2831,7 +2831,7 @@
   "settings.info.chatToastTextSize": "Text size of the coach name and message in chat toasts. Minimum text size can raise it.",
   "settings.info.chatToastTextSizeDefault": "17 px",
   "settings.info.chatToastTextSizeSample": "coach: Good game!",
-  "settings.info.chatTranslate": "Yn dangos cyfieithiad o dan linellau sgwrs yr hyfforddwr arall a gwylwyr yn y gemau rydych chi'n eu chwarae. Nid wrth wylio nac mewn ailchwarae. Dim ond tan ddiwedd y gêm y cedwir cyfieithiadau.",
+  "settings.info.chatTranslate": "Yn dangos cyfieithiad o dan linellau sgwrs yr hyfforddwyr a’r gwylwyr yn y gemau rydych chi’n eu chwarae neu’n eu gwylio’n fyw. Nid mewn ailchwarae. Dim ond tan ddiwedd y gêm y cedwir cyfieithiadau.",
   "settings.info.chatTranslateNotice": "Mae llinellau sgwrs gan hyfforddwyr eraill a gwylwyr yn cael eu hanfon at wasanaeth cyfieithu Super FUMBBL i'w cyfieithu. Nid yw eich negeseuon eich hun.",
   "settings.info.chatToasts": "New chat messages pop up over the pitch.",
   "settings.info.checkerFont": "The font on the checker pieces.",

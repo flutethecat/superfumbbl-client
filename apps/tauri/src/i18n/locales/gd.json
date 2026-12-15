@@ -2831,7 +2831,7 @@
   "settings.info.chatToastTextSize": "Text size of the coach name and message in chat toasts. Minimum text size can raise it.",
   "settings.info.chatToastTextSizeDefault": "17 px",
   "settings.info.chatToastTextSizeSample": "coach: Good game!",
-  "settings.info.chatTranslate": "Seallaidh seo eadar-theangachadh fo loidhnichean cabadaich a’ choidse eile is an luchd-coimhead sna geamannan a chluicheas tu. Chan ann nuair a bhios tu a’ coimhead no ann an ath-chluichean. Cha chumar eadar-theangachaidhean ach gu deireadh a’ gheama.",
+  "settings.info.chatTranslate": "Seallaidh seo eadar-theangachadh fo loidhnichean cabadaich nan coidsichean is an luchd-coimhead sna geamannan a chluicheas tu no a choimheadas tu beò. Chan ann ann an ath-chluichean. Cha chumar eadar-theangachaidhean ach gu deireadh a’ gheama.",
   "settings.info.chatTranslateNotice": "Thèid loidhnichean cabadaich bho choidsichean eile is luchd-coimhead a chur gu seirbheis eadar-theangachaidh Super FUMBBL airson an eadar-theangachadh. Cha tèid na teachdaireachdan agad fhèin.",
   "settings.info.chatToasts": "New chat messages pop up over the pitch.",
   "settings.info.checkerFont": "The font on the checker pieces.",

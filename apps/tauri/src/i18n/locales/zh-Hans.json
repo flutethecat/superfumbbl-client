@@ -3550,7 +3550,7 @@
   "settings.info.chatToastTextSize": "聊天浮层中教练名和消息的文字大小。最小文字大小可能会将其提高。",
   "settings.info.chatToastTextSizeDefault": "17 px",
   "settings.info.chatToastTextSizeSample": "教练：干得不错！",
-  "settings.info.chatTranslate": "在你参加的比赛中，在对方教练和观众的聊天内容下方显示译文。观战和回放时不使用。译文只保留到比赛结束。",
+  "settings.info.chatTranslate": "在你参加或实时观战的比赛中，在教练和观众的聊天内容下方显示译文。回放时不使用。译文只保留到比赛结束。",
   "settings.info.chatTranslateNotice": "其他教练和观众的聊天内容会发送到 Super FUMBBL 翻译服务进行翻译。你自己的消息不会发送。",
   "settings.info.chatToasts": "新聊天消息会在球场上弹出。",
   "settings.info.checkerFont": "棋子上的字体。",

@@ -172,7 +172,7 @@ export const REPORT_ACTION_KIND: Readonly<Record<string, LogActionKind | null>> 
   kickoffTimeout: 'timeout', quickSnapRoll: 'quickSnap', kickoffSequenceActivationsCount: 'quickSnap',
   kickoffSequenceActivationsExhausted: 'quickSnap', blitzRoll: 'kickoffBlitz', solidDefenceRoll: 'solidDefence',
   extraReRoll: 'brilliantCoaching', cheeringFans: 'kickoff', kickoffDodgySnack: 'dodgySnack', dodgySnackRoll: 'dodgySnack',
-  kickoffPitchInvasion: 'kickoff', kickoffThrowARock: 'throwARock', kickoffRiot: 'kickoff', startHalf: 'halfStart',
+  kickoffPitchInvasion: 'kickoff', kickoffThrowARock: 'throwARock', kickoffOfficiousRef: 'referee', kickoffRiot: 'kickoff', startHalf: 'halfStart',
   turnEnd: 'turnEnd', weatherMageRoll: 'weather', weatherMageResult: 'weather',
   timeoutEnforced: null, // owner 11-04: the line carries its own 🚨
   // pre / post game

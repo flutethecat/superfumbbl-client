@@ -2831,7 +2831,7 @@
   "settings.info.chatToastTextSize": "Text size of the coach name and message in chat toasts. Minimum text size can raise it.",
   "settings.info.chatToastTextSizeDefault": "17 px",
   "settings.info.chatToastTextSizeSample": "coach: Good game!",
-  "settings.info.chatTranslate": "Показва превод под съобщенията в чата от другия треньор и зрителите в мачовете, които играете. Не работи при гледане и в повторения. Преводите се пазят само до края на мача.",
+  "settings.info.chatTranslate": "Показва превод под съобщенията в чата от треньорите и зрителите в мачовете, които играете или гледате на живо. Не се използва в повторенията. Преводите се пазят само до края на мача.",
   "settings.info.chatTranslateNotice": "Съобщенията в чата от други треньори и зрители се изпращат за превод към услугата за превод на Super FUMBBL. Вашите собствени съобщения не се изпращат.",
   "settings.info.chatToasts": "New chat messages pop up over the pitch.",
   "settings.info.checkerFont": "The font on the checker pieces.",

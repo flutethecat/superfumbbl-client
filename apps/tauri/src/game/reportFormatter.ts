@@ -11,7 +11,7 @@ import { breatheFireOutcome, breatheFirePassed } from './breatheFireOutcome';
 import { casualtyTierLabel } from './injuryOutcomeProjection';
 import { FIELD_DIRECTION_ABBR, isFieldDirection } from './logDirection';
 import { tEnglish } from '../i18n';
-import { seriousInjury as upstreamSeriousInjury } from './upstreamLog/model';
+import { playerById, seriousInjury as upstreamSeriousInjury, skillIntValue, skillWithProperty } from './upstreamLog/model';
 import { UPSTREAM_LOG_TABLES } from './upstreamLog/tables.generated';
 import { BB2025_INDUCEMENT_METADATA } from './inducementCatalog';
 import { inducementChipLabel } from './logic/coachPanelChips';
@@ -116,7 +116,6 @@ const genericD6Fields: Readonly<Record<string, readonly string[]>> = {
   dodgySnackRoll: ['roll'],
   hypnoticGazeRoll: ['roll', 'minimumRoll'],
   kickTeamMateRoll: ['rolls'],
-  officiousRefRoll: ['roll'],
   spellEffectRoll: ['roll'],
   steadyFootingRoll: ['roll', 'minimumRoll'],
   thenIStartedBlastin: ['roll'],
@@ -1386,13 +1385,26 @@ const formatters: Record<string, (report: Report, game: GameJson | null, context
     const a = argueTheCallRows(r, g);
     return `${a.head} ${a.children.join(' ')} | ${a.dice}`;
   },
+  // Owner 12-14: one line per Secret Weapon player, with the penalty roll and what it needed when the ruleset rolls one
+  // (upstream SecretWeaponBanMessage: "Penalty roll was N, banned on a X+"; rolls are 0 where the ban is automatic).
+  // Row-22 still holds: the flag is not the final word (I'll be back!, Argue the Call, a bribe can follow).
   secretWeaponBan: (r, g) => {
     const ids = Array.isArray(r.playerIds) ? (r.playerIds as string[]) : [];
+    if (!ids.length) return 'no Secret Weapon send-off this drive';
     const bans = Array.isArray(r.banArray) ? (r.banArray as unknown[]) : [];
-    const flagged = ids.filter((_, i) => !!bans[i]).map((pid) => pn(g, pid));
-    return flagged.length
-      ? `Secret Weapon${flagged.length > 1 ? 's' : ''} up for send-off: ${flagged.join(', ')}`
-      : 'no Secret Weapon send-off this drive';
+    const rolls = Array.isArray(r.rolls) ? (r.rolls as unknown[]) : [];
+    const lines = ids.map((pid, i) => {
+      const roll = Number(rolls[i] ?? 0);
+      let penalty = '';
+      if (roll > 0) {
+        const player = playerById(g, pid);
+        const need = skillIntValue(g, player, skillWithProperty(g, player, 'getsSentOffAtEndOfDrive'));
+        penalty = ` | penalty roll ${d6(roll, 'roll', playerDieOwner(g, pid))}${need > 0 ? `, sent off on ${need}+` : ''}`;
+      }
+      return bans[i] ? `Secret Weapon: ${pn(g, pid)} is up for send-off${penalty}` : `Secret Weapon: the ref overlooks ${pn(g, pid)}${penalty}`;
+    });
+    // a single line keeps the formatter's one-line path; several become one row each
+    return lines.join('\n');
   },
   pumpUpTheCrowdReRollLost: (r, g) => `${teamName(g, r.teamId)} loses ${r.rerollPumpUpTheCrowdOneDrive ?? '?'} Pump Up The Crowd reroll(s)`,
   showStarReRollLost: (r, g) => `${teamName(g, r.teamId)} loses ${r.rerollShowStarOneDrive ?? '?'} Show Star reroll(s)`,
@@ -1714,6 +1726,27 @@ const formatters: Record<string, (report: Report, game: GameJson | null, context
       : Number(r.amount ?? 0);
     return `Pitch Invasion | ${home} ${homeRolls}, ${away} ${awayRolls} | ${affected} player${affected === 1 ? '' : 's'} stunned`;
   },
+  // Owner 12-14: both teams' Officious Ref dice (D6 + Fan Factor, upstream KickoffOfficiousRefMessage), then who
+  // argues with the ref (their own officiousRefRoll follows).
+  kickoffOfficiousRef: (r, g) => {
+    const team = (home: boolean) => {
+      const rollRaw = home ? r.rollHome : r.rollAway;
+      const fansRaw = (home ? g?.gameResult?.teamResultHome : g?.gameResult?.teamResultAway)?.fanFactor;
+      const roll = rollRaw == null ? Number.NaN : Number(rollRaw);
+      const fans = fansRaw == null ? Number.NaN : Number(fansRaw);
+      const name = (home ? g?.teamHome.teamName : g?.teamAway.teamName) ?? (home ? 'Home' : 'Away');
+      const total = Number.isFinite(roll) && Number.isFinite(fans) ? ` + ${fans} Fan Factor = ${roll + fans}` : '';
+      return `${name} ${d6(home ? r.rollHome : r.rollAway, 'roll', home ? 'home' : 'away')}${total}`;
+    };
+    const hit = Array.isArray(r.playerIdsHit) ? (r.playerIdsHit as unknown[]) : [];
+    return [`Officious Ref | ${team(true)}, ${team(false)}`, ...hit.map((id) => `${pn(g, id)} gets into an argument with the ref`)].join('\n');
+  },
+  // Owner 12-14: the effect roll (upstream OfficiousRefRollMessage: 1 = sent off, else stunned).
+  officiousRefRoll: (r, g) => {
+    const head = `Officious Ref: ${pn(g, r.playerId)} ${hiddenTag('rolls ')}${d6(r.roll, 'roll', playerDieOwner(g, r.playerId))}`;
+    const roll = r.roll == null ? Number.NaN : Number(r.roll);
+    return Number.isFinite(roll) && roll >= 1 ? `${head} | ${roll === 1 ? 'sent off' : 'stunned'}` : head;
+  },
   kickoffThrowARock: (r, g) => `Throw a Rock | ${g?.teamHome.teamName ?? 'Home'} ${d6(r.rollHome)}, ${g?.teamAway.teamName ?? 'Away'} ${d6(r.rollAway)}`,
   kickoffRiot: (r) => r.roll ? `Riot | rolled ${d6(r.roll)}` : 'Riot | no roll required',
   spectators: (r, g) => {
@@ -1803,7 +1836,9 @@ export function activationCancelReport(context: ReportLogContext): Report | null
  *  replaces it, so its own row never counts for the activation it opens). Null when none is open. */
 export type OpenActivation = NonNullable<ReportLogContext['activation']>;
 export function openActivationBefore(context: ReportLogContext, report: Report): OpenActivation | null {
-  return String(report.reportId ?? '') === 'playerAction' ? null : context.activation ?? null;
+  const id = String(report.reportId ?? '');
+  // Neon 12-14: the Secret Weapon call is the end of the drive, never a step of the activation still open
+  return id === 'playerAction' || id === 'secretWeaponBan' ? null : context.activation ?? null;
 }
 /** The caller DISPLAYED `count` rows belonging to `activation` (the formatter cannot know a caller's visibility gate,
  *  live and replay gate differently, and a row surfaced late - behind a fireball - must still count for ITS activation,
@@ -2042,7 +2077,17 @@ export function formatReportLines(report: Report, game: GameJson | null, context
       return { ...line, action: { kind: 'heat' as const, side } };
     });
   }
-  const decorated = action ? lines.map((line) => ({ ...line, action })) : lines;
+  let decorated = action ? lines.map((line) => ({ ...line, action })) : lines;
+  // Neon 12-14: these reports name several players, so each row wears its own player's team (as turnEnd does); the
+  // Secret Weapon call closes any activation still open (it is the end of the drive, not a step of that activation).
+  if (reportId === 'secretWeaponBan') {
+    context.activation = null;
+    const ids = Array.isArray(report.playerIds) ? report.playerIds : [];
+    decorated = decorated.map((line, index) => ({ ...line, action: { ...(line.action ?? { kind: 'secretWeapon' as const }), side: playerServerSide(game, ids[index]) ?? null } }));
+  } else if (reportId === 'kickoffOfficiousRef') {
+    const hit = Array.isArray(report.playerIdsHit) ? report.playerIdsHit : [];
+    decorated = decorated.map((line, index) => (index === 0 ? line : { ...line, action: { ...(line.action ?? { kind: 'referee' as const }), side: playerServerSide(game, hit[index - 1]) ?? null } }));
+  }
   // Owner 10-15 (Graphical only): the Graphical version of each line, from the same report and the block sequence the
   // context holds; then advance the sequence. A failure here never touches the Text line.
   let graphical: (GraphicalLine | null | undefined)[] = [];
@@ -2051,6 +2096,7 @@ export function formatReportLines(report: Report, game: GameJson | null, context
     // activation is already closed when the cancel report is formatted, so the step is explicit here)
     graphical = reportId === 'playerAction' ? decorated.map((line) => graphicalFromLine(line, 0))
       : reportId === 'playerActionCancelled' ? decorated.map((line) => graphicalFromLine(line, 1))
+      : reportId === 'kickoffOfficiousRef' ? decorated.map((line, index) => graphicalFromLine(line, index === 0 ? 0 : 1)) // the arguing players under the roll-off
       : graphicalLines(report, game, context, decorated, handoffCatch);
   } catch {
     graphical = [];

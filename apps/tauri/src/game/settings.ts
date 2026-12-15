@@ -466,7 +466,7 @@ export interface AppSettings extends ConfirmationSettings, SettingsReflowFeature
   /** Text size for authored Final-Fantasy chat toasts only. The global UI text
    *  floor can still raise the effective size above this preference. */
   chatToastTextSize: number;
-  /** Owner 10-12 / 12-10: translate incoming chat in the coach's own match to this language ('' = Off, the default).
+  /** Owner 10-12 / 12-10: translate incoming chat in the match the coach plays or watches live to this language ('' = Off, the default).
    *  One of the Super FUMBBL server's languages (game/chatTranslate.ts). */
   chatTranslateTarget: '' | ChatTranslateLanguage;
   /** Owner 2026-07-08: pop a toast on an incoming chat line (default on). When OFF,

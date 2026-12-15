@@ -949,23 +949,31 @@ const chatBubbleList = computed(() => settings.chatStyle === 'bubbles'
 const chatBubbleTimes = computed(() => chatEntries.value.map((e) => e.time));
 /** Perf (JLeav 1.0.296): chat rows keyed by the entry's identity, not its index (a capped chat shifted every row). */
 const chatRowKeyList = computed(() => logRowKeys(chatEntries.value));
-// Owner 12-10 (chat auto-translate, game/chatTranslate.ts): only in the match the local coach is playing - never
-// spectating, never replays - and the translations go when that match ends or the coach leaves it.
+// Owner 12-10 (chat auto-translate, game/chatTranslate.ts): in the match the local coach is playing and, since owner
+// 12-14, in a live game they are spectating - never replays - and the translations go when that match ends or they leave it.
 /** Games whose end was seen (Sol r1): latched, so a dismissed concession notice or a trailing frame never reopens it. */
 const chatTranslateEnded = new Set<string>();
+/** Neon 12-14: a spectator's screen can trail the live feed (paused, rewound, or pacing out the last plays); the end of
+ *  the game (or a concession) is read from the newest frame received, so the match closes the moment it ends. */
+function chatTranslateLiveFeedOver(): boolean {
+  return props.mode === 'spectate' && gameStore.spectatorLiveFeedOver.value;
+}
 const chatTranslateMatch = computed(() => {
   const g = gameStore.game.value as (ChatTranslateGameFacts & { teamHome?: { coach?: unknown }; teamAway?: { coach?: unknown } }) | null;
   if (!g || g.gameId == null) return '';
   const id = String(g.gameId);
   if (chatTranslateEnded.has(id)) return '';
-  if (chatTranslateGameOver(g, { conceded: !!gameStore.state.concedeNotice, finalPresentation: !!gameStore.state.endGame.finalPresentationReady })) {
+  if (chatTranslateGameOver(g, { conceded: !!gameStore.state.concedeNotice, finalPresentation: !!gameStore.state.endGame.finalPresentationReady })
+    || chatTranslateLiveFeedOver()) {
     chatTranslateEnded.add(id);
     return '';
   }
-  // the local coach's own seat must be PROVEN (strict match with the connected coach), never the Home fallback
-  const live = props.mode === 'play' && gameStore.isPlaying.value && !gameStore.isReplay.value
-    && gameStore.state.sessionState === 'joined' && gameStore.blockPresentationSeat.value !== null;
-  return live ? id : '';
+  if (gameStore.isReplay.value || gameStore.state.sessionState !== 'joined' || gameStore.state.demoMode) return '';
+  // play: the local coach's own seat must be PROVEN (strict match with the connected coach), never the Home fallback
+  const playing = props.mode === 'play' && gameStore.isPlaying.value && gameStore.blockPresentationSeat.value !== null;
+  // owner 12-14: a live game watched as a spectator (its own lines are found by the signed-in coach names)
+  const spectating = props.mode === 'spectate' && !gameStore.isPlaying.value;
+  return playing || spectating ? id : '';
 });
 /** Owner 12-13: the language picker in the Chat window's settings bar, the same setting as Settings > UI > Chat. Its
  *  hover says where translation works. */
@@ -983,12 +991,15 @@ const chatTranslatePick = computed({
   },
 });
 watch([() => gameStore.game.value?.gameId, () => !!settings.chatTranslateTarget && chatBarShown.value], ([id, on], [was]) => { if (!on || id !== was) chatTranslateNote.value = false; });
-/** Names that count as "own" for the own-line rule: the proven seat's coach and the signed-in coach names. */
+/** Names that count as "own" for the own-line rule: the proven seat's coach, the name a spectate joined under and the
+ *  signed-in coach names. */
 const chatTranslateLocalCoaches = computed(() => {
   const g = gameStore.game.value as { teamHome?: { coach?: unknown }; teamAway?: { coach?: unknown } } | null;
   const seat = gameStore.blockPresentationSeat.value;
   const seatCoach = seat === 'home' ? g?.teamHome?.coach : seat === 'away' ? g?.teamAway?.coach : undefined;
-  return [typeof seatCoach === 'string' ? seatCoach : '', settings.coach, settings.coach40k].filter((c) => !!c && !!c.trim());
+  // Neon 12-14: a spectator has no seat; the name this connection joined under is theirs (it may differ from Settings)
+  const joinedAs = props.mode === 'spectate' ? gameStore.spectatorJoinedCoach.value : null;
+  return [typeof seatCoach === 'string' ? seatCoach : '', joinedAs ?? '', settings.coach, settings.coach40k].filter((c) => !!c && !!c.trim());
 });
 /** Lines that arrived while live chat was hidden in a replay review: sent once they are shown (owner 12-10 Q13). */
 const chatTranslatesHeld = new Set<object>();
@@ -1006,14 +1017,17 @@ function offerChatTranslation(entry: { kind: string; text: string; side?: string
 watch(
   () => liveChatEntries.value,
   (entries, previous = []) => {
-    if (!chatTranslateMatch.value || !settings.chatTranslateTarget) return;
+    if (!chatTranslateMatch.value || !settings.chatTranslateTarget || settings.chatDisabled) return;
     for (const entry of newlyAppendedChatOccurrences(entries, previous)) {
       if (reviewChatHidden.value) chatTranslatesHeld.add(entry); else offerChatTranslation(entry);
     }
   },
 );
+// Neon 12-14: lines held while chat was off, or translation was set to Off, are never sent later
+watch(() => settings.chatDisabled || !settings.chatTranslateTarget, (off) => { if (off) chatTranslatesHeld.clear(); });
 watch(reviewChatHidden, (hidden) => {
   if (hidden || !chatTranslatesHeld.size) return;
+  if (!chatTranslateMatch.value) { chatTranslatesHeld.clear(); return; } // the match ended while they were hidden
   const live = new Set<object>(liveChatEntries.value);
   for (const entry of liveChatEntries.value) if (chatTranslatesHeld.has(entry) && live.has(entry)) offerChatTranslation(entry);
   chatTranslatesHeld.clear();

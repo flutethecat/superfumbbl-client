@@ -25,6 +25,7 @@ const DICE_REPORT_IDS = new Set([
   'dedicatedFans',
   'defectingPlayers',
   'kickoffDodgySnack',
+  'kickoffOfficiousRef', // owner 12-14: both teams' dice (rollHome / rollAway)
   'kickoffPitchInvasion',
   'kickoffResult',
   'kickoffScatter',
@@ -45,6 +46,8 @@ const DICE_REPORT_IDS = new Set([
 export function reportCarriesDisplayedDice(report: Record<string, unknown>): boolean {
   if (/roll/i.test(String(report.reportId ?? ''))) return true;
   if (DICE_REPORT_IDS.has(String(report.reportId ?? ''))) return true;
+  // owner 12-14: the Secret Weapon end-of-drive call, with its penalty rolls where the ruleset rolls them
+  if (report.reportId === 'secretWeaponBan') return Array.isArray(report.playerIds) && report.playerIds.length > 0;
   if (report.reportId === 'turnEnd') {
     return (Array.isArray(report.knockoutRecoveryArray) && report.knockoutRecoveryArray.length > 0)
       || (Array.isArray(report.heatExhaustionArray) && report.heatExhaustionArray.length > 0);

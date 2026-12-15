@@ -1,12 +1,12 @@
 // Owner 10-12 (chat auto-translate), rebuilt 12-11 on order-66 per spec-translate-hosting-2026-12-10.md §10.4e.
 //
-// Incoming chat lines from the OTHER people in the coach's own match are sent to the Super FUMBBL relay
+// Incoming chat lines from the OTHER people in the match the coach plays or watches live are sent to the Super FUMBBL relay
 // (https://translate.superfumbbl.com, LibreTranslate behind it) and the translation is shown under the line.
 //
 // Rules this module keeps (owner 12-10 grilling):
 //  - the log entries are never touched: translations live in a small store beside the chat, keyed by message text;
-//  - only while the local coach is IN a match as a coach (never spectating, never replays); the store is emptied and
-//    late answers are dropped when that match ends or the coach leaves it (`setMatch`);
+//  - only while the local coach is IN a match as a coach or, since owner 12-14, spectating a live game (never replays);
+//    the store is emptied and late answers are dropped when that match ends or the coach leaves it (`setMatch`);
 //  - the request carries the message text only: no author name, no coach header, nothing about the local coach;
 //  - in memory only, at most 2,000 lines; never on disk, in settings, bug reports or logs;
 //  - nothing waits on it; failures are silent (one dev-log line per run, never chat text) and pause sending 60 s.
@@ -262,7 +262,7 @@ export function createChatTranslator(options: ChatTranslatorOptions) {
     options.onFirstError?.(detail);
   }
 
-  /** The match the local coach is playing ('' = none). A change empties the store and drops answers on the way. */
+  /** The match the local coach is playing or watching live ('' = none). A change empties the store and drops answers on the way. */
   function setMatch(next: string): void {
     if (next === match) return;
     match = next;

@@ -20,6 +20,7 @@ import { freezeSpectatorValue, reduceSpectatorCheckpoint, sameSpectatorIdentity,
 import { SpectatorIngress, type SpectatorReceipt } from './replay/spectatorIngress';
 import { LiveSpectateHistory, BACKFILL_NEEDLE_LENGTH, classifySpectatorPacket, estimatedSpectatorBytes } from './replay/liveSpectateHistory';
 import { passDestinationFromGame, chargeWaitingFromGame, touchbackWaitingFromGame, kickoffWaitingFromGame, solidDefenceWaitingFromGame, swarmingWaitingFromGame, quickSnapWaitingFromGame, usablePlayerCount, pickMeUpWaitingFromGame, keywordWaitingFromGame, pushWaitingFromGame, reRollWaitingFromGame, useInducementWaitingFromGame, penaltyShootoutPresentation, interactivePrayerDialog, isPrayerPlayerChoiceMode, isIntensiveTrainingMode, concedeNoticeFromGame, interceptionWaitFromGame } from './passiveSpectatorProjection';
+import { chatTranslateGameOver, type ChatTranslateGameFacts } from './chatTranslate';
 export { passDestinationFromGame } from './passiveSpectatorProjection';
 import { armInterceptionTagFlight, interceptionTagFlightMatches, interceptionTagHiddenAt, reduceInterceptionTag, retireInterceptionTag, showInterceptionTag, type InterceptionTag } from './interceptionTag';
 import { claimDiceStats, clearDisplayedDiceRows, diceStats, displayedDiceRows, emptyTally, ingestDiceReports, noteActivation, noteTurnEnd } from './diceStats';
@@ -6845,6 +6846,17 @@ const spectatorReviewState = computed(() => {
       : spectatorTransport?.history.staleReason ?? spectatorIngress?.history.staleReason ?? null,
     controls,
   };
+});
+const spectatorLiveFeedOverState = computed((): boolean => {
+  void spectatorReviewRevision.value;
+  if (state.demoMode) return false;
+  const head = spectatorIngress?.history.head;
+  return !!head && chatTranslateGameOver(head.model as ChatTranslateGameFacts, {
+    conceded: !!concedeNoticeFromGame(head.model), finalPresentation: !!head.durableProjection.endGame?.finalPresentationReady });
+});
+const spectatorJoinedCoachState = computed((): string | null => {
+  void spectatorReviewRevision.value; void state.sessionState; void state.demoMode;
+  return lastConnect?.mode === 'spectator' && !state.demoMode ? lastConnect.params.coach : null;
 });
 watch(() => { void spectatorReviewRevision.value; return spectatorTransport?.review.source === 'live-review'; },
   () => { spectatorLiveChatOpen.value = false; resetSpectatorChatUnread(); }, { flush: 'sync' });
@@ -32873,6 +32885,12 @@ export const gameStore = {
   replayIsOfFinishedGame: () => { const f = (replayBundle?.finalState as { finished?: unknown } | undefined)?.finished; return f === true || (typeof f === 'string' && f.trim().length > 0 && f.trim().toLowerCase() !== 'false'); },
   /** The name this client joined the live game under as a spectator; null when it is not spectating one. */
   spectatingAs: () => (lastConnect?.mode === 'spectator' && !state.demoMode ? lastConnect.params.coach : null),
+  /** Owner 12-14 (Neon r1-r3): has the newest live frame a spectator RECEIVED ended the game (finished, end-game turn
+   *  mode, statistics dialog, final presentation or a concession)? The game on screen can trail it - paused, rewound,
+   *  or still pacing out the last plays at the live edge - and chat is not paced. A boolean, re-read on every packet. */
+  spectatorLiveFeedOver: spectatorLiveFeedOverState,
+  /** The name this client joined the live game under as a spectator, re-read on every packet and session change. */
+  spectatorJoinedCoach: spectatorJoinedCoachState,
   /** Astra confirmation 10-19 (P3): increments on every playback reset (see resetPlayback). */
   playbackResetRev: computed(() => playbackResetRev.value),
   /** Strict seat for ownership presentation/decision gates; null on missing or ambiguous coach identity. */
