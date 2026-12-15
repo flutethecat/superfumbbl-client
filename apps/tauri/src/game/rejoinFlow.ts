@@ -19,6 +19,7 @@
 import { reactive, watch } from 'vue';
 import type { SessionState } from '@fumbbl40k/ffb-protocol';
 import { gameStore } from './store';
+import { fumbblLogin } from './fumbblLoginState';
 import type { TeamChoiceEntry } from './teamChoice';
 import { t } from '../i18n';
 
@@ -30,7 +31,7 @@ export interface RejoinLaunch {
   opponent?: string;
   /** a throw/rejection out of rejoinById itself (pre-socket) — nothing else would surface it */
   launchError: string | null;
-  /** S44 (owner 09-29): the same window also tracks every OFFICIAL FUMBBL join (password lobby, JNLP, rejoin).
+  /** S44 (owner 09-29): the same window also tracks every OFFICIAL FUMBBL join (own-login lobby, JNLP, rejoin).
    *  'rejoin' (default) keeps the fork wording; 'join' says "Joining"/"Join failed". */
   action?: 'join' | 'rejoin';
   /** step label for a join by game name (gameId 0) */
@@ -41,7 +42,7 @@ export interface RejoinLaunch {
   refusal?: { status: string; message: string } | null;
   /** S44 point 8: set only after a Not Your Team refusal found the exact spelling; the ONE "Try again" click */
   correction?: { text: string; retry: (() => void) | null } | null;
-  /** official join with no stored password: a refused/closed attempt needs a fresh JNLP */
+  /** official join with nobody logged in: a refused/closed attempt needs a fresh JNLP */
   jnlpNeeded?: boolean;
   /** S44 round 2: asked when the window fails — a one-click password join by id when a usable rejoin target and a stored
    *  password exist (e.g. a drop after the server accepted us, before the game state), else null */
@@ -99,7 +100,9 @@ function notesFor(launch: RejoinLaunch, failed: boolean): string[] {
   const notes: string[] = [];
   if (launch.notice) notes.push(launch.notice);
   if (failed && launch.correction) notes.push(launch.correction.text);
-  if (failed && launch.jnlpNeeded) notes.push('No FUMBBL password is saved, so this game needs a fresh JNLP. Use Open JNLP on the Play page.');
+  if (failed && launch.jnlpNeeded && !fumbblLogin.login) notes.push(fumbblLogin.supported
+    ? 'You are not logged in to FUMBBL. Log in in Settings, or use Open JNLP on the Play page.'
+    : 'This version cannot log in to FUMBBL. Update Super FUMBBL, or use Open JNLP on the Play page.');
   if (failed && launch.refusal && isNotYourTeamStatus(launch.refusal.status)) {
     notes.push(`The coach name sent was '${launch.coach}'. The server compares it letter for letter.`);
   }
@@ -278,7 +281,7 @@ export function startRejoin(params: {
   })();
 }
 
-/** S44: track one OFFICIAL FUMBBL join attempt in the same window (password lobby, JNLP or rejoin). Returns the live
+/** S44: track one OFFICIAL FUMBBL join attempt in the same window (own-login lobby, JNLP or rejoin). Returns the live
  *  (reactive) launch so the join path can attach a refusal or a correction to it. */
 export function trackOfficialJoin(launch: RejoinLaunch): RejoinLaunch {
   rejoinFlow.launch = { action: 'join', ...launch };

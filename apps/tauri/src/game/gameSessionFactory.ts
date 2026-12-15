@@ -6,6 +6,8 @@ import { isForkServerUrl } from './forkAccess';
 import { withEntropy } from './mouseEntropy';
 import { clientIdentityForServer } from './clientIdentity';
 import { APPROVED_FFB_SERVER_VERSIONS, lastServerVersion, serverVersionBlock, serverVersionRefusal } from './serverVersionGate';
+import { fumbblChallengeAnswerer } from './fumbblLogin';
+import { FUMBBL_WS_URL } from './settings';
 import { clientVersionBlock, clientVersionJoinGate, noteSeatTaken } from './clientVersionGate';
 
 export interface GameSessionTarget { url: string; compression?: boolean }
@@ -48,7 +50,12 @@ export function createGameSession(target: GameSessionTarget): GameSession {
     if (!join.listOnly) pendingSeat = !refusal && join.mode === 'player' && join.coach ? { coach: join.coach, gameId: join.gameId, gameName: join.gameName ?? null } : null;
     return refusal;
   };
-  const session = new GameSession({ url: target.url, compression: target.compression ?? true, decorateOutgoing: withEntropy, joinGate, clientIdentity: clientIdentityForServer });
+  const session = new GameSession({
+    url: target.url, compression: target.compression ?? true, decorateOutgoing: withEntropy, joinGate, clientIdentity: clientIdentityForServer,
+    // The website login answers FUMBBL's own game server and nobody else (the exact address, not "a fumbbl.com host"):
+    // another server could hand us a FUMBBL challenge and log in with the answer.
+    ...(target.url === FUMBBL_WS_URL ? { challengeAnswerer: fumbblChallengeAnswerer } : {}),
+  });
   session.on('join', (command) => {
     if (!pendingSeat || command.clientMode !== 'player' || String(command.coach ?? '').toLowerCase() !== pendingSeat.coach.toLowerCase()) return;
     acceptedCoach = pendingSeat.coach;

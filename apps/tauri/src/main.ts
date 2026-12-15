@@ -8,6 +8,7 @@ import './styles/lm-blades.css';
 import './styles/lm-game-menu.css';
 import './styles/lm-game/index.css';
 import { initCredentials } from './game/credentials';
+import { refreshFumbblLogin } from './game/fumbblLogin';
 import { installBootErrorLatch } from './game/appPatchBoot';
 import { installFocusClickGuard } from './game/focusClickGuard';
 import { installFontStackVariables } from './game/fontStacks';
@@ -56,6 +57,7 @@ async function boot() {
   // Pull the fork password out of the OS credential store (or the encrypted fallback, moving any legacy clear-text copy)
   // BEFORE mount, so the sync resolveJoinCreds seam can never resolve an empty password.
   await initCredentials();
+  await refreshFumbblLogin(); // who is logged in on fumbbl.com (the shell's record, no network); needs the password loaded
   try {
     const nuffle = new FontFace('Nuffle', 'url(/fonts/Nuffle.otf)');
     await nuffle.load();

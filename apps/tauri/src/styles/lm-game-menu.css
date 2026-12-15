@@ -14,7 +14,6 @@
 /* full-width rows; a long translated label wraps instead of widening the panel */
 .sf-lm .lm-game-menu-rows .sf-btn { width: 100%; white-space: normal; padding-top: 6px; padding-bottom: 6px; }
 .sf-lm .lm-game-menu-hint { margin: -4px 0 0; line-height: 1.35; color: var(--ui-muted); text-align: center; }
-.sf-lm .lm-game-menu-foot { margin-top: 12px; text-align: center; }
 /* Game statistics: the shared grid (components/GameMenuStats.vue, App.vue .pg-stats rules) on League Manager columns,
    with the League Manager seat inks so the home / away numbers stay readable in the light scheme too. */
 .sf-lm.lm-game-menu .pg-stats { margin-bottom: 10px; }
@@ -44,7 +43,7 @@
    slider like the Retro menu's labels do, never below the League Manager sizes. */
 .sf-lm .lm-game-menu-rows .sf-btn { font-size: max(var(--ui-min-text-size, 12px), 12px); }
 .sf-lm.lm-game-menu > .hm-band h2 { font-size: max(var(--ui-min-text-size, 12px), 20px); }
-.sf-lm .lm-game-menu-hint, .sf-lm .lm-game-menu-foot { font-size: max(var(--ui-min-text-size, 12px), 12px); }
+.sf-lm .lm-game-menu-hint { font-size: max(var(--ui-min-text-size, 12px), 12px); }
 .sf-lm.lm-game-menu .pg-stat-cell { font-size: max(var(--ui-min-text-size, 12px), 0.98rem); }
 .sf-lm.lm-game-menu .pg-stat-cell.pg-stat-label { font-size: max(var(--ui-min-text-size, 12px), 11px); }
 /* High contrast (Settings > Accessibility): the .sf-lm root declares its own tokens, which shadow the html-level

@@ -1,6 +1,6 @@
 import { createGameSession } from './gameSessionFactory';
 import { forkFeaturesEnabled } from './forkAccess';
-import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   GameSession,
   isRecoverableFumbblLobbyStatus,
@@ -32,7 +32,6 @@ import {
   listEntryCoaches,
   resolveExactCoachName,
   storedFumbblCoach,
-  storedFumbblPassword,
   type CoachLookup,
 } from './officialCoachName';
 import {
@@ -43,6 +42,7 @@ import {
   usableOfficialRejoinTarget,
   type OfficialJoinTarget,
 } from './officialRejoinTarget';
+import { fumbblLogin, fumbblLoginFor, officialLoginReady } from './fumbblLoginState';
 import { isNotYourTeamStatus, rejoinFlow, trackOfficialJoin, type RejoinLaunch } from './rejoinFlow';
 import { pickTeam, type TeamChoiceEntry } from './teamChoice';
 import { t, liveSet, lt, type LocalText } from '../i18n';
@@ -73,9 +73,9 @@ export interface FumbblLobby {
   teamName: string;
   gameId?: number;
   sourceName?: string;
-  /** Owner 09-24: opened with the stored coach + password (no JNLP) — the list needs no credential, the join
-   *  runs the normal password challenge; the coach picks the game AND its own team from the server's list. */
-  password?: boolean;
+  /** Opened with the website login (no JNLP) — the list needs no credential, the join answers the server's challenge
+   *  with the login; the coach picks the game AND its own team from the server's list. */
+  ownLogin?: boolean;
 }
 
 export const fumbblLobby = ref<FumbblLobby | null>(null);
@@ -139,7 +139,7 @@ function surfaceOfficialFailure(message: string): void {
   if (launch && !launch.launchError && !launch.refusal) launch.launchError = message;
 }
 
-/** The rejoin target for the "Connection closed" prompt: only with a stored password and the account it was made for. */
+/** The rejoin target for the "Connection closed" prompt: only with the login of the account it was made for. */
 export function officialRejoinTarget(): OfficialJoinTarget | null {
   return usableOfficialRejoinTarget();
 }
@@ -197,16 +197,15 @@ export function stageFumbblPlayerLobby(lobby: FumbblLobby, auth: string): void {
   }));
 }
 
-/** Owner 09-24: "My FUMBBL games" — open the lobby with the saved coach + password and list the coach's open
- *  games straight away. No JNLP, no website round-trip; the join authenticates with the password challenge. */
-export function stageFumbblPasswordLobby(
+/** Owner 09-24: "My FUMBBL games" — open the lobby for the logged-in coach and list the coach's open games straight
+ *  away. No JNLP; the join is answered by the website login. */
+export function stageFumbblLoginLobby(
   coach: string,
-  password: string,
   /** S44: a rejoin names its own server and skips the list request (the game id is already known) */
   options: { server?: { url: string; compression: boolean }; list?: boolean } = {},
 ): void {
-  const lobby: FumbblLobby = { coach, teamId: '', teamName: '', sourceName: t('jnlp.lobby.myFumbblGames'), password: true };
-  stageFumbblLobby(lobby, (prepared) => prepared.prepareFumbblLobbyWithPassword({ coach, password, gameId: 0, mode: 'player' }), options.server);
+  const lobby: FumbblLobby = { coach, teamId: '', teamName: '', sourceName: t('jnlp.lobby.myFumbblGames'), ownLogin: true };
+  stageFumbblLobby(lobby, (prepared) => prepared.prepareFumbblLobbyWithLogin({ coach, password: '', gameId: 0, mode: 'player' }), options.server);
   const prepared = preparedFumbblSession;
   const generation = preparedFumbblGeneration;
   if (!prepared || options.list === false) return;
@@ -242,7 +241,7 @@ function stageFumbblLobby(
   preparedFumbblConnectTimer = setTimeout(() => {
     if (generation !== preparedFumbblGeneration || prepared !== preparedFumbblSession) return;
     if (prepared.state !== 'connecting' && prepared.state !== 'versioning') return;
-    liveSet(fumbblLobbyError, 'value', () => lobby.password ? t('jnlp.text.fumbblDidNotFinish') : t('jnlp.text.fumbblDidNotFinish2'));
+    liveSet(fumbblLobbyError, 'value', () => lobby.ownLogin ? t('jnlp.text.fumbblDidNotFinish') : t('jnlp.text.fumbblDidNotFinish2'));
     surfaceOfficialFailure(fumbblLobbyError.value);
     fumbblLobbyState.value = 'closed';
     closePreparedFumbblSession();
@@ -283,7 +282,7 @@ function stageFumbblLobby(
     // Owner 10-17: the server-version gate refused the seat; the App modal explains it (no second, generic failure)
     if (prepared.refusal) { fumbblLobbyError.value = prepared.refusal; fumbblLobbyState.value = 'closed'; return; }
     if (!fumbblLobbyError.value) {
-      liveSet(fumbblLobbyError, 'value', () => t('jnlp.text.lobbyConnectionClosed', { code, reason: reason ? `: ${reason}` : '', advice: lobby.password ? t('jnlp.text.openMyFumbblGames') : t('jnlp.text.reloadTheJnlpTo') }));
+      liveSet(fumbblLobbyError, 'value', () => t('jnlp.text.lobbyConnectionClosed', { code, reason: reason ? `: ${reason}` : '', advice: lobby.ownLogin ? t('jnlp.text.openMyFumbblGames') : t('jnlp.text.reloadTheJnlpTo') }));
       if (!preparedFumbblHandedOff) surfaceOfficialFailure(fumbblLobbyError.value);
     }
   });
@@ -338,17 +337,17 @@ function beginOfficialLaunch(lobby: FumbblLobby, target: FumbblJoinTarget, url: 
   return launch;
 }
 
-/** "Try again" of a failed official window: one click, a password join by id of the kept target. */
+/** "Try again" of a failed official window: one click, a join by id of the kept target. */
 function officialTryAgain(): (() => void) | null {
   const kept = usableOfficialRejoinTarget();
   if (!kept) return null;
-  return () => { const now = usableOfficialRejoinTarget(); if (now) startOfficialPasswordJoin(now, { action: 'rejoin' }); };
+  return () => { const now = usableOfficialRejoinTarget(); if (now) startOfficialLoginJoin(now, { action: 'rejoin' }); };
 }
 
 /** Keep THE rejoin target once the server accepted the join (and again with the served game id). Only for the stored
- *  account, and only while a password is stored: no other login could rejoin it. Holds no token and no password. */
+ *  account, and only while it is logged in: no other login could rejoin it. Holds no token and no password. */
 function recordOfficialJoin(params: NonNullable<typeof preparedFumbblActiveParams>, viaJnlp: boolean, servedGameId?: number): void {
-  if (!storedFumbblPassword() || !equalsIgnoringAsciiCase(storedFumbblCoach(), params.coach)) {
+  if (!officialLoginReady() || !equalsIgnoringAsciiCase(storedFumbblCoach(), params.coach)) {
     clearOfficialRejoinTarget();
     return;
   }
@@ -377,10 +376,10 @@ async function correctNotYourTeam(launch: RejoinLaunch, sent: string, serverName
   const exact = await resolveExactCoachName(stored, serverNames(), coachLookupOverride, 'server-game');
   if (currentOfficialLaunch() !== launch || !differsOnlyInCase(stored, exact.name)) return;
   if (!correctStoredCoachName(exact.name)) return; // the text below appears only when the stored name really changed
-  const retryable = !!storedFumbblPassword();
+  const retryable = officialLoginReady();
   launch.correction = {
     text: coachCorrectedNotice(stored, exact.name),
-    retry: retryable ? () => { startOfficialPasswordJoin({ ...target, coach: exact.name }, { action: 'join' }); } : null,
+    retry: retryable ? () => { startOfficialLoginJoin({ ...target, coach: exact.name }, { action: 'join' }); } : null,
   };
   if (!retryable) launch.jnlpNeeded = true;
 }
@@ -487,7 +486,10 @@ function connectFumbblPlayer(
   // S44: a password join puts the account's exact spelling on the wire (source order: the server's own list entry
   // for this game, the public coach lookup, the name as typed). A JNLP join keeps the JNLP's own name and wire.
   const entry = target.gameId ? fumbblLobbyGames.value.find((e) => Number(e.gameId) === target.gameId) : undefined;
-  if (!lobby.password || target.coachIsExact) {
+  // the website login's coach name IS the account's exact spelling: nothing to look up
+  const login = lobby.ownLogin ? fumbblLoginFor(lobby.coach) : null;
+  if (login) { lobby.coach = login.coachName; launch.coach = login.coachName; }
+  if (!lobby.ownLogin || login || target.coachIsExact) {
     proceedFumbblPlayer(prepared, generation, lobby, target, fumbbl, launch, listEntryCoaches(entry));
     return;
   }
@@ -548,8 +550,15 @@ function proceedFumbblPlayer(
     gameId: target.gameId, gameName: target.gameName,
     teamId: lobby.teamId || undefined, teamName: lobby.teamName || undefined,
     opponentTeamId: target.opponentTeamId, opponentCoach: target.opponentCoach,
-    viaJnlp: !lobby.password,
+    viaJnlp: !lobby.ownLogin,
   };
+  // The website can fail to answer before the server ever accepted us (no network for a moment): then a first join gets a
+  // Try again too. Nothing is kept as a rejoin target for it: the server's own refusals keep today's rule.
+  if (lobby.ownLogin) {
+    launch.tryAgain = () => officialTryAgain() ?? (prepared.authFailure && officialLoginReady() && equalsIgnoringAsciiCase(storedFumbblCoach(), retryTarget.coach)
+      ? () => { startOfficialLoginJoin(retryTarget, { action: 'join' }); }
+      : null);
+  }
   watchOfficialRefusal(prepared, launch, retryTarget, entryNames);
   watchOfficialTeamList(prepared, launch, lobby, retryTarget);
 
@@ -558,7 +567,7 @@ function proceedFumbblPlayer(
     gameName: target.gameName,
     teamId: lobby.teamId || undefined,
     teamName: lobby.teamName || undefined,
-    ...(lobby.password ? { coach: lobby.coach } : {}),
+    ...(lobby.ownLogin ? { coach: lobby.coach } : {}),
   });
 
   if (preparedFumbblHandedOff) {
@@ -575,7 +584,7 @@ function proceedFumbblPlayer(
   // lobby, so the waiting board's VS banner had nothing but the coach name. The server's own open-games list is
   // the one source naming both teams of a game that has not started: ask for it once, on this socket, before the
   // join (the list branch spends no token - the same request "List Games" makes). Never blocks or fails the join.
-  if (!lobby.password && target.gameId && !fumbblLobbyGames.value.some((e) => Number(e.gameId) === target.gameId)) {
+  if (!lobby.ownLogin && target.gameId && !fumbblLobbyGames.value.some((e) => Number(e.gameId) === target.gameId)) {
     try { prepared.requestPreparedGameList(); } catch { /* the banner keeps what the join knew */ }
     // Astra 10-17 r2: that list request is the first join funnel the server-version gate sees; a refusal closed the
     // socket, so no hand-off (the store would only report a dead socket over the modal's own explanation)
@@ -588,7 +597,7 @@ function proceedFumbblPlayer(
     launch: joinNow,
     // the server accepted the join (before any game state): from here a drop can be rejoined
     onJoinAccepted: () => {
-      if (preparedFumbblActiveParams) recordOfficialJoin(preparedFumbblActiveParams, !lobby.password);
+      if (preparedFumbblActiveParams) recordOfficialJoin(preparedFumbblActiveParams, !lobby.ownLogin);
     },
     onAccepted: (servedGameId) => {
       const params = preparedFumbblActiveParams;
@@ -597,30 +606,29 @@ function proceedFumbblPlayer(
       officialStatusOff = null;
       officialTeamListOff?.();
       officialTeamListOff = null;
-      if (params) recordOfficialJoin(params, !lobby.password, servedGameId);
+      if (params) recordOfficialJoin(params, !lobby.ownLogin, servedGameId);
       // the correction is told once, in the join window; nothing about it goes to the game log
     },
   });
 }
 
 /**
- * S44: join (or rejoin) an official game by id/name with the stored coach + password: password lobby, then the join.
- * The password is read from the credential holder here, at the moment of the attempt. Every call is one click;
+ * S44: join (or rejoin) an official game by id/name with the website login: own lobby, then the join. Every call is one click;
  * nothing schedules it. Returns false (with the reason in the window) when it cannot start.
  */
-export function startOfficialPasswordJoin(target: OfficialJoinTarget, options: { action?: 'join' | 'rejoin'; opponent?: string } = {}): boolean {
-  const password = storedFumbblPassword();
+export function startOfficialLoginJoin(target: OfficialJoinTarget, options: { action?: 'join' | 'rejoin'; opponent?: string } = {}): boolean {
+  const canLogIn = officialLoginReady();
   const opponent = options.opponent ?? target.opponentCoach;
   const sameAccount = equalsIgnoringAsciiCase(storedFumbblCoach(), target.coach);
   const launch = trackOfficialJoin({
     action: options.action ?? 'rejoin', gameId: target.gameId ?? 0, gameLabel: officialGameLabel(target),
-    coach: target.coach, url: target.url, opponent, launchError: null, jnlpNeeded: !password || !sameAccount,
+    coach: target.coach, url: target.url, opponent, launchError: null, jnlpNeeded: !canLogIn || !sameAccount,
     tryAgain: officialTryAgain,
   });
-  if (!password || !sameAccount) {
-    // never make a password response for another account's game
-    liveSet(launch, 'launchError', () => !password
-      ? t('jnlp.text.noFumbblPasswordIs')
+  if (!canLogIn || !sameAccount) {
+    // never answer for another account's game
+    liveSet(launch, 'launchError', () => !canLogIn
+      ? fumbblLogin.supported ? t('login.website.ended') : t('login.website.update')
       : t('jnlp.text.theSavedFumbblAccount'));
     clearOfficialRejoinTarget();
     return false;
@@ -630,7 +638,7 @@ export function startOfficialPasswordJoin(target: OfficialJoinTarget, options: {
     return false;
   }
   setOfficialRejoinTarget(target); // the one target, held for this attempt so its failure window can offer Try again
-  stageFumbblPasswordLobby(target.coach, password, { server: { url: target.url, compression: target.compression }, list: false });
+  stageFumbblLoginLobby(target.coach, { server: { url: target.url, compression: target.compression }, list: false });
   const lobby = fumbblLobby.value;
   if (!lobby) return false;
   activeOfficialLaunch = launch;
@@ -659,7 +667,7 @@ export function rejoinOfficialGame(): boolean {
     activeOfficialLaunch = launch;
     return false;
   }
-  return startOfficialPasswordJoin(kept, { action: 'rejoin' });
+  return startOfficialLoginJoin(kept, { action: 'rejoin' });
 }
 
 function connectFumbblPlayerWhenReady(
@@ -709,8 +717,8 @@ export function fumbblJoinLoaded(gameId?: number, match?: BrowserMatch): void {
   if (!lobby || (gameId !== undefined && (!Number.isInteger(gameId) || gameId <= 0))) return;
   const ownTeam = match?.teams.find((team) => lobby.teamId && String(team.teamId ?? '') === lobby.teamId)
     ?? match?.teams.find((team) => team.coach?.toLowerCase() === lobby.coach.toLowerCase());
-  // Owner 09-24: a password lobby has no team until the coach picks a listed game — take it from the entry.
-  if (lobby.password && !lobby.teamId && ownTeam?.teamId != null) {
+  // Owner 09-24: an own-login lobby has no team until the coach picks a listed game — take it from the entry.
+  if (lobby.ownLogin && !lobby.teamId && ownTeam?.teamId != null) {
     lobby.teamId = String(ownTeam.teamId);
     lobby.teamName = ownTeam.name || '';
   }
@@ -733,6 +741,17 @@ export function clearFumbblLobby(): void {
   fumbblLobbyWaitTarget.value = '';
   fumbblLobbyState.value = 'idle';
 }
+
+/** A lobby opened with the stored login belongs to that login. When the coach logs in or out on the website, close it
+ *  (Refresh opens a new one) instead of listing and joining as the previous coach. A join under way is left alone. */
+watch(() => fumbblLogin.login?.coachId ?? null, () => {
+  if (fumbblLobby.value?.ownLogin && (!preparedFumbblHandedOff || fumbblLobbyState.value === 'closed')) clearFumbblLobby();
+}, { flush: 'sync' });
+/** A join that failed because the login had ended closes its lobby only after that change. */
+watch(fumbblLobbyState, (state) => {
+  const lobby = fumbblLobby.value;
+  if (state === 'closed' && lobby?.ownLogin && !(officialLoginReady() && equalsIgnoringAsciiCase(storedFumbblCoach(), lobby.coach))) clearFumbblLobby();
+});
 
 export type JnlpRouteResult =
   | 'blocked' // owner 10-17: refused by the launch gate (a required update is pending)

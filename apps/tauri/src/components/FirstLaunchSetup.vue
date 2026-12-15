@@ -8,8 +8,8 @@ import { D6_FACE_VALUES, PitchRenderer, blockFacesReady, bundledSkillBadgeUrl, t
 import D6Face from './D6Face.vue';
 import SetupLogStylePreview from './SetupLogStylePreview.vue';
 import { settings, settingsProvenance } from '../game/settings';
+import { lmRootClass } from '../game/lmTheme';
 import { setLowPerformanceMode } from '../game/lowPerformanceMode';
-import { credentialStore, flushFumbblPassword } from '../game/credentials';
 import { importFumbblMarkings } from '../game/fumbblMarkingsImport';
 import { invalidateMarkingsImports } from '../game/markingRules';
 import { openExternal } from '../game/openExternal';
@@ -33,6 +33,11 @@ import { $t, availableLocales, terms, useLiveSet, liveValue } from '../i18n';
 /** i18n live-switch registrations owned by this component (released on unmount; src/i18n LIVE-SWITCH POLICY). */
 const liveSetHere = useLiveSet();
 import { t } from '../i18n';
+import FumbblLoginPanel from './FumbblLoginPanel.vue';
+
+/** Owner 12-14: the wizard wears the interface style (Modern by default), like Settings and the login window. */
+const modern = computed(() => settings.uiStyle === 'modern');
+function btn(kind: '' | 'primary' | 'small' = ''): string { return modern.value ? `sf-btn ${kind}`.trim() : ''; }
 
 const props = defineProps<{
   /** Present only when the host has a Home pane (another branch); absent = that step is skipped entirely. */
@@ -224,10 +229,6 @@ onBeforeUnmount(() => invalidateMarkingsImports());
 
 // Owner 10-06: the Super FUMBBL (fork) account entry is NOT part of the wizard; Settings → General keeps it.
 
-// Both password fields debounce their keychain write (400 ms); leaving the step is faster than that, so flush.
-function flushPasswords(): void {
-  void flushFumbblPassword();
-}
 
 // Step 9: "Import Mod Pack" — the same native importer Settings → Art uses, result inline (packBusy is above).
 const packStatus = ref('');
@@ -264,8 +265,7 @@ async function applyImportedPack(target?: InstalledAssetPack): Promise<void> {
 }
 
 const cardBody = ref<HTMLElement | null>(null);
-watch(index, (_, previous) => {
-  if (steps.value[previous]?.kind === 'login') flushPasswords();
+watch(index, () => {
   optionRefs.value = [];
   void nextTick(() => { cardBody.value?.scrollTo?.({ top: 0 }); focusInitial(); });
 });
@@ -280,7 +280,7 @@ function focusables(): HTMLElement[] {
 function focusInitial(): void {
   const root = shellEl.value;
   if (!root) return;
-  const target = root.querySelector<HTMLElement>('[role="radio"][tabindex="0"]') ?? root.querySelector<HTMLElement>('.setup-next');
+  const target = root.querySelector<HTMLElement>('[role="radio"][tabindex="0"]') ?? root.querySelector<HTMLElement>('.fumbbl-login-btn') ?? root.querySelector<HTMLElement>('.setup-next');
   target?.focus();
 }
 function onShellKeydown(event: KeyboardEvent): void {
@@ -301,13 +301,12 @@ function back(): void { if (index.value > 0) index.value -= 1; }
 function next(): void { if (!isLast.value) index.value += 1; }
 function finish(): void {
   invalidateMarkingsImports(); // Astra 10-09: a markings import still out must not land after the wizard is done
-  flushPasswords();
   emit('finish');
 }
 </script>
 
 <template>
-  <div ref="shellEl" class="setup-shell" :class="{ 'setup-shell--overlay': overlay }" role="dialog" aria-modal="true"
+  <div ref="shellEl" class="setup-shell" :class="[lmRootClass(settings.uiStyle), { 'setup-shell--overlay': overlay }]" role="dialog" aria-modal="true"
     aria-labelledby="first-launch-setup-title" data-testid="first-launch-setup" @keydown="onShellKeydown">
     <div class="setup-card">
       <header class="setup-head">
@@ -382,13 +381,13 @@ function finish(): void {
           </label>
           <p v-if="choiceError" class="setup-error" role="alert">
             {{ choiceError }}
-            <button v-if="retryPick" type="button" class="setup-secondary setup-retry" @click="retry">{{ $t('setupWizard.tryAgain') }}</button>
+            <button v-if="retryPick" type="button" class="setup-secondary setup-retry" :class="btn('small')" @click="retry">{{ $t('setupWizard.tryAgain') }}</button>
           </p>
           <div v-if="step.id === 'skills' && selectedFor(step) === 'markings'" class="setup-markings-import">
             <label class="setup-field">{{ $t('setupWizard.coach') }}
               <input v-model="markingsCoach" type="text" spellcheck="false" :placeholder="$t('setupWizard.fumbblCoach')" :disabled="markingsBusy" />
             </label>
-            <button type="button" class="setup-secondary" :disabled="markingsBusy" @click="importMarkings">{{ $t('setupWizard.importMyMarkingsFrom') }}</button>
+            <button type="button" class="setup-secondary" :class="btn()" :disabled="markingsBusy" @click="importMarkings">{{ $t('setupWizard.importMyMarkingsFrom') }}</button>
             <p v-if="markingsStatus" class="setup-hint" aria-live="polite">{{ markingsStatus }}</p>
           </div>
         </template>
@@ -396,33 +395,26 @@ function finish(): void {
         <!-- Step 7: FUMBBL login (bound exactly as Settings → General / the old setup splash). -->
         <template v-else-if="step.kind === 'login'">
           <section class="setup-panel">
-            <label class="setup-field">{{ $t('setupWizard.setupPanel.coachName') }}
-              <input v-model="settings.coach" type="text" autocomplete="username" :placeholder="$t('setupWizard.setupPanel.yourFumbblCoachName')" />
-            </label>
-            <label class="setup-field">{{ $t('setupWizard.setupPanel.password') }}
-              <input v-model="settings.password" type="password" autocomplete="current-password" :placeholder="$t('setupWizard.setupPanel.fumbblPassword')" />
-            </label>
-            <p class="setup-hint">{{ $t('setupWizard.setupPanel.storedLocallyOnThis') }}</p>
-            <p v-if="settings.password && credentialStore.fumbbl !== 'normal'" class="setup-hint" role="status">{{ credentialStore.fumbbl === 'encrypted' ? $t('login.passwordStore.encrypted') : $t('login.passwordStore.session') }}</p>
+            <FumbblLoginPanel :modern="modern" />
           </section>
         </template>
 
         <!-- Step 8: only when the host provides a Home pane. -->
         <template v-else-if="step.kind === 'homeLogin'">
           <div class="setup-actions-row">
-            <button type="button" class="setup-secondary" @click="homeLogin?.open()">{{ $t('setupWizard.setupActionsRow.openFumbblCom') }}</button>
+            <button type="button" class="setup-secondary" :class="btn()" @click="homeLogin?.open()">{{ $t('setupWizard.setupActionsRow.openFumbblCom') }}</button>
           </div>
         </template>
 
         <!-- Step 9: mod packs. -->
         <template v-else-if="step.kind === 'modPacks'">
           <div class="setup-actions-row">
-            <button type="button" class="setup-secondary" :disabled="packBusy || assetMods.busy" @click="importModPack">{{ $t('setupWizard.setupActionsRow.importModPack') }}</button>
+            <button type="button" class="setup-secondary" :class="btn()" :disabled="packBusy || assetMods.busy" @click="importModPack">{{ $t('setupWizard.setupActionsRow.importModPack') }}</button>
           </div>
           <ul v-if="importedPacks.length" class="setup-pack-list" aria-live="polite">
             <li v-for="entry in importedPacks" :key="entry.pack.installId" class="setup-pack-row">
               <span class="setup-hint">{{ entry.status }}</span>
-              <button v-if="!entry.applied && packCapabilityLabels(entry.pack).length" type="button" class="setup-secondary" :disabled="packBusy" @click="applyImportedPack(entry.pack)">
+              <button v-if="!entry.applied && packCapabilityLabels(entry.pack).length" type="button" class="setup-secondary" :class="btn()" :disabled="packBusy" @click="applyImportedPack(entry.pack)">
                 {{ $t('setupWizard.setupPackList.useItNowP0', { p0: packCapabilityLabels(entry.pack).join(', ') }) }}
               </button>
             </li>
@@ -465,7 +457,7 @@ function finish(): void {
       </div>
 
       <footer class="setup-footer">
-        <button type="button" class="setup-back" :disabled="index === 0" @click="back">{{ $t('setupWizard.setupFooter.back') }}</button>
+        <button type="button" class="setup-back" :class="btn()" :disabled="index === 0" @click="back">{{ $t('setupWizard.setupFooter.back') }}</button>
         <!-- owner 2026-07-14: build credit + Twitch link (moved off the menu bar onto the old setup splash; since 10-06
              it lives on the wizard's last step). -->
         <span v-if="isLast" class="setup-build-credit">
@@ -474,14 +466,14 @@ function finish(): void {
         </span>
         <span class="setup-footer-spacer"></span>
         <button v-if="step.kind === 'login' || step.kind === 'modPacks' || step.kind === 'homeLogin'" type="button"
-          class="setup-skip" :disabled="picksLocked" @click="isLast ? finish() : next()">{{ step.kind === 'login' ? $t('setupWizard.setupFooter.skipForNow') : $t('setupWizard.setupFooter.skip') }}</button>
-        <button v-if="!isLast" type="button" class="setup-next" :disabled="picksLocked" @click="next">{{ $t('setupWizard.setupFooter.next') }}</button>
-        <button v-else type="button" class="setup-next setup-finish" :disabled="picksLocked" @click="finish">{{ $t('setupWizard.setupFooter.finish') }}</button>
+          class="setup-skip" :class="btn()" :disabled="picksLocked" @click="isLast ? finish() : next()">{{ step.kind === 'login' ? $t('setupWizard.setupFooter.skipForNow') : $t('setupWizard.setupFooter.skip') }}</button>
+        <button v-if="!isLast" type="button" class="setup-next" :class="btn('primary')" :disabled="picksLocked" @click="next">{{ $t('setupWizard.setupFooter.next') }}</button>
+        <button v-else type="button" class="setup-next setup-finish" :class="btn('primary')" :disabled="picksLocked" @click="finish">{{ $t('setupWizard.setupFooter.finish') }}</button>
       </footer>
     </div>
     <!-- Owner 11-12: always in the window's bottom-right corner; ends setup at once, keeping the choices made so far
          (and the defaults for the rest), exactly as Finish does. -->
-    <button type="button" class="setup-skip-corner" data-testid="setup-skip-corner" :disabled="picksLocked" @click="finish">{{ $t('setupWizard.setupFooter.skipSetup') }}</button>
+    <button type="button" class="setup-skip-corner" :class="btn()" data-testid="setup-skip-corner" :disabled="picksLocked" @click="finish">{{ $t('setupWizard.setupFooter.skipSetup') }}</button>
   </div>
 </template>
 
@@ -501,6 +493,8 @@ function finish(): void {
   position: absolute;
   right: max(16px, env(safe-area-inset-right));
   bottom: max(16px, env(safe-area-inset-bottom));
+}
+.setup-skip-corner:not(.sf-btn) {
   min-height: 44px;
   padding: 10px 20px;
   color: var(--ui-text);
@@ -510,8 +504,8 @@ function finish(): void {
   border-radius: 6px;
   cursor: pointer;
 }
-.setup-skip-corner:hover:not(:disabled), .setup-skip-corner:focus-visible { border-color: var(--ui-heading); }
-.setup-skip-corner:disabled { cursor: default; opacity: 0.45; }
+.setup-skip-corner:not(.sf-btn):hover:not(:disabled), .setup-skip-corner:not(.sf-btn):focus-visible { border-color: var(--ui-heading); }
+.setup-skip-corner:not(.sf-btn):disabled { cursor: default; opacity: 0.45; }
 .setup-shell--overlay { z-index: 9000; background: color-mix(in srgb, var(--ui-secondary, #000) 55%, transparent); }
 .setup-card {
   display: flex;
@@ -639,8 +633,8 @@ function finish(): void {
 .setup-twitch-link { color: #9146ff; }
 .setup-twitch-link:hover { color: #b48cff; }
 .setup-option[aria-disabled='true'] { cursor: progress; opacity: 0.7; }
-.setup-next:disabled { cursor: progress; opacity: 0.6; }
-.setup-back, .setup-skip, .setup-secondary {
+.setup-next:not(.sf-btn):disabled { cursor: progress; opacity: 0.6; }
+.setup-back:not(.sf-btn), .setup-skip:not(.sf-btn), .setup-secondary:not(.sf-btn) {
   padding: 8px 16px;
   color: var(--ui-text);
   font-size: max(var(--ui-min-primary-text-size, 16px), 1rem);
@@ -649,9 +643,10 @@ function finish(): void {
   border-radius: 6px;
   cursor: pointer;
 }
-.setup-retry { margin-left: 8px; padding: 4px 10px; }
-.setup-back:disabled, .setup-skip:disabled, .setup-secondary:disabled { cursor: default; opacity: 0.45; }
-.setup-next {
+.setup-retry { margin-left: 8px; }
+.setup-retry:not(.sf-btn) { padding: 4px 10px; }
+:is(.setup-back, .setup-skip, .setup-secondary):not(.sf-btn):disabled { cursor: default; opacity: 0.45; }
+.setup-next:not(.sf-btn) {
   padding: 9px 22px;
   color: var(--ui-text-on-primary);
   font-size: max(var(--ui-min-primary-text-size, 16px), 1rem);
@@ -661,5 +656,27 @@ function finish(): void {
   border-radius: 6px;
   cursor: pointer;
 }
-.setup-next:hover { background: var(--ui-active); }
+.setup-next:not(.sf-btn):hover { background: var(--ui-active); }
+
+/* Modern interface style (owner 12-14): the League Manager panel, band title and square fields. */
+.sf-lm .setup-card { padding: 0 0 16px; background: linear-gradient(var(--sf-panel-top), var(--sf-panel-bottom)), var(--ui-surface); border: 2px solid var(--sf-panel-line); border-radius: 2px; box-shadow: 0 4px 0 var(--sf-panel-drop), inset 0 1px 0 var(--sf-panel-hi); }
+.sf-lm .setup-head { padding: 12px 20px 0; border-left: 4px solid var(--ui-heading); margin-bottom: 12px; }
+.sf-lm .setup-body { padding: 4px 20px 8px 24px; }
+.sf-lm .setup-footer { margin: 0 24px; border-top: 2px solid var(--sf-panel-line); }
+.sf-lm .setup-head h1 { font-family: var(--sf-band-title-font); font-weight: normal; line-height: 1.15; text-transform: uppercase; }
+.sf-lm .setup-progress { font-family: var(--sf-band-font); letter-spacing: 0.08em; }
+.sf-lm .setup-rail li { border-radius: 0; background: var(--sf-panel-line); }
+.sf-lm .setup-rail li[data-state='done'] { background: color-mix(in srgb, var(--ui-primary) 70%, var(--sf-panel-line)); }
+.sf-lm .setup-rail li[data-state='current'] { background: var(--ui-heading); }
+.sf-lm .setup-option { background: var(--ui-surface-2); border-color: var(--sf-panel-line); border-radius: 2px; box-shadow: var(--sf-bevel); }
+.sf-lm .setup-option:hover { border-color: var(--ui-heading); }
+.sf-lm .setup-option:focus-visible { outline-color: var(--ui-focus); }
+.sf-lm .setup-option[aria-checked='true'] { border-color: var(--ui-heading); background: color-mix(in srgb, var(--ui-primary) 24%, var(--ui-surface-2)); }
+.sf-lm .setup-radio { border-color: var(--ui-muted); }
+.sf-lm .setup-option[aria-checked='true'] .setup-radio { border-color: var(--ui-heading); background: radial-gradient(circle, var(--ui-heading) 0 45%, transparent 50%); }
+.sf-lm .setup-option-title { font-family: var(--sf-band-font); }
+.sf-lm .setup-option-desc, .sf-lm .setup-hint { color: color-mix(in srgb, var(--ui-text) 78%, var(--ui-muted)); }
+.sf-lm .setup-field input[type='text'], .sf-lm .setup-field input[type='password'], .sf-lm .setup-field select { min-height: 40px; font-family: var(--font-body); background: var(--ui-surface-2); border: 2px solid var(--sf-panel-line); border-radius: 2px; }
+.sf-lm .setup-field :is(input, select):focus-visible { outline: 2px solid var(--ui-focus); outline-offset: 2px; }
+.sf-lm .setup-check input, .sf-lm .setup-controls-shortcuts input { width: 18px; height: 18px; accent-color: var(--ui-primary); }
 </style>

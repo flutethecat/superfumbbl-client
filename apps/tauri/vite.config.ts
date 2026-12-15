@@ -28,6 +28,8 @@ const assetPackBuilder = process.env.F40KMOD_BUILDER_UI === '1';
 // Discord SSO and tournament polling are compiled out. Bug reports stay (config-web accepts a public-edition report).
 // Fail closed (owner 09-29): exactly 'public' or 'fork', else the build throws (read-edition.mjs).
 const edition = readEdition(new URL('./edition.json', import.meta.url));
+// Owner 12-14: a build from the public repo (scripts/public-export.mjs flips src/game/buildSource.ts).
+const publicRepo = /PUBLIC_REPO_BUILD: boolean = true;/.test(readFileSync(new URL('./src/game/buildSource.ts', import.meta.url), 'utf-8'));
 let gitSha = 'nogit';
 try { gitSha = execSync('git rev-parse --short HEAD', { encoding: 'utf-8' }).trim(); } catch { /* not a git checkout */ }
 
@@ -50,6 +52,7 @@ export default defineConfig({
       enabled: process.env.FUMBBL_APP_PATCH === '1',
       appVersion,
       outDir: fileURLToPath(new URL('./dist-patch', import.meta.url)),
+      publicRepo,
     }),
     ...(assetPackBuilder ? [{
       name: 'f40kmod-builder-entry',

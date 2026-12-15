@@ -3,15 +3,11 @@
  * It holds no JNLP token and no password, and NO COPY of the password or anything derived from it (no hash, no length).
  * It is bound to the account it was made for (the exact stored coach string, ASCII case aside, no trimming), and it is
  * cleared whenever it could belong to something else: any other join starting (fork, official, spectate, replay), the
- * coach leaving on purpose, the game finishing, the stored coach name changing to another account, or ANY change of the
- * stored FUMBBL password.
- *
- * How a password change is noticed: a `watchEffect` that merely READS `settings.password`. Vue re-runs it whenever the
- * field is written with a different value (the v-model, the keychain hydrate, the file loader all write this one
- * reactive field), and the effect stores nothing: the signal is "it ran again", not a value.
+ * coach leaving on purpose, the game finishing, or the stored coach name changing to another account.
  */
 import { watchEffect } from 'vue';
 import { equalsIgnoringAsciiCase } from './officialCoachName';
+import { fumbblLogin, officialLoginReady } from './fumbblLoginState';
 import { settings } from './settings';
 
 export interface OfficialJoinTarget {
@@ -25,7 +21,7 @@ export interface OfficialJoinTarget {
   teamName?: string;
   opponentTeamId?: string;
   opponentCoach?: string;
-  /** the game was joined with a JNLP: its token cannot be reused, so a rejoin uses the saved password */
+  /** the game was joined with a JNLP: its token cannot be reused, so a rejoin uses the website login */
   viaJnlp?: boolean;
 }
 
@@ -35,13 +31,6 @@ let watching = false;
 function ensureWatch(): void {
   if (watching) return;
   watching = true;
-  // password: any change of the stored value drops the target. The first run only subscribes.
-  let passwordSubscribed = false;
-  watchEffect(() => {
-    void settings.password;
-    if (!passwordSubscribed) { passwordSubscribed = true; return; }
-    clearOfficialRejoinTarget();
-  }, { flush: 'sync' });
   // coach: another account drops it; a case-only correction of the same account keeps it
   let coachSubscribed = false;
   watchEffect(() => {
@@ -69,14 +58,18 @@ export function peekOfficialRejoinTarget(): OfficialJoinTarget | null {
 /** Why the kept target cannot be used right now, in plain words; null when it can (or when nothing is kept). */
 export function officialRejoinProblem(): string | null {
   if (!target) return null;
-  if (!settings.password) return 'No FUMBBL password is saved, so a fresh JNLP is needed to get back into this game.';
+  if (!officialLoginReady()) {
+    return fumbblLogin.supported
+      ? 'You are not logged in to FUMBBL. Log in in Settings, or use a fresh JNLP to get back into this game.'
+      : 'This version cannot log in to FUMBBL. Update Super FUMBBL, or use a fresh JNLP to get back into this game.';
+  }
   if (!equalsIgnoringAsciiCase(settings.coach, target.coach)) {
     return 'The saved FUMBBL account is not the one this game was joined with, so a fresh JNLP is needed.';
   }
   return null;
 }
 
-/** The target, only when a password is stored and the stored coach name is the account it was made for. */
+/** The target, only when the coach can log in and the stored coach name is the account it was made for. */
 export function usableOfficialRejoinTarget(): OfficialJoinTarget | null {
   return target && !officialRejoinProblem() ? target : null;
 }

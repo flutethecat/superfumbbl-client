@@ -177,6 +177,7 @@ import { CROSSHAIR_GLIDE_MS, RAIL_COLOR, crosshairTargetKey, easeOutCubic, railL
 import { rushTargetForPlayer } from './rushTarget';
 import { MOVE_BADGE_MAX, activationShowsMoveBadge, moveBadgeIndex, moveBadgeNormalLeft, moveBadgeSide } from './moveRemaining';
 import { STADIUM_STAND_TILE, lowYSidelineTeam, stadiumRiserEdge, stadiumStandFacing, stadiumStandTileColumn, stadiumStandTileTransform, stadiumStandTileUpright, stadiumStandMirror, type StadiumStandColour, stadiumStandVariant, type StadiumStandSide } from './stadiumTiles';
+import { STADIUM_3D_RAISED_EDGE, sidelineFixtureColumns } from './sidelineFixtures';
 import { broadcastCameraPlacements } from './stadiumProps';
 import { onPitchLabelsChanged, pitchLabel, pitchLabelRevision } from './pitchLabels'; // i18n 10-23: drawn display words
 import { FONT_DISPLAY_FAMILY } from './fontStacks'; // owner 10-23: Cyrillic/CJK system faces behind Nuffle on every pitch label
@@ -12509,6 +12510,11 @@ export class PitchRenderer {
     this.dugoutLayer.sortableChildren = true;
     this.dugoutGroundLayer.sortableChildren = true;
     this.dugoutHits = []; // owner 2026-07-08: rebuilt below for the direct dugout click hit-test
+    this.drawnRaisedEdge = this.sidelineRaisedEdge();
+    this.drawnPlainDugoutFloor = this.plainDugoutFloor();
+    // A redraw outside refresh() may put the boxes on other columns: no player keeps the square he left.
+    for (const key of this.dugoutSquareKeys) this.playersBySquare.delete(key);
+    this.dugoutSquareKeys = [];
     // Owner 10-11: the box labels are Graduate C lettering, one cached texture per label text (letteringFor); the ones
     // this draw does not use are destroyed at the end (and here, when there is nothing to draw).
     const dugoutFonts = displayFontState();
@@ -12549,9 +12555,8 @@ export class PitchRenderer {
       // Owner 2026-07-07 (case 356 → 357): a HALF-square gap from the pitch — the columns sit
       // half a square out (home 15.5-17.5 / away −3.5..−1.5). A full square (case 356) read as
       // too far; half keeps a slim gap beside the touchline.
-      const columns = isHome
-        ? [PITCH_ROWS + 0.5, PITCH_ROWS + 1.5, PITCH_ROWS + 2.5]
-        : [-3.5, -2.5, -1.5];
+      // Owner 12-14: beside the 3D stadium's raised edge they stand midway between it and the touchline.
+      const columns = sidelineFixtureColumns(isHome, this.drawnRaisedEdge);
       const trim = isHome ? 0x3a5bb0 : 0xb03a3a;
       const physicalChrome = this.chromePitchPresentation;
       // home defends x=0 (south), away x=25 (north). Owner 2026-07-07 (case 356): the
@@ -12607,7 +12612,11 @@ export class PitchRenderer {
         for (let x = X0; x <= X1; x++) {
           for (const y of columns) {
             const quad = squareQuad(x, y);
-            if (this.stoneTexture) {
+            if (this.drawnPlainDugoutFloor) {
+              // Owner 12-14: in the 3D stadium the cobble floor blended into the cobbled walkway around it; a plain dark
+              // floor inside the team trim reads as its own place and lets the players stand out.
+              ground.poly(quad.points.flat()).fill({ color: 0x14171c });
+            } else if (this.stoneTexture) {
               const matrix = this.tileTexMatrix(x, y, this.stoneTexture.width, this.stoneTexture.height);
               ground.poly(quad.points.flat()).fill({ texture: this.stoneTexture, matrix });
               ground.poly(quad.points.flat()).fill({ color: 0x0a0c10, alpha: 0.22 });
@@ -12809,6 +12818,7 @@ export class PitchRenderer {
           if (!player) throw new Error('dugout player is missing from its team roster');
           const anchor = squareAnchor(x, column);
           this.playersBySquare.set(squareKey(x, column), data.playerId);
+          this.dugoutSquareKeys.push(squareKey(x, column));
           if (data.playerId === this.selectedPlayerId) {
             const halo = new Graphics();
             const haloScale = depthScale(x, column);
@@ -13040,14 +13050,15 @@ export class PitchRenderer {
    *  from the pitch), south rows x0..x8 with the header at x8 (LOS) and 8 at x0 (south end zone).
    *  Away mirrors: east margin (PITCH_ROWS+0.5..+2.5), north rows x17..x25, header at x17, 8 at x25. */
   private drawOneTrack(isHome: boolean): void {
+    const beside = sidelineFixtureColumns(!isHome, this.sidelineRaisedEdge());
     const columns = isHome
-      ? [-3.5, -2.5, -1.5]
+      ? beside
       // #197 (owner): the SCORE column (ci 2) must sit on the INSIDE (pitch-facing) edge for BOTH teams.
       // Home's west margin already puts ci 2 at -1.5 (nearest the pitch). The away east margin was a straight
       // copy (ci 2 → +2.5, the OUTSIDE edge), so REVERSE the away column order — ci 0(RR)/1(turn)/2(score)
       // now map to +2.5/+1.5/+0.5, mirroring home so the score piece faces the pitch. columns[ci] drives the
       // header, the numbered cells, and placeToken alike, so all three columns mirror together as units.
-      : [PITCH_ROWS + 2.5, PITCH_ROWS + 1.5, PITCH_ROWS + 0.5];
+      : beside.reverse();
     const headerX = isHome ? 8 : 17; // header row, nearest the LOS
     const dir = isHome ? -1 : 1; // step toward this team's end zone (home south, away north)
     const rowOf = (v: number) => headerX + dir * v; // v=0 → header; v=1..8 → number cells
@@ -20255,6 +20266,33 @@ export class PitchRenderer {
     this.drawStadiumBody();
     this.stadiumDrawKey = this.stadiumInputKey();
     this.ensureStadiumBake();
+    // Owner 12-14: the dugouts and trackers move with the surround they stand in (a stand style or stadium change).
+    if (this.drawnRaisedEdge !== this.sidelineRaisedEdge() || this.drawnPlainDugoutFloor !== this.plainDugoutFloor()) {
+      this.redrawDugoutsWithArrows();
+      this.drawTurnTrack();
+      // The markers that point at a dugout player follow him.
+      this.syncFocusArrow(true);
+      if (this.crosshairTarget && 'dugoutPlayerId' in this.crosshairTarget) {
+        this.drawCrosshair(typeof performance !== 'undefined' ? performance.now() : Date.now());
+      }
+    }
+  }
+  /** Whether the dugouts were last drawn with the plain floor (see plainDugoutFloor). */
+  private drawnPlainDugoutFloor = false;
+  /** Owner 12-14: the '3D stadium' (either orientation) gives the dugouts a plain dark floor instead of the cobble. */
+  private plainDugoutFloor(): boolean {
+    return this.standStyle === 'stadium3d' && this.stadiumEnabled && !this.stadiumModel && !this.stadiumBakeFailed;
+  }
+  /** The playersBySquare keys the last drawDugouts() wrote. */
+  private dugoutSquareKeys: string[] = [];
+  /** The raised-edge distance the dugouts were last drawn for (see sidelineRaisedEdge). */
+  private drawnRaisedEdge: number | null = null;
+  /** Distance from the touchline to the raised stone edge beside the dugouts and trackers, or null without one. Only the
+   *  '3D stadium' has one, and North-South is the view where it stands right against them (owner 12-14). It follows the
+   *  chosen style, not the finished bake, so nothing jumps when the baked picture arrives a moment later. */
+  private sidelineRaisedEdge(): number | null {
+    return this.standStyle === 'stadium3d' && this.stadiumEnabled && !this.stadiumModel && !this.stadiumBakeFailed
+      && getOrientation() === 'ns' ? STADIUM_3D_RAISED_EDGE : null;
   }
 
   // --- '3D stadium' baked backdrop (owner 11-09) ---

@@ -1,4 +1,4 @@
-import { computed, reactive, ref, watch, type WritableComputedRef } from 'vue';
+import { computed, reactive, ref, type WritableComputedRef } from 'vue';
 import {
   installCoachPassword40kReader,
   installForkPasswordFallbackReader,
@@ -29,14 +29,13 @@ import { isMobile } from '../platform';
  * moved and then removed. The browser preview (no shell, development only) still keeps its blob copy.
  */
 
-/** keyring service is "FUMBBL40k"; one account row per credential. Owner 08-19: the FUMBBL
- *  (official) password moved here too — the settings FILE never holds a secret. */
+/** keyring service is "FUMBBL40k". ACCOUNT_FUMBBL is where older builds kept the FUMBBL password; it is only removed. */
 const ACCOUNT = 'coach40k';
 const ACCOUNT_FUMBBL = 'fumbbl';
 
 const inTauri = typeof window !== 'undefined' && ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
 
-/** Android (owner 11-12): no OS credential store yet, and NEVER a fallback on disk. Both passwords live in session
+/** Android (owner 11-12): no OS credential store yet, and NEVER a fallback on disk. The password lives in session
  *  memory only - never written to localStorage or the settings file, any old clear-text copy is retired - and the
  *  coach types them again after a restart. The keychain commands are not even asked. Desktop is unchanged. */
 const sessionOnly = inTauri && isMobile;
@@ -51,7 +50,7 @@ async function keychain<T>(command: string, args: Record<string, unknown>): Prom
 export type CredentialKeeping = 'normal' | 'encrypted' | 'session';
 
 /** Non-blocking UI state, one entry per password; the login dialog shows a line for anything but 'normal'. */
-export const credentialStore = reactive<{ fork: CredentialKeeping; fumbbl: CredentialKeeping }>({ fork: 'normal', fumbbl: 'normal' });
+export const credentialStore = reactive<{ fork: CredentialKeeping }>({ fork: 'normal' });
 
 /** Session copy. A ref so the settings inputs can v-model it. */
 const password = ref('');
@@ -60,9 +59,8 @@ let ready: Promise<void> | null = null;
 let writeTimer: ReturnType<typeof setTimeout> | null = null;
 
 /** One password at rest: its OS store account, its UI state, and how its old clear-text copies are removed. */
-interface PasswordRow { account: string; state: 'fork' | 'fumbbl'; purgeClearText: () => void }
+interface PasswordRow { account: string; state: 'fork'; purgeClearText: () => void }
 const FORK_ROW: PasswordRow = { account: ACCOUNT, state: 'fork', purgeClearText: purgeStoredPassword40k };
-const FUMBBL_ROW: PasswordRow = { account: ACCOUNT_FUMBBL, state: 'fumbbl', purgeClearText: purgeStoredPassword };
 
 /** The OS store refused: keep the password encrypted, else in memory only. The clear-text copies go either way. */
 async function keepWithoutOsStore(row: PasswordRow, value: string, reason: unknown): Promise<void> {
@@ -204,7 +202,7 @@ export function flushCoachPassword(): Promise<void> {
 // Quit is the one close path with no Vue handler to hang off: the window can go away between the
 // last keystroke and the timer. `pagehide` fires on webview teardown where `beforeunload` may not.
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-  window.addEventListener('pagehide', () => { void flushCoachPassword(); void flushFumbblPassword(); });
+  window.addEventListener('pagehide', () => { void flushCoachPassword(); });
 }
 
 /**
@@ -215,9 +213,8 @@ export function initCredentials(): Promise<void> {
   if (ready) return ready;
   ready = (async () => {
     await initForkPassword();
-    await initFumbblPassword();
+    await forgetFumbblPassword();
     if (inTauri) purgeDamagedPasswordCopies();
-    armFumbblWatcher();
   })();
   return ready;
 }
@@ -237,37 +234,13 @@ async function initForkPassword(): Promise<void> {
 }
 
 /**
- * FUMBBL (official) password (owner 08-19): same doctrine as the fork row. `settings.password` stays the
- * in-memory/v-model field, and settings.ts never writes it to disk in the app, so this row is its only durable home.
+ * Owner 12-14: FUMBBL has the website login only (fumbblLogin.ts). Remove every copy of a FUMBBL password an older build
+ * kept: the settings blob, the encrypted fallback and the OS store. Run at every start; a store that does not answer now
+ * is asked again next time.
  */
-async function initFumbblPassword(): Promise<void> {
-  if (!inTauri) return; // browser preview: the localStorage blob keeps holding it, as today
-  if (sessionOnly) { purgeStoredPassword(); return; } // Android: the in-memory value only, no clear-text copy kept
-  settings.password = await loadPassword(FUMBBL_ROW, settings.password); // legacy: captured from the blob at load
-}
-
-let fumbblTimer: ReturnType<typeof setTimeout> | null = null;
-let fumbblWatcherArmed = false;
-
-/** Armed AFTER init so the keychain hydrate above cannot echo a write back into the keychain. */
-function armFumbblWatcher(): void {
-  if (fumbblWatcherArmed || !inTauri) return;
-  fumbblWatcherArmed = true;
-  watch(() => settings.password, (value) => {
-    if (fumbblTimer) clearTimeout(fumbblTimer);
-    fumbblTimer = setTimeout(() => { fumbblTimer = null; void writeFumbblPassword(value); }, 400);
-  }, { flush: 'sync' }); // sync: a flush in the same tick as the edit must see it pending
-}
-
-async function writeFumbblPassword(value: string): Promise<void> {
-  if (sessionOnly) { purgeStoredPassword(); return; } // Android: memory only (settings.password), never stamped
-  await savePassword(FUMBBL_ROW, value);
-}
-
-/** Close-path flush for the FUMBBL row; no-op when nothing is pending. */
-export function flushFumbblPassword(): Promise<void> {
-  if (!fumbblTimer) return writes.get(ACCOUNT_FUMBBL) ?? Promise.resolve();
-  clearTimeout(fumbblTimer);
-  fumbblTimer = null;
-  return writeFumbblPassword(settings.password);
+async function forgetFumbblPassword(): Promise<void> {
+  purgeStoredPassword();
+  if (!inTauri || sessionOnly) return;
+  vaultDelete(ACCOUNT_FUMBBL);
+  try { await keychain('keychain_delete', { account: ACCOUNT_FUMBBL }); } catch { /* next start */ }
 }

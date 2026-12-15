@@ -119,7 +119,7 @@ function mySide(wait: WaitingForMatch, entry: GameListEntry): 'home' | 'away' | 
   return null;
 }
 
-/** My team id: what the join named, else my seat in the game's lobby entry (a password lobby joined by id). */
+/** My team id: what the join named, else my seat in the game's lobby entry (an own-login lobby joined by id). */
 export function myTeamIdFor(wait: WaitingForMatch, entry: GameListEntry | undefined): string | undefined {
   const joined = id(wait.teamId);
   if (joined || !entry) return joined;

@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { GameListEntry } from '@fumbbl40k/ffb-protocol';
 import superFumbblLogoUrl from '../../assets/resources/super-fumbbl-logo.png';
 import { FUMBBL_SITE, activeServerTarget, applyServerTarget, settings } from '../../game/settings';
+import { refreshFumbblLogin } from '../../game/fumbblLogin';
+import { askForFumbblLogin, fumbblLogin, officialLoginReady } from '../../game/fumbblLoginState';
 import { lmGameRootClass, lmRootClass } from '../../game/lmTheme';
 import { gameClockLabel } from '../../game/gameClock';
 import LmResultCard, { type LmCardSide } from '../../components/lm/LmResultCard.vue';
@@ -24,7 +26,7 @@ import {
   jnlpEntryError,
   readJnlpFile,
   routeJnlpRequest,
-  stageFumbblPasswordLobby,
+  stageFumbblLoginLobby,
 } from '../../game/jnlpRouting';
 import { fetch as tauriFetch } from '@tauri-apps/plugin-http';
 import { teamLogoUrl } from '../../game/teamLogos';
@@ -68,8 +70,12 @@ interface TeamPreview {
 const fileInput = ref<HTMLInputElement | null>(null);
 const inTauri = typeof window !== 'undefined' && ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
 const coach = computed(() => settings.coach.trim());
-/** Resume/lobby joins run the password challenge — they need the stored password; the lists do not. */
-const canResume = computed(() => !!coach.value && !!settings.password);
+/** Resume/lobby joins need the FUMBBL website login; the lists do not. Without it, Rejoin opens the login window. */
+const canResume = computed(() => !!coach.value && officialLoginReady());
+/** Another client window may have logged in or out (asks the shell only, no network). */
+const followLogin = (): Promise<void> => refreshFumbblLogin();
+window.addEventListener('focus', followLogin);
+onBeforeUnmount(() => window.removeEventListener('focus', followLogin));
 const fetchedTeam = ref<TeamPreview | null>(null);
 const fetchedOpponentTeam = ref<TeamPreview | null>(null);
 const loadError = ref('');
@@ -99,19 +105,22 @@ async function refreshActive(): Promise<void> {
 const listedGames = computed(() => fumbblLobbyListRequested.value
   ? fumbblLobbyGames.value.filter((e) => !activeGames.value.some((g) => g.id === Number(e.gameId)))
   : []);
-const activeCount = computed(() => activeGames.value.length + listedGames.value.length + (fumbblLobby.value && !fumbblLobby.value.password ? 1 : 0));
+const activeCount = computed(() => activeGames.value.length + listedGames.value.length + (fumbblLobby.value && !fumbblLobby.value.ownLogin ? 1 : 0));
 
 // Owner 09-25 (a scheduled game never showed): Refresh ALSO opens the FFB lobby list with the stored credentials —
 // /api/match/current only carries games in progress; a scheduled game waiting for its opponent is listed by the
 // FFB server's own game list. Its rows render below the live ones with a Join.
 function openLobby(): void {
   if (!canResume.value) return;
-  if (fumbblLobby.value?.password) { fumbblListGames(); return; } // already open — relist
-  if (fumbblLobby.value) return; // a JNLP lobby is staged — leave it alone
+  const open = fumbblLobby.value;
+  // already open for this coach: relist. A closed one, or one for a name changed since, is opened again.
+  if (open?.ownLogin && open.coach.toLowerCase() === coach.value.toLowerCase() && fumbblLobbyState.value !== 'closed') { fumbblListGames(); return; }
+  if (open && !open.ownLogin) return; // a JNLP lobby is staged — leave it alone
   applyServerTarget('fumbbl');
-  stageFumbblPasswordLobby(coach.value, settings.password);
+  stageFumbblLoginLobby(coach.value);
 }
 async function refreshAll(): Promise<void> {
+  if (!canResume.value || fumbblLogin.login) await refreshFumbblLogin(); // another client window may have logged in or out since
   openLobby();
   void refreshCoachProfile(true);
   loadOpponentProfiles(true); // Sol r1: Refresh also re-reads the listed opponents (serial, within the session cap)
@@ -130,18 +139,18 @@ async function refreshCoachProfile(force = false): Promise<void> {
   const profile = await fetchFumbblCoachProfile(name, inTauri ? (tauriFetch as typeof fetch) : fetch, { force });
   if (load === coachProfileLoad) coachProfile.value = profile;
 }
-// Resume: open the password lobby, then spend the join on that game once the socket is ready.
+// Resume: open the coach's own lobby, then spend the join on that game once the socket is ready.
 const pendingResume = ref<FumbblActiveGame | null>(null);
 function resumeGame(game: FumbblActiveGame): void {
-  if (!canResume.value) return;
+  if (!canResume.value) { askForFumbblLogin(); return; }
   applyServerTarget('fumbbl');
   pendingResume.value = game;
-  stageFumbblPasswordLobby(coach.value, settings.password);
+  stageFumbblLoginLobby(coach.value);
 }
 watch(fumbblLobbyState, (state) => {
   const game = pendingResume.value;
   if (!game) return;
-  if (state === 'ready' && fumbblLobby.value?.password) {
+  if (state === 'ready' && fumbblLobby.value?.ownLogin) {
     pendingResume.value = null;
     fumbblJoinLoaded(game.id, toBrowserMatch(game));
   } else if (state === 'idle' || state === 'closed') pendingResume.value = null;
@@ -222,7 +231,7 @@ void EXAMPLE_GAME_ID;
 function onDetailsKey(event: KeyboardEvent): void { if (event.key === 'Escape') closeDetails(); }
 
 // Owner 09-25: no auto-refresh — the Refresh button re-queries on demand.
-onMounted(() => { void refreshActive(); void refreshRecent(); void refreshDetailsKeys(); void refreshCoachProfile(); });
+onMounted(() => { void followLogin(); void refreshActive(); void refreshRecent(); void refreshDetailsKeys(); void refreshCoachProfile(); });
 watch(coach, () => { void refreshActive(); void refreshRecent(); void refreshCoachProfile(); });
 
 // ---- Loaded JNLP card ----
@@ -460,8 +469,8 @@ function listedRow(entry: GameListEntry): ListedRow {
     started: entryStarted(entry),
   };
 }
-/** The lobby list's rows: the password lobby lists only games /api/match/current does not show; a JNLP lobby lists all. */
-const lobbyRows = computed(() => (fumbblLobby.value?.password ? listedGames.value : fumbblLobbyGames.value)
+/** The lobby list's rows: the own-login lobby lists only games /api/match/current does not show; a JNLP lobby lists all. */
+const lobbyRows = computed(() => (fumbblLobby.value?.ownLogin ? listedGames.value : fumbblLobbyGames.value)
   .map((entry) => ({ entry, row: listedRow(entry) })));
 /** Astra review: a crest URL that failed to load falls back to the initials (like the loaded card's logo()). */
 const failedCrests = ref(new Set<string>());
@@ -494,7 +503,7 @@ function crestFailed(url: string | null): void {
           <p v-if="!coach" class="lm-empty">{{ $t('play.listCard.setYourFumbblCoach') }}</p>
 
           <template v-if="fumbblLobby">
-            <div v-if="!fumbblLobby.password" class="lm-well" data-testid="lm-loaded-jnlp">
+            <div v-if="!fumbblLobby.ownLogin" class="lm-well" data-testid="lm-loaded-jnlp">
               <p class="sf-notice">{{ checkmark }} {{ fumbblLobby.sourceName || $t('play.listCard.jnlpLoaded') }}<template v-if="fumbblLobby.gameId"> {{ $t('play.listCard.gameGameid', { gameId: fumbblLobby.gameId }) }}</template></p>
               <LmResultCard v-bind="cardPair(
                   { name: ownTeam?.name || '', coach: ownTeam?.coach || $t('play.listCard.coachUnavailable'), race: ownTeam?.race, tv: formatTeamValue(ownTeam?.teamValue), logoUrl: ownTeam?.logoUrl, baseIconPath: ownTeam?.baseIconPath },
@@ -528,7 +537,7 @@ function crestFailed(url: string | null): void {
             </div>
             <p v-if="fumbblLobbyError" class="sf-error" role="alert">{{ fumbblLobbyError }}</p>
             <template v-if="fumbblLobbyListRequested">
-              <p v-if="!fumbblLobby.password && !fumbblLobbyGames.length" class="lm-empty">{{ $t('play.listCard.youDoNotHave') }}</p>
+              <p v-if="!fumbblLobby.ownLogin && !fumbblLobbyGames.length" class="lm-empty">{{ $t('play.listCard.youDoNotHave') }}</p>
               <LmResultCard v-for="{ entry, row: lr } in lobbyRows" :key="entry.gameId"
                 v-bind="cardPair(
                   { name: lr.own.name, coach: lr.own.coach, race: lr.own.race, tv: formatTeamValue(lr.own.tv), logoUrl: lr.own.logoUrl, baseIconPath: lr.own.baseIconPath },
@@ -553,7 +562,7 @@ function crestFailed(url: string | null): void {
             :clock="gameClockLabel(game)">
             <template #actions>
               <span class="sf-chip" data-tone="soon">{{ $t('play.listCard.inProgress') }}</span>
-              <button class="sf-btn primary" type="button" :disabled="!canResume || (pendingResume?.id === game.id)"
+              <button class="sf-btn primary" type="button" :disabled="pendingResume?.id === game.id"
                 :title="canResume ? $t('play.listCard.reconnectToGameId', { id: game.id }) : $t('play.listCard.saveYourFumbblPassword')"
                 @click="resumeGame(game)">{{ pendingResume?.id === game.id ? $t('play.listCard.connecting') : $t('play.listCard.rejoin') }}</button>
             </template>
@@ -561,7 +570,9 @@ function crestFailed(url: string | null): void {
 
           <p v-if="activeError" class="sf-error" role="alert">{{ activeError }}</p>
           <p v-if="coach && !activeCount && !activeLoading" class="lm-empty">{{ $t('play.listCard.noActiveGames') }}</p>
-          <p v-if="coach && !settings.password" class="lm-muted">{{ $t('play.listCard.saveYourFumbblPassword2') }}</p>
+          <p v-if="!fumbblLogin.supported" class="lm-muted">{{ $t('login.website.update') }}</p>
+          <p v-else-if="coach && !canResume" class="lm-muted">{{ $t('play.listCard.saveYourFumbblPassword2') }}</p>
+          <button v-if="fumbblLogin.supported && !canResume" class="sf-btn small" type="button" data-testid="play-fumbbl-login" @click="askForFumbblLogin()">{{ $t('login.website.logIn') }}</button>
         </div>
       </section>
 
@@ -572,7 +583,7 @@ function crestFailed(url: string | null): void {
         </header>
         <div class="lm-body lm-scroll">
           <p v-if="coach && recentTeamCap" class="lm-muted">{{ recentTeamCapNote(recentTeamCap) }}</p>
-          <p v-if="!coach" class="lm-empty">{{ $t('play.listCard.setYourFumbblCoach2') }}</p>
+          <p v-if="!coach" class="lm-empty">{{ $t('play.listCard.setYourFumbblCoach') }}</p>
           <p v-else-if="recentError" class="sf-error" role="alert">{{ recentError }}</p>
           <p v-else-if="recentLoading && !recent.length" class="lm-empty">{{ $t('play.listCard.loading') }}</p>
           <p v-else-if="!recent.length" class="lm-empty">{{ $t('play.listCard.noRecentGames') }}</p>
@@ -667,7 +678,7 @@ function crestFailed(url: string | null): void {
         <p v-if="!coach" class="empty">{{ $t('play.listCard.setYourFumbblCoach') }}</p>
 
         <template v-if="fumbblLobby">
-          <article v-if="!fumbblLobby.password" class="loaded-card">
+          <article v-if="!fumbblLobby.ownLogin" class="loaded-card">
             <p class="loaded-line">
               {{ checkmark }} {{ fumbblLobby.sourceName || $t('play.listCard.jnlpLoaded') }}
               <template v-if="fumbblLobby.gameId"> {{ $t('play.listCard.gameGameid', { gameId: fumbblLobby.gameId }) }}</template>
@@ -724,7 +735,7 @@ function crestFailed(url: string | null): void {
           </article>
           <p v-if="fumbblLobbyError" class="load-error" role="alert">{{ fumbblLobbyError }}</p>
           <div v-if="fumbblLobbyListRequested" class="game-list" aria-live="polite">
-            <p v-if="!fumbblLobby.password && !fumbblLobbyGames.length" class="empty">{{ $t('play.listCard.youDoNotHave') }}</p>
+            <p v-if="!fumbblLobby.ownLogin && !fumbblLobbyGames.length" class="empty">{{ $t('play.listCard.youDoNotHave') }}</p>
             <!-- Owner 10-02: a lobby-listed game is a full game row - opponent | status | my team + Join/Rejoin (owner
                  12-02: my team on the right)
                  (Rejoin when FFB's list says the game has started). The list carries no race/TV/score: those come
@@ -811,7 +822,7 @@ function crestFailed(url: string | null): void {
             <button
               class="bevel resume-button rejoin-button"
               type="button"
-              :disabled="!canResume || (pendingResume?.id === game.id)"
+              :disabled="pendingResume?.id === game.id"
               :title="canResume ? $t('play.listCard.reconnectToGameId', { id: game.id }) : $t('play.listCard.saveYourFumbblPassword')"
               @click="resumeGame(game)"
             ><DisplayCaps :text="pendingResume?.id === game.id ? $t('play.listCard.connecting') : $t('play.listCard.rejoin')" /></button>
@@ -820,8 +831,10 @@ function crestFailed(url: string | null): void {
 
         <p v-if="activeError" class="load-error" role="alert">{{ activeError }}</p>
         <p v-if="coach && !activeCount && !activeLoading" class="empty">{{ $t('play.listCard.noActiveGames') }}</p>
-        <div v-if="coach && !settings.password" class="card-foot">
-          <small class="lobby-note">{{ $t('play.listCard.saveYourFumbblPassword2') }}</small>
+        <div v-if="!canResume" class="card-foot">
+          <small v-if="!fumbblLogin.supported" class="lobby-note">{{ $t('login.website.update') }}</small>
+          <small v-else-if="coach" class="lobby-note">{{ $t('play.listCard.saveYourFumbblPassword2') }}</small>
+          <button v-if="fumbblLogin.supported" class="bevel" type="button" data-testid="play-fumbbl-login" @click="askForFumbblLogin()">{{ $t('login.website.logIn') }}</button>
         </div>
       </section>
 
@@ -830,7 +843,7 @@ function crestFailed(url: string | null): void {
       <section class="card list-card recent-card" aria-labelledby="recent-title" data-tour="play-recent">
         <h2 id="recent-title">{{ $t('play.listCard.myRecentGames') }} <span class="count">{{ recent.length }}</span></h2>
         <p v-if="coach && recentTeamCap" class="team-cap-note">{{ recentTeamCapNote(recentTeamCap) }}</p>
-        <p v-if="!coach" class="empty">{{ $t('play.listCard.setYourFumbblCoach2') }}</p>
+        <p v-if="!coach" class="empty">{{ $t('play.listCard.setYourFumbblCoach') }}</p>
         <p v-else-if="recentError" class="load-error" role="alert">{{ recentError }}</p>
         <p v-else-if="recentLoading && !recent.length" class="empty">{{ $t('play.listCard.loading') }}</p>
         <p v-else-if="!recent.length" class="empty">{{ $t('play.listCard.noRecentGames') }}</p>

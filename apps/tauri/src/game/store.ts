@@ -113,7 +113,7 @@ onSoundError(({ soundId, src, code, message }) => {
   const file = (src.split('/').pop() ?? src).split(/[?#]/)[0]!.slice(0, 60);
   log('system', `⚠ sound "${soundId}" failed to play (${code === null ? '' : `media error ${code}: `}${message}) — ${file}`);
 });
-import { settings } from './settings';
+import { FUMBBL_WS_URL, settings } from './settings';
 import { inputControlLayer } from './controlLayerSwitch';
 import { effectiveForkHost, isOfficialFumbblHost } from './forkAccess';
 import { wireLogFileName } from './wireLogName';
@@ -614,7 +614,7 @@ const legacyState = reactive({
    *  at the top of connect() and on a successful gameState. */
   spectateConnectError: null as { gameId: number; url: string; message: string; detail: string } | null,
   /** Owner 07-07: UNEXPECTED mid-game socket close — "Connection closed" prompt + reconnect action (PLAY auto-retries, `reconnecting`). Cleared on fresh gameState or user Disconnect. */
-  connectionClosed: null as { mode: 'spectator' | 'player'; label: string; code: number; reconnecting: boolean; /** S44: the server's own close reason, when it sent one */ reason?: string; /** S44: an official FUMBBL game — Reconnect is a password rejoin, never automatic */ official?: boolean } | null,
+  connectionClosed: null as { mode: 'spectator' | 'player'; label: string; code: number; reconnecting: boolean; /** S44: the server's own close reason, when it sent one */ reason?: string; /** the FUMBBL website login could not answer the server */ loginFailure?: string; /** S44: an official FUMBBL game — Reconnect is a password rejoin, never automatic */ official?: boolean } | null,
   /** Owner 07-09: FUMBBL matchmaking wait (connected, pre-gameState) — drives the "Waiting for the other coach…" modal; cleared on gameState/close/error/timeout/Disconnect. */
   waitingForMatch: null as { gameName?: string; teamName?: string; coach?: string; opponentCoach?: string; /** owner 10-06 VS banner: ids the join knew + whether it is an official FUMBBL join */ gameId?: number; teamId?: string; opponentTeamId?: string; official?: boolean; /** owner 10-10: how many PLAYER seats the server's latest serverJoin listed (1 = only this coach is connected) */ playersJoined?: number } | null,
   /** Owner 07-08: live spectator count (serverJoin broadcast) for the LIVE badge; `livePulse` bumps per new join → on-air flash. */
@@ -34260,7 +34260,7 @@ export const gameStore = {
         // failed (reconnecting, game.value null) — surface the "Connection closed" prompt
         // so the user can reconnect to the same game. No auto-retry for spectators; the
         // reconnect is their choice.
-        state.connectionClosed = { mode: 'spectator', label: `game ${params.gameId}`, code, reconnecting: false };
+        state.connectionClosed = { mode: 'spectator', label: `game ${params.gameId}`, code, reconnecting: false, ...(thisSession.authFailure ? { loginFailure: thisSession.authFailure } : {}) };
         retireKickoffForTerminalState(); // S47
         expectingGame = false;
         if (joinTimer) { cancelGameTimeout(joinTimer); joinTimer = null; }
@@ -34269,8 +34269,8 @@ export const gameStore = {
         liveSet(state, 'joinError', () => $t('store.gameStore.couldnTJoinGame', { gameId: params.gameId, code }));
         state.spectateConnectError = {
           gameId: params.gameId, url: params.url,
-          message: $t('store.gameStore.theConnectionClosedBefore'),
-          detail: `WebSocket closed (code ${code}${reason ? `, "${reason}"` : ''})`,
+          message: thisSession.authFailure ?? $t('store.gameStore.theConnectionClosedBefore'),
+          detail: thisSession.authFailure ? '' : `WebSocket closed (code ${code}${reason ? `, "${reason}"` : ''})`,
         };
         expectingGame = false;
         if (joinTimer) { cancelGameTimeout(joinTimer); joinTimer = null; }
@@ -34278,20 +34278,38 @@ export const gameStore = {
     });
     // B9-12 G12: a join that never receives a game state must time out with a surfaced error rather than hang forever on "joining".
     if (joinTimer) cancelGameTimeout(joinTimer);
-    joinTimer = scheduleConnectionTimeout(() => {
+    let joinTimedOut = false; // Neon 12-14: the timeout's own close must not replace its message with the aborted connect's
+    const onJoinTimeout = (): void => {
+      // the website was slow, not the game server: that wait has its own limits, and the server gets its full time after it
+      if (thisSession.awaitingLogin || Date.now() - thisSession.loginAnsweredAt < JOIN_TIMEOUT_MS - 500) {
+        joinTimer = scheduleConnectionTimeout(onJoinTimeout, JOIN_TIMEOUT_MS);
+        return;
+      }
       if (expectingGame && (!game.value || retainedHistory)) {
-        liveSet(state, 'joinError', () => $t('store.gameStore.noResponseJoiningGame', { gameId: params.gameId }));
+        joinTimedOut = true;
+        // Owner 12-14 (SkullsuiT): a socket that never opened is not a finished game. Say the game server could not be
+        // reached, so the coach looks at a firewall or the network instead of at the game.
+        const unreached = thisSession.state === 'connecting';
+        liveSet(state, 'joinError', () => unreached
+          ? $t('store.gameStore.cantReachGameServerForGame', { gameId: params.gameId })
+          : $t('store.gameStore.noResponseJoiningGame', { gameId: params.gameId }));
         state.spectateConnectError = {
           gameId: params.gameId, url: params.url,
-          message: $t('store.gameStore.noResponseFromThe'),
-          detail: $t('store.gameStore.noResponseWithinP0', { p0: JOIN_TIMEOUT_MS / 1000 }),
+          message: unreached ? $t('store.gameStore.cantReachGameServer') : $t('store.gameStore.noResponseFromThe'),
+          detail: unreached
+            ? $t('store.gameStore.cantReachGameServerWithin', { p0: JOIN_TIMEOUT_MS / 1000 })
+            : $t('store.gameStore.noResponseWithinP0', { p0: JOIN_TIMEOUT_MS / 1000 }),
         };
-        log('system', 'join timed out — game finished or unavailable');
+        log('system', unreached ? 'join timed out — the game server could not be reached' : 'join timed out — game finished or unavailable');
         rejectPendingSpectatorGoLive(spectatorTransport);
+        // Neon 12-14 r2: this attempt is over; its own socket close must not replace the message above.
+        expectingGame = false;
+        joinTimer = null;
         if (retainedHistory) thisSession.close();
         else this.disconnect();
       }
-    }, JOIN_TIMEOUT_MS);
+    };
+    joinTimer = scheduleConnectionTimeout(onJoinTimeout, JOIN_TIMEOUT_MS);
     try {
       await session.join({ ...params, mode: 'spectator' });
     } catch (error) {
@@ -34300,6 +34318,7 @@ export const gameStore = {
       // App.vue's `void gameStore.connect(...)`), so the attempt died with NO state set at
       // all — not even joinError. That's the primary "fails with no error message" path.
       if (thisSession !== session) return; // superseded by a newer connect() — its own error/success owns state now
+      if (joinTimedOut) return; // the join timeout closed this socket and already said why
       const detail = error instanceof Error ? error.message : String(error);
       const message = friendlySpectateError(detail);
       liveSet(state, 'joinError', () => $t('store.gameStore.couldnTConnectTo', { gameId: params.gameId, message }));
@@ -34668,7 +34687,7 @@ export const gameStore = {
         // mid-match). The prompt shows "Reconnecting…" while attempts remain; a manual
         // Reconnect button takes over once they're exhausted.
         retireKickoffForTerminalState(); // S47: connection closed mid kick-off
-        state.connectionClosed = { mode: 'player', label: joinLabel, code, reconnecting: !officialFumbbl && reconnectAttempts < RECONNECT_MAX_ATTEMPTS, ...(officialFumbbl ? { official: true } : {}), ...(reason ? { reason: String(reason) } : {}) };
+        state.connectionClosed = { mode: 'player', label: joinLabel, code, reconnecting: !officialFumbbl && reconnectAttempts < RECONNECT_MAX_ATTEMPTS, ...(officialFumbbl ? { official: true } : {}), ...(reason ? { reason: String(reason) } : {}), ...(thisSession.authFailure ? { loginFailure: thisSession.authFailure } : {}) };
         expectingGame = false;
         if (joinTimer) { cancelGameTimeout(joinTimer); joinTimer = null; }
         if (!officialFumbbl) this.scheduleAutoReconnect();
@@ -34677,6 +34696,12 @@ export const gameStore = {
         // carries the same reason (not a generic "couldn't join")
         if (thisSession.refusal) {
           state.joinError = thisSession.refusal;
+          expectingGame = false;
+          if (joinTimer) { cancelGameTimeout(joinTimer); joinTimer = null; }
+          return;
+        }
+        if (thisSession.authFailure) { // the website login could not answer: that is the whole reason
+          state.joinError = thisSession.authFailure;
           expectingGame = false;
           if (joinTimer) { cancelGameTimeout(joinTimer); joinTimer = null; }
           return;
@@ -37472,7 +37497,8 @@ export const gameStore = {
     // handler (which treats `reconnecting` as a drop even though game.value is null).
     connectionReconnectCarry = true; // Astra 10-21: the synchronous disconnect() inside keeps 'lost' for the new session
     try {
-    if (lc.mode === 'spectator') void this.connect(lc.params, true);
+    // the stored FUMBBL login as it is now, not as it was for that connection: the coach may have changed it since
+    if (lc.mode === 'spectator') void this.connect(lc.params.url === FUMBBL_WS_URL ? { ...lc.params, coach: settings.coach } : lc.params, true);
     else {
       // An automated seat (`seatAutomation`) that re-joins by itself keeps what it had before 10-08, on every attempt
       // and in every UI mode: connectAsPlayer re-declares `interactiveSetup` (as it always did), and nothing is raised

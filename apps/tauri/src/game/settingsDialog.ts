@@ -1,4 +1,5 @@
 import { t } from '../i18n';
+import { ui } from './ui';
 /** Owner 11-03 settings reflow: 13 tabs in a scrollable rail, in this order (the agreed mock). */
 export const SETTINGS_SECTIONS = [
   { id: 'general', get label() { return t('settings.settingsSections.general'); } },
@@ -72,7 +73,7 @@ export function resolveSettingsTab(value: unknown): SettingsTab {
  * participate in the Settings preview transaction. */
 export const SETTINGS_TRANSACTION_EXCLUDED = new Set([
   'logPos', 'logSize', 'playerCardPos', 'playerCardSize', 'setupBrowserPos', 'setupBrowserSize', 'uiLayout', 'chatPoppedOut', 'chatPopPos', 'chatPopSize',
-  'coach', 'password', 'coach40k', 'activeServerTarget',
+  'coach', 'coach40k', 'activeServerTarget',
   'completedFirstRun', 'savedSetupPreviews',
   'recentPlayedTeams', // owner 10-11: written when an official game is joined, never by the dialog
   'fumbblSkillPrompts', // owner 11-21: a Skill prompts pick saves (or queues) at once; Cancel does not undo it
@@ -115,7 +116,7 @@ export function nextSettingsSection(current: SettingsTab, key: string): Settings
   return null;
 }
 
-const FOCUSABLE_SELECTOR = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+const FOCUSABLE_SELECTOR = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], details > summary:first-of-type, [tabindex]:not([tabindex="-1"])';
 
 /** Visibility-aware focus helpers shared by the desktop tabs, narrow select and nested dialogs. */
 export function isVisibleFocusTarget(element: HTMLElement | null): element is HTMLElement {
@@ -124,6 +125,9 @@ export function isVisibleFocusTarget(element: HTMLElement | null): element is HT
   for (let current: HTMLElement | null = element; current; current = current.parentElement) {
     const style = getComputedStyle(current);
     if (style.display === 'none' || style.visibility === 'hidden') return false;
+    // a closed <details> hides everything but its summary, which the computed style does not show
+    const parent = current.parentElement;
+    if (parent?.tagName === 'DETAILS' && !(parent as HTMLDetailsElement).open && current.tagName !== 'SUMMARY') return false;
   }
   return true;
 }
@@ -168,7 +172,7 @@ export function trapDialogFocus(event: KeyboardEvent, root: HTMLElement | null, 
   if (!focusable.length) return;
   const first = focusable[0]!;
   const last = focusable[focusable.length - 1]!;
-  if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+  if (event.shiftKey && (document.activeElement === first || document.activeElement === root)) { event.preventDefault(); last.focus(); }
   else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
 }
 
@@ -184,9 +188,10 @@ export function settingsTransactionIsBusy(state: {
   return state.discarding || state.applying || state.creatorApplying || state.assignmentPending;
 }
 
-/** Settings, or the setup wizard re-run over the live shell (owner 10-06), owns the keyboard: gameplay keys stand down. */
+/** Settings, the login window, or the setup wizard re-run over the live shell (owner 10-06), owns the keyboard: gameplay
+ *  keys stand down. */
 export function appShellModalOwnsKeyboard(settingsOpen: boolean, setupWizardOpen = false): boolean {
-  return settingsOpen || setupWizardOpen;
+  return settingsOpen || setupWizardOpen || ui.loginWindowOpen;
 }
 
 export type SettingsEscapeAction = 'cancel-key-capture' | 'close-registration' | 'close-credentials' | 'cancel-settings' | null;

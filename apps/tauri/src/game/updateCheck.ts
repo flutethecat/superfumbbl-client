@@ -58,14 +58,15 @@ export async function fetchLatestRelease(fetchFn: (url: string, init?: RequestIn
  *  Android. Owner 11-13: on again for `mobile` (Android) now that the signed manifest names its platforms and the
  *  Android shell enforces that (app_patch.rs platform_shell_min: an Android shell never offers, installs, activates
  *  or serves a patch that does not name Android) and drops a patch that never reaches the boot handshake. `mobile`
- *  is kept in the input for the installer gate below. */
-export function appPatchEnabled(input: { appVersion: string; inTauri: boolean; forkEdition: boolean; mobile?: boolean }): boolean {
-  return input.inTauri && !input.forkEdition && !isDevCut(input.appVersion) && parseVersion(input.appVersion) !== null;
+ *  is kept in the input for the installer gate below. `publicRepo` (buildSource.ts): our official update would replace
+ *  what that person built, so such a build only gets the link to the release page. */
+export function appPatchEnabled(input: { appVersion: string; inTauri: boolean; forkEdition: boolean; publicRepo?: boolean; mobile?: boolean }): boolean {
+  return input.inTauri && !input.forkEdition && !input.publicRepo && !isDevCut(input.appVersion) && parseVersion(input.appVersion) !== null;
 }
 
 /** The INSTALLER updater (tauri-plugin-updater): never on `mobile` - there is no updater plugin there; a newer APK is
  *  installed from the release page, which the release-page fallback offers. */
-export function inAppUpdaterEnabled(input: { appVersion: string; inTauri: boolean; forkEdition: boolean; mobile?: boolean }): boolean {
+export function inAppUpdaterEnabled(input: { appVersion: string; inTauri: boolean; forkEdition: boolean; publicRepo?: boolean; mobile?: boolean }): boolean {
   return !input.mobile && appPatchEnabled(input);
 }
 

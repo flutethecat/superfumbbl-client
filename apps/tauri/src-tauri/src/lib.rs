@@ -26,6 +26,7 @@ mod platform;
 #[cfg(desktop)]
 mod window_state;
 mod second_client;
+mod fumbbl_login;
 
 const MAX_JNLP_BYTES: usize = 128 * 1024;
 const MAX_PENDING_JNLPS: usize = 4;
@@ -969,9 +970,23 @@ fn keychain_entry(account: &str) -> Result<keyring::Entry, String> {
     keyring::Entry::new(KEYCHAIN_SERVICE, account).map_err(|e| e.to_string())
 }
 
+/// The page's two password rows (credentials.ts), and nothing else: the FUMBBL login's token is the shell's alone
+/// (fumbbl_login.rs). A list of what is allowed, because Windows ignores case in a credential's name.
+fn page_account(account: &str) -> Result<(), String> {
+    match account {
+        "coach40k" | "fumbbl" => Ok(()),
+        _ => Err("not a credential of the page".into()),
+    }
+}
+
 /// `None` = no stored credential (a first run), distinct from an error.
 #[tauri::command]
 fn keychain_get(account: String) -> Result<Option<String>, String> {
+    page_account(&account)?;
+    os_secret_get(account)
+}
+
+fn os_secret_get(account: String) -> Result<Option<String>, String> {
     #[cfg(desktop)]
     {
         match keychain_entry(&account)?.get_password() {
@@ -989,6 +1004,11 @@ fn keychain_get(account: String) -> Result<Option<String>, String> {
 
 #[tauri::command]
 fn keychain_set(account: String, secret: String) -> Result<(), String> {
+    page_account(&account)?;
+    os_secret_set(account, secret)
+}
+
+fn os_secret_set(account: String, secret: String) -> Result<(), String> {
     #[cfg(desktop)]
     {
         keychain_entry(&account)?
@@ -1005,6 +1025,11 @@ fn keychain_set(account: String, secret: String) -> Result<(), String> {
 /// Idempotent: deleting an absent credential is success.
 #[tauri::command]
 fn keychain_delete(account: String) -> Result<(), String> {
+    page_account(&account)?;
+    os_secret_delete(account)
+}
+
+fn os_secret_delete(account: String) -> Result<(), String> {
     #[cfg(desktop)]
     {
         match keychain_entry(&account)?.delete_credential() {
@@ -1087,6 +1112,8 @@ pub fn run() {
         // context menu is suppressed in the UI, so this is the only way to reach the
         // console in a release build (e.g. a blank window on a new platform).
         .setup(|app| {
+            // The FUMBBL website login; its lock file sits beside settings.json (shared by every client window).
+            app.manage(fumbbl_login::FumbblLogin::new(app.path().app_data_dir().ok()));
             // FUMBBL.COM pane: before the main webview starts, drop a fumbbl.com HSTS entry an earlier dev build left
             // in the main profile (it turns the game socket into wss:// and every spectate/join fails).
             #[cfg(all(fumbbl_home, windows))]
@@ -1210,7 +1237,13 @@ pub fn run() {
             fumbbl_home::fumbbl_home_park,
             fumbbl_home::fumbbl_home_queue_watch,
             fumbbl_home::fumbbl_home_history,
-            second_client::launch_second_instance
+            second_client::launch_second_instance,
+            fumbbl_login::fumbbl_login_status,
+            fumbbl_login::fumbbl_login_begin,
+            fumbbl_login::fumbbl_login_finish,
+            fumbbl_login::fumbbl_login_cancel,
+            fumbbl_login::fumbbl_login_forget,
+            fumbbl_login::fumbbl_game_answer
         ])
         .build(context)
         .expect("error while running tauri application")
@@ -1226,6 +1259,14 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_page_reaches_only_its_own_passwords() {
+        assert!(page_account("coach40k").is_ok() && page_account("fumbbl").is_ok());
+        for other in ["", "fumbbl-oauth", "FUMBBL-OAUTH", "Fumbbl-OAuth", "fumbbl-oauth ", "FUMBBL"] {
+            assert!(page_account(other).is_err(), "{other}");
+        }
+    }
 
     #[test]
     fn account_session_tokens_are_strict_hex_bearers() {

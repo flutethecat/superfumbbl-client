@@ -1298,12 +1298,16 @@ pub fn is_dev_cut_version(text: &str) -> bool {
     bare_version(text).is_some() && text[end..].chars().any(|c| c.is_ascii_alphabetic())
 }
 
+/// Owner 12-14: a build from the public repo (`"publicRepo": true` in its app-version.json, vite-plugin-app-patch.ts)
+/// runs what that person built, like a dev cut: an official patch in the shared store is never served over it.
+pub fn runs_its_own_page(app_version_json: &[u8]) -> bool {
+    let Ok(v) = serde_json::from_slice::<serde_json::Value>(app_version_json) else { return false };
+    v.get("publicRepo").and_then(|p| p.as_bool()).unwrap_or(false)
+        || v.get("version").and_then(|s| s.as_str()).is_some_and(is_dev_cut_version)
+}
+
 fn embedded_is_dev_cut<R: Runtime>(app: &AppHandle<R>) -> bool {
-    app.asset_resolver()
-        .get("/app-version.json".into())
-        .and_then(|a| serde_json::from_slice::<serde_json::Value>(&a.bytes).ok())
-        .and_then(|v| v.get("version").and_then(|s| s.as_str()).map(is_dev_cut_version))
-        .unwrap_or(false)
+    app.asset_resolver().get("/app-version.json".into()).is_some_and(|a| runs_its_own_page(&a.bytes))
 }
 
 /// Owner 11-12 (review r2) made app patches desktop-only: a signed manifest had no field saying a patch was built for
@@ -2759,5 +2763,14 @@ mod tests {
         assert!(is_dev_cut_version("1.0.243-o66ne"));
         assert!(!is_dev_cut_version("1.0.284"));
         assert!(!is_dev_cut_version("garbage"));
+    }
+
+    #[test]
+    fn a_public_repo_build_or_a_dev_cut_runs_its_own_page() {
+        assert!(runs_its_own_page(br#"{"version":"1.0.362","publicRepo":true}"#));
+        assert!(runs_its_own_page(br#"{"version":"1.0.362a"}"#));
+        assert!(!runs_its_own_page(br#"{"version":"1.0.362"}"#));
+        assert!(!runs_its_own_page(br#"{"version":"1.0.362","publicRepo":false}"#));
+        assert!(!runs_its_own_page(b"not json"));
     }
 }

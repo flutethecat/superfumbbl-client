@@ -81,7 +81,7 @@ onBeforeUnmount(() => {
   <div ref="root" class="coach-clock" :data-side="side" :data-timeout="timeoutEnforced" data-panel-overhang data-testid="coach-clock" role="timer"
     @pointerdown.stop @contextmenu.stop.prevent>
     <template v-if="timeoutEnforced"><b class="cc-time">{{ $t('hud.timeOut') }}</b></template>
-    <template v-else><span class="cc-glyph" aria-hidden="true">⏳</span><b class="cc-time">{{ clock }}</b></template>
+    <template v-else><span class="cc-glyph" aria-hidden="true">⏳</span><b class="cc-time cc-digits">{{ clock }}</b></template>
     <button v-if="callOffered && !timeoutEnforced && !callPending" type="button" class="call-timeout" :disabled="!callEnabled"
       :title="callEnabled ? $t('hud.forceATimeoutOn') : $t('hud.onlyTheWaitingCoach')" @click="emit('call')">{{ $t('hud.callTimeOut') }}</button>
     <span v-else-if="callPending && !timeoutEnforced" class="call-timeout-note">{{ $t('hud.timeOutCalledOpponent') }}</span>
@@ -114,7 +114,9 @@ onBeforeUnmount(() => {
 }
 .coach-clock[data-side='home'] { left: calc(100% - 2px); border-left-width: 1px; border-radius: 0 4px 4px 0; }
 .coach-clock[data-side='away'] { right: calc(100% - 2px); border-right-width: 1px; border-radius: 4px 0 0 4px; flex-direction: row-reverse; }
-.cc-glyph { font-size: max(calc((var(--ui-min-text-size, 12px) - 1px) / var(--plate-text-scale, 1)), 11px); }
+/* Owner 12-14: the clock reads at about two thirds of the Current Player tag: its digits a touch larger than that tag's
+   letters (--active-label-size). */
+.cc-glyph { font-size: max(calc((var(--ui-min-text-size, 12px) - 1px) / var(--plate-text-scale, 1)), 11px, calc(var(--active-label-size, 14px) * 0.95)); }
 .cc-time {
   font-variant-numeric: tabular-nums;
   font-size: max(calc((var(--ui-min-text-size, 12px) + 1px) / var(--plate-text-scale, 1)), 13px);
@@ -123,6 +125,9 @@ onBeforeUnmount(() => {
   text-shadow: 0 1px 1px #000, 0 0 2px #000;
 }
 .coach-clock[data-timeout='true'] .cc-time { color: #ff3030; }
+/* Owner 12-14: only the digits grow (TIME OUT keeps its size); capped at 22 px drawn so large text never pushes the tag
+   under the scoreboard in a narrow window. */
+.cc-digits { font-size: max(calc((var(--ui-min-text-size, 12px) + 1px) / var(--plate-text-scale, 1)), 13px, min(calc(var(--active-label-size, 14px) * 1.3), calc(22px / var(--plate-text-scale, 1)))); }
 .call-timeout {
   background: #3a1d1d;
   color: #f0b0b0;

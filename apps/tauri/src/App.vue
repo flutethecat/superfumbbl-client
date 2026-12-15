@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch, watchEffect, defineAsyncComponent, type Component, type ShallowRef } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, toRef, watch, watchEffect, defineAsyncComponent, type Component, type ShallowRef } from 'vue';
 import { createIntroWatchdog } from './introWatchdog';
 import SpectateView from './views/SpectateView.vue';
 import WaitingBoardView from './views/WaitingBoardView.vue';
@@ -31,6 +31,7 @@ import RejoinProgressModal from './views/console/play/RejoinProgressModal.vue';
 import ReplayLauncherView from './views/ReplayLauncherView.vue';
 import AssetPackSettings from './components/AssetPackSettings.vue';
 import AccountSettings from './components/AccountSettings.vue';
+import FumbblLoginPanel from './components/FumbblLoginPanel.vue';
 import { FORK_EDITION } from './game/edition';
 import { applyLaunchForkFlag, forkFeaturesEnabled, launchFlagsSettled, launchedWithForkServer, markLaunchFlagsSettled } from './game/forkAccess';
 import { createJnlpIntakeHold } from './game/jnlpIntakeHold';
@@ -92,15 +93,13 @@ import { clearPlayerCardOverride, clearPlayerCardOverrideOnSavedChange, playerCa
 import { playerSkillCategory } from './game/skillCategory';
 import { INJURY_CONFIG_KEYS } from './game/skillDisplay';
 import { SKILL_CONFIG_AS_SKILL, SKILL_CONFIG_NAMES, iconWriteKey, isStarPlayerTrait, skillConfigEntryFor } from './game/skillConfigRows';
-import { coachPassword, coachPasswordModel, credentialStore, flushCoachPassword, flushFumbblPassword, setCoachPassword } from './game/credentials';
+import { coachPassword, coachPasswordModel, credentialStore, flushCoachPassword, setCoachPassword } from './game/credentials';
 import { clearConfigWebToken } from './game/configWebAuth';
 import {
   IDLE as CHALLENGE_IDLE,
-  fumbblCheckingMessage,
   forkCheckingMessage,
   isChecking,
   runForkChallenge,
-  runFumbblChallenge,
   type ChallengeState,
 } from './game/authChallenge';
 import { ui } from './game/ui';
@@ -129,6 +128,9 @@ import {
 } from './game/replay/replayFileImport';
 import { applyTheme, deriveTheme, resolveThemeColors, THEME_PRESETS, type ThemeId } from './game/theme';
 import { applyLmRoot, inGameModern, lmRootClass } from './game/lmTheme';
+import { fumbblLogin, fumbblLoginRequests } from './game/fumbblLoginState';
+import { logOutOfFumbbl } from './game/fumbblLogin';
+import { PUBLIC_REPO_BUILD, PUBLIC_REPO_NAME } from './game/buildSource';
 import { dialogDescriptor } from './game/dialogRegistry';
 import { endGameExitPlan, type EndGameExit } from './game/spectatorEndGame';
 import { assetMods, beginAssetAssignmentIntent, commitAssetAssignments, packSupports, type InstalledAssetPack } from './game/assetMods';
@@ -179,7 +181,7 @@ const updateError = ref('');
 // reloads the page. `appPatchStatus` = shell/embedded/active versions (About panel, D2); null outside the packaged
 // public edition (fork, dev cuts, web: no patch check; updateCheck.ts). Owner 11-13: ON for Android too (the shell
 // takes only patches whose signed manifest names Android), so the About rollback shows there as well.
-const patchEnabled = appPatchEnabled({ appVersion, inTauri, forkEdition: FORK_EDITION, mobile: isMobile });
+const patchEnabled = appPatchEnabled({ appVersion, inTauri, forkEdition: FORK_EDITION, publicRepo: PUBLIC_REPO_BUILD, mobile: isMobile });
 const appPatchStatus = ref<AppPatchStatus | null>(null);
 let appPatchHost: AppPatchHost | null = null;
 // The offered patch while the prompt is up (reactive: while it is held the prompt never shows the installer's
@@ -269,7 +271,7 @@ async function runUpdateCheckBody(seen: SeenPublished, opts: { surfaceMidJoin?: 
         console.warn('[app-patch] check failed', error);
       }
     }
-    if (inAppUpdaterEnabled({ appVersion, inTauri, forkEdition: FORK_EDITION, mobile: isMobile })) {
+    if (inAppUpdaterEnabled({ appVersion, inTauri, forkEdition: FORK_EDITION, publicRepo: PUBLIC_REPO_BUILD, mobile: isMobile })) {
       try {
         const { check } = await import('@tauri-apps/plugin-updater');
         const update = await check({ timeout: 15_000 });
@@ -645,7 +647,7 @@ async function toggleJnlpAssociation() {
 onMounted(() => { void refreshJnlpAssocStatus(); });
 // Stamp the OS window title with the full build id (guarded: no-op in the plain browser build).
 onMounted(async () => {
-  const title = t('app.title.superFumbblAppversionGitsha', { appVersion, gitSha });
+  const title = PUBLIC_REPO_BUILD ? `${PUBLIC_REPO_NAME} ${appVersion} (${gitSha})` : t('app.title.superFumbblAppversionGitsha', { appVersion, gitSha });
   document.title = title;
   try { const { getCurrentWindow } = await import('@tauri-apps/api/window'); await getCurrentWindow().setTitle(title); } catch { /* browser build / API unavailable */ }
   detectDevMode(); // owner 2026-07-10: unlock the Developer panel when launched with -dev (or ?dev)
@@ -799,26 +801,51 @@ onMounted(() => {
 // except after that wizard's Finish when hideTutorialSplash is off (see finishSetupWizard).
 // Owner 2026-07-04: the tabbed credentials menu (FUMBBL | Super FUMBBL), opened by a
 // button from the launch splash or Settings → Connection.
-const credsMenuOpen = ref(false);
+const credsMenuOpen = toRef(ui, 'loginWindowOpen');
 const credsMenuTab = ref<'fumbbl' | 'fumbbl40k'>('fumbbl');
 const credsMenuDialog = ref<HTMLElement | null>(null);
 let credsMenuOpener: HTMLElement | null = null;
 function openCredsMenu(tab: 'fumbbl' | 'fumbbl40k' = 'fumbbl') {
-  credsMenuOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  if (!credsMenuOpen.value) credsMenuOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   credsMenuTab.value = tab === 'fumbbl40k' && !forkFeaturesEnabled() ? 'fumbbl' : tab; // Sol r3: no fork tab without fork features
   credsMenuOpen.value = true;
 }
+watch(fumbblLoginRequests, () => openCredsMenu('fumbbl'));
+const signingOut = ref(false);
+const signOutError = ref('');
+/** Each Sign In gets a new number; the login window's panel starts the browser sign-in for it once. 0 = none. */
+const credsStartToken = ref(0);
+let credsStartCount = 0;
+function signInToFumbbl(): void {
+  if (signingOut.value) return;
+  signOutError.value = '';
+  credsStartToken.value = ++credsStartCount;
+  openCredsMenu('fumbbl');
+}
+async function signOutOfFumbbl(): Promise<void> {
+  if (signingOut.value) return;
+  signingOut.value = true;
+  signOutError.value = '';
+  try {
+    const error = await logOutOfFumbbl();
+    // shown only while still signed in: when the sign-in went meanwhile (another window), there is nothing to retry
+    signOutError.value = error && fumbblLogin.login ? error : '';
+  } finally { signingOut.value = false; }
+}
+// An old sign-out error never outlives a change of who is signed in.
+watch(() => fumbblLogin.login?.coachName ?? null, () => { signOutError.value = ''; });
+watch(() => ui.settingsOpen, () => { signOutError.value = ''; });
+// A game taking over the window closes a login window that was opened from Play.
+watch(() => !!gameStore.game.value, (inGame) => { if (inGame && credsMenuOpen.value && !ui.settingsOpen) closeCredsMenu(); });
 
 // Owner 2026-08-18: an auth-challenge button per tab, so a coach can confirm their details work
 // from the dialog instead of finding out at connect time. Per-tab state — switching tabs must not
 // show the other tab's verdict — and see game/authChallenge.ts for why the two tabs prove DIFFERENT
 // things (the fork check is a real credential challenge; the FUMBBL one is a name lookup only).
 const forkChallenge = ref<ChallengeState>(CHALLENGE_IDLE);
-const fumbblChallenge = ref<ChallengeState>(CHALLENGE_IDLE);
 // A stale result outlives the values it described, so a verdict is dropped the moment either field
 // is edited. Never the values themselves — a failed check must not cost the user their typing.
 watch(() => [settings.coach40k, coachPasswordModel.value], () => { forkChallenge.value = CHALLENGE_IDLE; });
-watch(() => [settings.coach, settings.password], () => { fumbblChallenge.value = CHALLENGE_IDLE; });
 
 async function verifyForkCredentials() {
   if (isChecking(forkChallenge.value)) return;
@@ -834,17 +861,11 @@ async function verifyForkCredentials() {
   );
 }
 
-async function checkFumbblCoach() {
-  if (isChecking(fumbblChallenge.value)) return;
-  fumbblChallenge.value = { kind: 'checking', message: fumbblCheckingMessage(settings.coach) };
-  fumbblChallenge.value = await runFumbblChallenge(settings.coach, inTauri ? (tauriFetch as typeof fetch) : fetch);
-}
-
 // The fork password field debounces its keychain write by 400ms (game/credentials.ts). Dismissing
 // the panel that holds it is faster than that, so EVERY close path flushes first — otherwise the
 // last thing typed is dropped with no error to show for it, which reads to the user as "the app
 // doesn't save my credentials". Covers Done, ✕ and backdrop.
-function closeCredsMenu() { void flushCoachPassword(); void flushFumbblPassword(); credsMenuOpen.value = false; }
+function closeCredsMenu() { void flushCoachPassword(); credsMenuOpen.value = false; credsStartToken.value = 0; }
 
 // Fork registration uses a distinct password and config-web's idempotent registration endpoint.
 const registerModalOpen = ref(false);
@@ -2064,7 +2085,7 @@ watch([() => ui.settingsOpen, credsMenuOpen, registerModalOpen], ([settingsUp, c
   else if (!anyOpen && wasOpen) window.removeEventListener('keydown', escSettings, true);
 });
 watch(credsMenuOpen, (open) => {
-  if (open) void nextTick(() => { if (credsMenuDialog.value) focusFirstInDialog(credsMenuDialog.value, '.creds-panel input'); });
+  if (open) void nextTick(() => { if (credsMenuDialog.value) focusFirstInDialog(credsMenuDialog.value, '.creds-panel .fumbbl-login-btn, .creds-panel input'); });
   else {
     const opener = credsMenuOpener;
     credsMenuOpener = null;
@@ -2248,9 +2269,9 @@ function retrySpectate(): void {
  * mirroring upstream DialogGameStatistics' team comparison.
  */
 const statsOpen = ref(false);
-/** Owner 11-03: the Game Menu takes the Modern look from the in-game style in a game (coordinator ruling B) and from
- *  the interface style on the menu blades. */
-const gameMenuModern = computed(() => (gameStore.game.value ? inGameModern(settings) : settings.uiStyle === 'modern'));
+/** Owner 12-14: the Game Menu and its leave / exit prompt are Modern wherever the interface is, in a game too; a Retro
+ *  interface with the Modern in-game style has them Modern in a game only. */
+const gameMenuModern = computed(() => settings.uiStyle === 'modern' || (!!gameStore.game.value && inGameModern(settings)));
 
 // Owner 09-22: the Esc > Game statistics pane is the end-of-game Statistics tab — same rows, same crest columns.
 const gameStats = computed(() => {
@@ -2266,9 +2287,8 @@ const gameStats = computed(() => {
 const LEAVE_GAME_DIALOG_ID = 'leaveGame' as const;
 const leaveGameDialog = dialogDescriptor(LEAVE_GAME_DIALOG_ID);
 const leaveGamePrompt = ref(false);
-const leaveGamePromptMessage = computed(() => gameStore.isPlaying.value
-  ? t('app.leaveGamePromptMessage.theGameIsSaved')
-  : t('app.leaveGamePromptMessage.youWillStopSpectating'));
+/** The open prompt is Exit Game's: a confirm quits the application instead of returning to the menu. */
+const leaveGamePromptExits = ref(false);
 
 
 /** Astra 10-06 (N1): the game the Return-to-Menu prompt was opened for. A confirm only ever leaves THAT game - a prompt
@@ -2292,13 +2312,15 @@ watch(() => gameStore.game.value, (game) => {
   const now = currentGameIdentity();
   if (now && !sameGame(now, leaveGamePromptFor)) cancelLeaveGame();
 });
-/** Owner 10-16: Esc menu > Exit game (shown only with no game loaded). The process plugin's exit, else closing the
+/** Owner 10-16: Esc menu > Exit Game (owner 12-14: in a game too, after a confirm). The process plugin's exit, else closing the
  *  window; a shell whose capabilities allow neither (installers before the one that adds process:allow-exit and
  *  core:window:allow-close) says so instead of failing silently. */
 const exitAppHint = ref('');
 /** The first installer whose capability file grants process:allow-exit / core:window:allow-close. */
 const EXIT_APP_SHELL_MIN = '1.0.231'; // (no export: a <script setup> cannot export)
 const exitAppAvailable = computed(() => {
+  if (isMobile) return false; // Android has neither the exit nor the close; its own Home / Recents leave the app
+  if (!patchEnabled) return inTauri; // no app patches (a dev cut): this page came with its own installer
   const shell = parseVersion(appPatchStatus.value?.shellVersion ?? '');
   const min = parseVersion(EXIT_APP_SHELL_MIN)!;
   if (!shell) return false;
@@ -2317,17 +2339,23 @@ async function openSecondClient(): Promise<void> {
 }
 async function exitApp(): Promise<void> {
   exitAppHint.value = '';
-  // exit(0) skips pagehide, so a password typed just now is saved first (bounded: quitting never waits on a stuck store)
-  await Promise.race([Promise.allSettled([flushCoachPassword(), flushFumbblPassword()]), new Promise((resolve) => setTimeout(resolve, 2_000))]);
+  // exit(0) skips pagehide, so a password or setting changed just now is saved first (bounded: quitting never waits on a stuck store)
+  await Promise.race([Promise.allSettled([flushCoachPassword(), flushSettingsFile()]), new Promise((resolve) => setTimeout(resolve, 2_000))]);
   try { const { exit } = await import('@tauri-apps/plugin-process'); await exit(0); return; } catch { /* not permitted or not packaged */ }
   try { const { getCurrentWindow } = await import('@tauri-apps/api/window'); await getCurrentWindow().close(); return; } catch { /* not permitted or not packaged */ }
   liveSetHere(exitAppHint, 'value', () => t('app.text.thisInstallerCannotQuit'));
+}
+function requestExitApp() {
+  if (!gameStore.game.value) { void exitApp(); return; }
+  requestLeaveGame();
+  leaveGamePromptExits.value = true;
 }
 function requestLeaveGame() {
   // Registry-owned as a client-local dialog: opening this gate never resolves or
   // synthesizes a server dialog/wire command.
   if (leaveGameDialog?.handling !== 'client-local-only') return;
   leaveGamePromptFor = currentGameIdentity();
+  leaveGamePromptExits.value = false;
   leaveGamePrompt.value = true;
 }
 
@@ -2337,6 +2365,7 @@ function cancelLeaveGame() {
 }
 
 function confirmLeaveGame() {
+  if (leaveGamePromptExits.value) { cancelLeaveGame(); void exitApp(); return; }
   const now = currentGameIdentity();
   const meant = leaveGamePromptFor;
   leaveGamePromptFor = null;
@@ -2380,7 +2409,18 @@ function escLeaveGame(event: KeyboardEvent) {
   cancelLeaveGame();
 }
 
+// The keyboard goes into the prompt and stays there (tabindex -1: also after a click on its text): Tab behind it reached the menu's Concede.
+const leaveGameDialogEl = ref<HTMLElement | null>(null);
+let leaveGameOpener: HTMLElement | null = null;
 watch(leaveGamePrompt, (open) => {
+  if (open) {
+    leaveGameOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    void nextTick(() => leaveGameDialogEl.value?.querySelector<HTMLElement>('button.primary')?.focus());
+  } else {
+    const opener = leaveGameOpener;
+    leaveGameOpener = null;
+    void nextTick(() => { if (opener?.isConnected && (!document.activeElement || document.activeElement === document.body)) opener.focus(); });
+  }
   if (open) window.addEventListener('keydown', escLeaveGame, true);
   else window.removeEventListener('keydown', escLeaveGame, true);
 });
@@ -3011,14 +3051,13 @@ onBeforeUnmount(() => {
             <button type="button" class="sf-btn" @click="ui.gameMenuOpen = false; guideOpen = true">{{ $t('escMenu.helpFieldManual') }}</button>
             <button v-if="FORK_EDITION" type="button" class="sf-btn" @click="openConsole()">{{ $t('escMenu.protocolConsole') }}</button>
             <button v-if="gameStore.game.value" type="button" class="sf-btn" @click="requestLeaveGame()">{{ $t('escMenu.returnToMenu') }}</button>
-            <button v-else-if="exitAppAvailable" type="button" class="sf-btn" @click="exitApp()">{{ $t('escMenu.exitGame') }}</button>
-            <button v-else type="button" class="sf-btn" disabled :title="$t('escMenu.noGameLoaded')">{{ $t('escMenu.returnToMenu') }}</button>
+            <button v-else-if="!exitAppAvailable" type="button" class="sf-btn" disabled :title="$t('escMenu.noGameLoaded')">{{ $t('escMenu.returnToMenu') }}</button>
+            <button v-if="exitAppAvailable" type="button" class="sf-btn" @click="requestExitApp()">{{ $t('escMenu.exitGame') }}</button>
             <p v-if="exitAppHint" class="lm-game-menu-hint">{{ exitAppHint }}</p>
             <button type="button" class="sf-btn danger" :disabled="!gameStore.canConcedeGame"
               :title="gameStore.canConcedeGame ? $t('escMenu.requestToConcedeThe') : $t('escMenu.availableOnlyAtThe')"
               @click="gameStore.concedeGame(); ui.gameMenuOpen = false">{{ $t('escMenu.concede') }}</button>
           </div>
-          <p class="lm-game-menu-foot sf-k">{{ $t('escMenu.escCloses') }}</p>
         </template>
         <template v-else-if="gameStats">
           <GameMenuStats :stats="gameStats" />
@@ -3040,17 +3079,16 @@ onBeforeUnmount(() => {
           <button @click="ui.gameMenuOpen = false; guideOpen = true"><DisplayCaps :text="$t('escMenu.helpFieldManual')" /></button>
           <button v-if="FORK_EDITION" @click="openConsole()"><DisplayCaps :text="$t('escMenu.protocolConsole')" /></button>
           <button v-if="gameStore.game.value" @click="requestLeaveGame()"><DisplayCaps :text="$t('escMenu.returnToMenu')" /></button>
-          <!-- Owner 10-16: with no game loaded the row is Exit game (quits the application) - only on a shell whose
-               capabilities allow it (installer 1.0.231+); an older shell keeps the inert Return to Menu row. -->
-          <button v-else-if="exitAppAvailable" @click="exitApp()"><DisplayCaps :text="$t('escMenu.exitGame')" /></button>
-          <button v-else disabled :title="$t('escMenu.noGameLoaded')"><DisplayCaps :text="$t('escMenu.returnToMenu')" /></button>
+          <!-- Owner 10-16 / 12-14: Exit Game quits the application - only on a shell whose capabilities allow it
+               (installer 1.0.231+); an older shell keeps the inert Return to Menu row with no game loaded. -->
+          <button v-else-if="!exitAppAvailable" disabled :title="$t('escMenu.noGameLoaded')"><DisplayCaps :text="$t('escMenu.returnToMenu')" /></button>
+          <button v-if="exitAppAvailable" @click="requestExitApp()"><DisplayCaps :text="$t('escMenu.exitGame')" /></button>
           <p v-if="exitAppHint" class="hint">{{ exitAppHint }}</p>
           <!-- Owner 2026-07-06 (note 5): request to concede (play mode only). The
                server confirms via the concedeGame dialog if concession is legal. -->
           <button :disabled="!gameStore.canConcedeGame"
             :title="gameStore.canConcedeGame ? $t('escMenu.requestToConcedeThe') : $t('escMenu.availableOnlyAtThe')"
             @click="gameStore.concedeGame(); ui.gameMenuOpen = false"><DisplayCaps :text="$t('escMenu.concede')" /></button>
-          <p class="hint"><DisplayCaps :text="$t('escMenu.escCloses')" /></p>
         </template>
         <template v-else-if="gameStats">
           <GameMenuStats :stats="gameStats" />
@@ -3131,12 +3169,13 @@ onBeforeUnmount(() => {
     </div>
     <div v-if="leaveGamePrompt" class="modal-backdrop save-prompt-backdrop"
       :data-dialog-id="LEAVE_GAME_DIALOG_ID" @click.self="cancelLeaveGame()">
-      <div class="save-prompt">
-        <h3>{{ $t('app.savePrompt.leaveTheGameAnd') }}</h3>
-        <p class="hint">{{ leaveGamePromptMessage }}</p>
+      <div ref="leaveGameDialogEl" tabindex="-1" class="save-prompt" :class="{ 'sf-lm': gameMenuModern }" role="alertdialog" aria-modal="true"
+        aria-labelledby="leave-game-title" @keydown="trapDialogFocus($event, leaveGameDialogEl)">
+        <h3 id="leave-game-title">{{ leaveGamePromptExits ? $t('app.savePrompt.exitTheGame') : $t('app.savePrompt.leaveTheGameAnd') }}</h3>
+        <p v-if="gameStore.isPlaying.value" class="hint">{{ $t('app.leaveGamePromptMessage.theGameIsSaved') }}</p>
         <div class="save-prompt-actions">
-          <button class="primary" @click="confirmLeaveGame()">{{ $t('app.savePrompt.returnToMenu') }}</button>
-          <button @click="cancelLeaveGame()">{{ $t('app.savePrompt.stayInGame') }}</button>
+          <button class="sf-btn primary" @click="confirmLeaveGame()">{{ leaveGamePromptExits ? $t('escMenu.exitGame') : $t('app.savePrompt.returnToMenu') }}</button>
+          <button class="sf-btn" @click="cancelLeaveGame()">{{ $t('app.savePrompt.stayInGame') }}</button>
         </div>
       </div>
     </div>
@@ -3285,7 +3324,7 @@ onBeforeUnmount(() => {
                       >{{ forkChallenge.kind === 'checking' ? $t('settings.general.connection.verifying') : $t('settings.general.connection.verify') }}</button>
                     </span>
                     <span
-                      v-if="forkChallenge.kind === 'checking' || forkChallenge.kind === 'warn' || forkChallenge.kind === 'fail'"
+                      v-if="forkChallenge.kind === 'checking' || forkChallenge.kind === 'fail'"
                       class="creds-challenge-result"
                       :data-kind="forkChallenge.kind"
                     >{{ forkChallenge.message }}</span>
@@ -5412,8 +5451,12 @@ onBeforeUnmount(() => {
             <div class="row creds-open-row" data-setting-id="account.fumbbl">
               <span class="row-label">{{ $t('settings.general.connection.fumbbl') }} <b>{{ settings.coach.trim() || '—' }}</b></span>
               <span class="row-ctl">
-                <button type="button" class="creds-open-btn sf-btn small" @click="openCredsMenu('fumbbl')">{{ $t('settings.credsOpenRow.general.connection.manageLoginCredentials') }}</button>
+                <!-- Owner 12-14: Sign Out logs out here; Sign In opens the login window with the browser sign-in started. One
+                     button, so the keyboard stays on it when it changes. -->
+                <button type="button" class="creds-open-btn sf-btn small" data-testid="settings-fumbbl-sign" :data-signed-in="!!fumbblLogin.login"
+                  :aria-disabled="signingOut || undefined" @click="signingOut ? undefined : fumbblLogin.login ? signOutOfFumbbl() : signInToFumbbl()">{{ fumbblLogin.login ? $t('login.website.signOut') : $t('login.website.signIn') }}</button>
               </span>
+              <p v-if="signOutError" class="creds-sign-out-error row-span" role="alert">{{ signOutError }}</p>
               <SettingInfo :text="$t('settings.info.fumbblCreds')" />
             </div>
           </fieldset>
@@ -5743,39 +5786,19 @@ onBeforeUnmount(() => {
     </div>
 
     <div v-if="credsMenuOpen" class="modal-backdrop creds-menu-backdrop" @click.self="closeCredsMenu">
-      <div ref="credsMenuDialog" class="creds-menu" role="dialog" aria-modal="true" aria-labelledby="credentials-dialog-title"
+      <div ref="credsMenuDialog" tabindex="-1" class="creds-menu" :class="lmRootClass(settings.uiStyle)" role="dialog" aria-modal="true" aria-labelledby="credentials-dialog-title"
         @keydown="trapCredsFocus">
-        <div class="creds-menu-head">
-          <h2 id="credentials-dialog-title">{{ $t('login.loginCredentials') }}</h2>
-          <button class="creds-menu-close" @click="closeCredsMenu">✕</button>
+        <div class="creds-menu-head hm-band">
+          <h2 id="credentials-dialog-title">{{ $t('settings.settingsSections.account') }}</h2>
+          <button class="creds-menu-close" :aria-label="$t('login.done')" @click="closeCredsMenu">✕</button>
         </div>
-        <div class="creds-tabs">
+        <div v-if="forkFeaturesEnabled()" class="creds-tabs">
           <button :data-active="credsMenuTab === 'fumbbl'" @click="credsMenuTab = 'fumbbl'">{{ $t('login.fumbbl') }}</button>
           <!-- Sol r3: the Super FUMBBL credentials / registration tab only with fork features (public: --fork-server). -->
           <button v-if="forkFeaturesEnabled()" :data-active="credsMenuTab === 'fumbbl40k'" data-testid="creds-tab-fork" @click="credsMenuTab = 'fumbbl40k'">{{ $t('login.superFumbbl') }}</button>
         </div>
         <section v-if="credsMenuTab === 'fumbbl' || !forkFeaturesEnabled()" class="creds-panel">
-          <p class="hint">{{ $t('login.fumbbl.yourOfficial') }} <b>{{ $t('login.fumbbl.fumbbl') }}</b>{{ $t('login.fumbbl.accountRequiredToSpectate') }}</p>
-          <label class="creds-field">{{ $t('login.fumbbl.coachName') }}
-            <input v-model="settings.coach" type="text" autocomplete="username" :placeholder="$t('login.fumbbl.yourFumbblCoachName')" />
-          </label>
-          <label class="creds-field">{{ $t('login.fumbbl.password') }}
-            <input v-model="settings.password" type="password" autocomplete="current-password" :placeholder="$t('login.fumbbl.fumbblPassword')" />
-            <p v-if="settings.password && credentialStore.fumbbl !== 'normal'" class="hint" role="status">{{ credentialStore.fumbbl === 'encrypted' ? $t('login.passwordStore.encrypted') : $t('login.passwordStore.session') }}</p>
-          </label>
-          <!-- Owner 08-18 auth-challenge. "Check name", NOT "Verify": fumbbl.com gives this client no
-               way to prove a coach's password, so the button is labelled for what it actually does. -->
-          <div class="creds-challenge">
-            <button
-              type="button"
-              class="creds-challenge-btn"
-              :disabled="fumbblChallenge.kind === 'checking'"
-              @click="checkFumbblCoach"
-            >{{ fumbblChallenge.kind === 'checking' ? $t('login.fumbbl.checking') : $t('login.fumbbl.checkName') }}</button>
-            <p v-if="fumbblChallenge.kind !== 'idle'" class="creds-challenge-result" :data-kind="fumbblChallenge.kind">
-              {{ fumbblChallenge.message }}
-            </p>
-          </div>
+          <FumbblLoginPanel :modern="settings.uiStyle === 'modern'" :start-token="credsStartToken" @start-taken="credsStartToken = 0" />
         </section>
         <section v-else class="creds-panel">
           <p class="hint">{{ $t('login.your') }} <b>{{ $t('login.superFumbbl') }}</b>{{ $t('login.forkAccountUsedTo') }}</p>
@@ -5792,7 +5815,7 @@ onBeforeUnmount(() => {
           <div class="creds-challenge">
             <button
               type="button"
-              class="creds-challenge-btn"
+              class="creds-challenge-btn sf-btn small"
               :disabled="forkChallenge.kind === 'checking'"
               @click="verifyForkCredentials"
             >{{ forkChallenge.kind === 'checking' ? $t('login.verifying') : $t('login.verify') }}</button>
@@ -5802,13 +5825,13 @@ onBeforeUnmount(() => {
           </div>
           <!-- Owner 2026-07-08: register a fork account straight from here — no FUMBBL account needed. -->
           <div class="creds-register">
-            <button type="button" class="creds-register-btn" @click="openRegisterModal">{{ $t('login.registerANewFork') }}</button>
+            <button type="button" class="creds-register-btn sf-btn small" @click="openRegisterModal">{{ $t('login.registerANewFork') }}</button>
             <p class="hint">{{ $t('login.noSuperFumbblAccount') }}</p>
           </div>
+          <p class="creds-menu-note">{{ $t('login.storedLocallyOnThis') }}</p>
         </section>
-        <p class="creds-menu-note">{{ $t('login.storedLocallyOnThis') }}</p>
         <div class="creds-menu-actions">
-          <button class="creds-menu-done" @click="closeCredsMenu">{{ $t('login.done') }}</button>
+          <button class="creds-menu-done sf-btn" @click="closeCredsMenu">{{ $t('login.done') }}</button>
         </div>
       </div>
     </div>
@@ -5816,9 +5839,9 @@ onBeforeUnmount(() => {
     <!-- Owner 2026-07-08: REGISTER a new fork account. Asks the user to match their real FUMBBL name
          (so opponents recognise them) and to choose a DIFFERENT password than their FUMBBL one. -->
     <div v-if="registerModalOpen && forkFeaturesEnabled()" class="modal-backdrop creds-menu-backdrop" @click.self="closeRegisterModal">
-      <form ref="registerDialog" class="creds-menu register-modal" role="dialog" aria-modal="true"
+      <form ref="registerDialog" class="creds-menu register-modal" :class="lmRootClass(settings.uiStyle)" role="dialog" aria-modal="true"
         aria-labelledby="register-dialog-title" @keydown="trapRegisterFocus" @submit.prevent="registerForkAccount">
-        <div class="creds-menu-head">
+        <div class="creds-menu-head hm-band">
           <h2 id="register-dialog-title">{{ $t('login.registerModal.registerASuperFumbbl') }}</h2>
           <button type="button" class="creds-menu-close" @click="closeRegisterModal">✕</button>
         </div>
@@ -5834,8 +5857,8 @@ onBeforeUnmount(() => {
         </div>
         <p v-if="registerStatus" class="creds-menu-note register-status">{{ registerStatus }}</p>
         <div class="creds-menu-actions">
-          <button type="button" class="register-cancel" @click="closeRegisterModal">{{ $t('login.registerModal.cancel') }}</button>
-          <button type="submit" class="creds-menu-done" :disabled="registering">
+          <button type="button" class="register-cancel sf-btn" @click="closeRegisterModal">{{ $t('login.registerModal.cancel') }}</button>
+          <button type="submit" class="creds-menu-done sf-btn primary" :disabled="registering">
             {{ registering ? $t('login.registerModal.registering') : $t('login.registerModal.createAccount') }}
           </button>
         </div>
@@ -5906,7 +5929,7 @@ onBeforeUnmount(() => {
       <!-- Owner commission 08-12: persistent version stamp, bottom-right of every view. Reads the SAME build-injected
            __APP_VERSION__ (package.json + dev letter) the release stamps use — never hand-maintained, and it shows the
            BARE version so a stray dev letter would be visible here (leak canary). -->
-      <div class="version-stamp" :title="$t('app.buildGitsha', { gitSha })">v{{ versionName(appVersion) }}</div>
+      <div class="version-stamp" :title="$t('app.buildGitsha', { gitSha })">{{ PUBLIC_REPO_BUILD ? `${PUBLIC_REPO_NAME} ` : '' }}v{{ versionName(appVersion) }}</div>
     </div>
     <!-- Owner 10-06: the client walkthrough - after the first-launch wizard (the shell is only mounted once the
          first-open gate, wizard included, has cleared) and after the FUMBBL.COM site walkthrough when the pane exists;
@@ -6495,7 +6518,7 @@ input, textarea, [contenteditable="true"], .log-panel {
 @keyframes update-indeterminate { 0% { opacity: .35; } 50% { opacity: 1; } 100% { opacity: .35; } }
 .update-error { margin: 0 0 10px; color: var(--ui-danger, #ff8d8d); }
 .save-prompt-actions { display: flex; justify-content: center; gap: 0.6rem; margin-top: 0.2rem; }
-.save-prompt-actions button {
+.save-prompt:not(.sf-lm) .save-prompt-actions button {
   flex: 1;
   padding: 0.45rem 0.7rem;
   color: var(--ui-text);
@@ -6506,8 +6529,23 @@ input, textarea, [contenteditable="true"], .log-panel {
   white-space: nowrap;
   cursor: pointer;
 }
-.save-prompt-actions button:hover { background: color-mix(in srgb, var(--ui-primary) 25%, var(--ui-surface-2)); }
-.save-prompt-actions .primary { color: var(--ui-text-on-primary); background: var(--ui-primary); border-color: var(--ui-primary); }
+.save-prompt:not(.sf-lm) .save-prompt-actions button:hover { background: color-mix(in srgb, var(--ui-primary) 25%, var(--ui-surface-2)); }
+.save-prompt:not(.sf-lm) .save-prompt-actions .primary { color: var(--ui-text-on-primary); background: var(--ui-primary); border-color: var(--ui-primary); }
+.sf-lm.save-prompt {
+  box-sizing: border-box; width: min(364px, 92vw);
+  border: 2px solid var(--sf-panel-line); border-radius: 2px;
+  background: linear-gradient(var(--sf-panel-top), var(--sf-panel-bottom)), var(--ui-surface);
+  box-shadow: inset 0 1px 0 var(--sf-panel-hi), 0 4px 0 var(--sf-panel-drop), 0 10px 30px var(--sf-discord-drop);
+}
+.sf-lm .save-prompt-actions { flex-wrap: wrap; }
+.sf-lm.save-prompt .sf-btn { flex: 1 1 auto; padding: 6px 16px; white-space: normal; font-size: max(var(--ui-min-text-size, 12px), 12px); }
+/* High contrast: .sf-lm declares its own tokens, so these restate them like the Game Menu does (lm-game-menu.css). */
+html.sf-high-contrast :is(.sf-lm.save-prompt, .sf-lm.creds-menu) {
+  --ui-muted: var(--ui-text);
+  --ui-border: color-mix(in srgb, var(--ui-text) 78%, var(--ui-surface));
+  --sf-panel-line: color-mix(in srgb, var(--ui-text) 78%, var(--ui-surface));
+  outline: 2px solid var(--sf-panel-line); outline-offset: -2px;
+}
 /* Owner 08-18: spectate connect-error modal — the raw transport detail renders small/muted beneath
    the plain-language reason (fail-open honesty: never nothing, but the friendly line leads). */
 .spectate-error-prompt .spectate-error-detail { font-size: max(var(--ui-min-text-size, 12px), 0.66rem); opacity: 0.75; word-break: break-word; }
@@ -7070,6 +7108,8 @@ body.pad-cursor-hidden, body.pad-cursor-hidden * { cursor: none !important; }
   cursor: pointer;
 }
 .creds-open-btn:hover { filter: brightness(1.15); }
+.creds-open-btn.sf-btn[aria-disabled] { opacity: 0.6; pointer-events: none; transform: none; }
+.creds-sign-out-error { margin: 0; color: var(--ui-danger, #ff8d8d); }
 .creds-status { display: flex; gap: 1.2rem; justify-content: center; margin: 0.5rem 0 0; font-size: max(var(--ui-min-primary-text-size, 16px), 0.8rem); color: var(--ui-muted); }
 .creds-status b { color: var(--ui-text); }
 .connection-fork-status { display: flex; flex-direction: column; }
@@ -7110,7 +7150,7 @@ body.pad-cursor-hidden, body.pad-cursor-hidden * { cursor: none !important; }
 .creds-panel .hint { margin: 0 0 0.4rem; }
 .creds-menu-note { margin: 0.8rem 0 0; font-size: max(var(--ui-min-text-size, 12px), 0.72rem); color: var(--ui-muted); text-align: center; }
 .creds-menu-actions { display: flex; justify-content: flex-end; margin-top: 0.9rem; }
-.creds-menu-done {
+.creds-menu-done:not(.sf-lm.creds-menu *) {
   padding: 0.45rem 1.2rem;
   font-weight: 700;
   color: var(--ui-text-on-primary);
@@ -7119,12 +7159,12 @@ body.pad-cursor-hidden, body.pad-cursor-hidden * { cursor: none !important; }
   border-radius: 8px;
   cursor: pointer;
 }
-.creds-menu-done:hover { filter: brightness(1.15); }
+.creds-menu-done:not(.sf-lm.creds-menu *):hover { filter: brightness(1.15); }
 /* owner 2026-07-08: register-a-fork-account control in the Super FUMBBL creds tab */
 /* owner 2026-08-18: per-tab auth challenge. Secondary styling on purpose — Done stays the primary
    action, since checking is optional and a coach who skips it must not feel blocked. */
 .creds-challenge { margin-top: 0.7rem; padding-top: 0.7rem; border-top: 1px solid #2c332c; }
-.creds-challenge-btn {
+.creds-challenge-btn:not(.sf-lm.creds-menu *) {
   padding: 0.4rem 0.9rem;
   font-weight: 600;
   color: var(--ui-text);
@@ -7133,8 +7173,8 @@ body.pad-cursor-hidden, body.pad-cursor-hidden * { cursor: none !important; }
   border-radius: 8px;
   cursor: pointer;
 }
-.creds-challenge-btn:hover:not(:disabled) { border-color: var(--ui-primary); color: var(--ui-primary); }
-.creds-challenge-btn:disabled { opacity: 0.6; cursor: default; }
+.creds-challenge-btn:not(.sf-lm.creds-menu *):hover:not(:disabled) { border-color: var(--ui-primary); color: var(--ui-primary); }
+.creds-challenge-btn:not(.sf-lm.creds-menu *):disabled { opacity: 0.6; cursor: default; }
 .creds-challenge-result { margin: 0.45rem 0 0; font-size: max(var(--ui-min-text-size, 12px), 0.78rem); line-height: 1.35; color: #cbd4cb; }
 /* `warn` is the FUMBBL name check: it passed, but it did not prove the password — so it is
    deliberately NOT the same green as a real verification. */
@@ -7143,7 +7183,7 @@ body.pad-cursor-hidden, body.pad-cursor-hidden * { cursor: none !important; }
 .creds-challenge-result[data-kind='fail'] { color: #e2867f; }
 
 .creds-register { margin-top: 0.7rem; padding-top: 0.7rem; border-top: 1px solid #2c332c; }
-.creds-register-btn {
+.creds-register-btn:not(.sf-lm.creds-menu *) {
   padding: 0.4rem 0.9rem;
   font-weight: 600;
   color: var(--ui-text-on-primary);
@@ -7152,13 +7192,13 @@ body.pad-cursor-hidden, body.pad-cursor-hidden * { cursor: none !important; }
   border-radius: 8px;
   cursor: pointer;
 }
-.creds-register-btn:hover:not(:disabled) { filter: brightness(1.15); }
-.creds-register-btn:disabled { opacity: 0.6; cursor: default; }
+.creds-register-btn:not(.sf-lm.creds-menu *):hover:not(:disabled) { filter: brightness(1.15); }
+.creds-register-btn:not(.sf-lm.creds-menu *):disabled { opacity: 0.6; cursor: default; }
 .creds-register-status { margin: 0.4rem 0 0; color: #cbd4cb; }
 /* owner 2026-07-08: register-account modal */
 .register-modal { max-width: min(400px, 92vw); }
 .register-status { text-align: left; color: #cbd4cb; }
-.register-cancel {
+.register-cancel:not(.sf-lm.creds-menu *) {
   margin-right: auto;
   padding: 0.45rem 1rem;
   color: var(--ui-text);
@@ -7167,14 +7207,42 @@ body.pad-cursor-hidden, body.pad-cursor-hidden * { cursor: none !important; }
   border-radius: 8px;
   cursor: pointer;
 }
-.register-cancel:hover { filter: brightness(1.2); }
-.creds-menu-done:disabled { opacity: 0.6; cursor: default; }
+.register-cancel:not(.sf-lm.creds-menu *):hover { filter: brightness(1.2); }
+.creds-menu-done:not(.sf-lm.creds-menu *):disabled { opacity: 0.6; cursor: default; }
 .creds-field { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; margin: 0.6rem 0; text-align: left; font-size: max(var(--ui-min-primary-text-size, 16px), 0.82rem); color: var(--ui-muted); }
 .creds-field input {
   width: 100%; box-sizing: border-box;
   background: var(--ui-surface-2); color: var(--ui-text); border: 1px solid var(--ui-border); border-radius: 6px; padding: 0.45rem 0.6rem;
 }
 .creds-field input:focus { outline: none; border-color: var(--ui-primary); }
+/* Owner 12-14: the login and register windows in the Modern style (League Manager panel; lm-theme.css). `div` / `form`
+   lift these over the Retro rules above. */
+.sf-lm.creds-menu {
+  width: 440px; padding: 0 0 16px; border: 2px solid var(--sf-panel-line); border-radius: 2px;
+  background: linear-gradient(var(--sf-panel-top), var(--sf-panel-bottom)), var(--ui-surface);
+  box-shadow: inset 0 1px 0 var(--sf-panel-hi), 0 4px 0 var(--sf-panel-drop), 0 10px 30px var(--sf-discord-drop);
+}
+.sf-lm.creds-menu > .hm-band { align-items: center; margin-bottom: 16px; }
+.sf-lm.creds-menu > .hm-band h2 { font-size: 26px; }
+.sf-lm.creds-menu > :not(.hm-band) { margin-left: 16px; margin-right: 16px; }
+.sf-lm .creds-tabs { gap: 0; margin-bottom: 16px; border: 2px solid var(--sf-panel-line); border-radius: 2px; box-shadow: var(--sf-bevel); }
+.sf-lm .creds-tabs button { min-height: 40px; border: 0; border-radius: 0; font: max(var(--ui-min-text-size, 12px), 13px)/1 var(--sf-band-font); letter-spacing: .06em; }
+.sf-lm .creds-tabs button + button { border-left: 2px solid var(--sf-panel-line); }
+.sf-lm .creds-field { font: max(var(--ui-min-text-size, 12px), 12px)/1.6 var(--sf-band-font); text-transform: uppercase; letter-spacing: .08em; }
+.sf-lm .creds-field input { min-height: 40px; font: max(var(--ui-min-primary-text-size, 16px), 15px)/1.35 var(--font-body, sans-serif); letter-spacing: normal; border: 2px solid var(--sf-panel-line); border-radius: 2px; }
+.sf-lm .creds-field input:focus { outline: 2px solid var(--ui-focus); outline-offset: 2px; border-color: var(--sf-panel-line); }
+.sf-lm .creds-field .hint { text-transform: none; letter-spacing: normal; font: max(var(--ui-min-text-size, 12px), 13px)/1.4 var(--font-body, sans-serif); }
+.sf-lm .creds-menu-note { text-align: left; }
+.sf-lm .register-cancel { margin-right: auto; }
+.sf-lm .creds-menu-actions { flex-wrap: wrap; gap: 10px; }
+:is(.save-prompt, .creds-menu):focus { outline: none; }
+.sf-lm.creds-menu button.sf-btn { padding-top: 6px; padding-bottom: 6px; white-space: normal; font-size: max(var(--ui-min-text-size, 12px), 12px); }
+/* the light scheme needs darker tones than the fixed ones above */
+.sf-lm :is(.creds-challenge-result, .creds-register-status, .register-status) { color: var(--ui-text); }
+.sf-lm .creds-challenge-result[data-kind='ok'] { color: var(--ui-success); }
+.sf-lm .creds-challenge-result[data-kind='warn'] { color: var(--sf-gold); }
+.sf-lm .creds-challenge-result[data-kind='fail'] { color: var(--ui-danger); }
+.sf-lm :is(.creds-challenge, .creds-register) { border-top: 2px solid var(--sf-panel-line); }
 .splash-dontshow { display: inline-flex; align-items: center; gap: 6px; margin-top: 0.9rem; font-size: max(var(--ui-min-primary-text-size, 16px), 0.82rem); color: #b8c0b8; cursor: pointer; }
 .splash-dontshow input { cursor: pointer; }
 

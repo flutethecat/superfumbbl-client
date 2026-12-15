@@ -573,7 +573,6 @@ import {
   readJnlpFile,
   rejoinOfficialGame,
   routeJnlpRequest,
-  stageFumbblPlayerLobby,
   type BrowserMatch,
 } from '../game/jnlpRouting';
 import { generateAllMarkingLines, generateAllMarkings } from '../game/markings';
@@ -598,7 +597,6 @@ import { acknowledgeBetaNotice, betaNoticeDue, BETA_NOTICE_BUTTON, BETA_NOTICE_T
 // botGet/botPost: the token-auth seam (owner ruling 2026-08-17) lives once in forkChallenge.ts —
 // consolidated here rather than re-converting a 4th local copy; signatures are a drop-in match.
 import { botGet, botPost } from '../game/forkChallenge';
-import { mintFumbblToken, fetchTeamName, fumbblApiConfigured, FumbblCredentialsMissing } from '../game/fumbblAuth';
 import { reactiveSkillIconUrl, refreshAssetRendererSurfaces, watchAssetModRendererRefresh } from '../game/assetModUi';
 import { cardInjuryLines } from '../game/cardInjuryLines';
 import { playerOwnedSkillIconUrl } from '../game/playerOwnedSkillIcon';
@@ -725,12 +723,6 @@ const rejoinGameId = ref('');
 // team-only join. The token is spent on the chosen join (one-time); Cancel/disconnect clears it.
 // Shared with the console Play blade so both surfaces spend the same one-time token through
 // the same prepared-socket named-join implementation.
-// JNLP-free FUMBBL login (owner 2026-07-09): mint a one-time token via FUMBBL's API instead
-// of opening ffblive.jnlp. `fumbblNoJnlpTeamId` = the team the owner wants to play; `busy`
-// guards the async mint; `error` surfaces a mint/credentials failure inline.
-const fumbblNoJnlpTeamId = ref('');
-const fumbblLoginBusy = ref(false);
-const fumbblLoginError = ref<string | null>(null);
 const chatInput = ref('');
 const chatInputEl = ref<HTMLTextAreaElement | null>(null);
 /** Owner 09-23: the chat entry grows with the message (1 → ~5 lines, then scrolls) instead of scrolling a
@@ -16592,39 +16584,6 @@ function spectateMatch(id: number) {
   connect(); // closes the browser (Option A)
 }
 
-/** JNLP-free FUMBBL login (owner 2026-07-09): mint a fresh one-time token via FUMBBL's API and
- *  open the SAME lobby a JNLP would — no ffblive.jnlp download. Uses the FUMBBL account coach from
- *  Settings → Connection + the entered team id; best-effort resolves the team name for the label.
- *  The credential seam lives in fumbblAuth.mintFumbblToken (throws until the owner sets client id/secret). */
-async function fumbblLoginNoJnlp() {
-  const teamId = fumbblNoJnlpTeamId.value.trim();
-  const coach = settings.coach.trim();
-  fumbblLoginError.value = null;
-  if (!teamId) { liveSetHere(fumbblLoginError, 'value', () => $t('hud.text.enterYourFumbblTeam')); return; }
-  if (!coach) { liveSetHere(fumbblLoginError, 'value', () => $t('hud.text.setYourFumbblCoach')); return; }
-  fumbblLoginBusy.value = true;
-  try {
-    const auth = await mintFumbblToken(); // the seam — throws FumbblCredentialsMissing until creds are set
-    const teamName = (await fetchTeamName(teamId)) ?? $t('hud.teamName.teamTeamid', { teamId });
-    applyServerTarget('fumbbl');
-    ui.settingsOpen = false;
-    // Populate the lobby with exactly the shape a parsed JNLP produces. This legacy
-    // in-game surface retains named join only; server-listed player joins live on the
-    // Play blade and never use the public spectator match feed.
-    stageFumbblPlayerLobby({ coach, teamId, teamName }, auth);
-    fumbblNoJnlpTeamId.value = '';
-    ui.browserOpen = true;
-    void refreshBrowser();
-    gameStore.appendSystemNotice(`FUMBBL login ready as ${coach} (${teamName}) — no JNLP. Enter a game name to create/join a match.`);
-  } catch (e) {
-    liveSetHere(fumbblLoginError, 'value', () => e instanceof FumbblCredentialsMissing
-      ? e.message
-      : $t('hud.text.fumbblLoginFailedP0', { p0: e instanceof Error ? e.message : String(e) }));
-  } finally {
-    fumbblLoginBusy.value = false;
-  }
-}
-
 /** Intercepted FUMBBL join file (see docs/fumbbl-interfacing.md): replay and
  *  spectate requests connect immediately; player joins carry a one-time auth
  *  token whose join-command wiring lands with M4. */
@@ -18248,12 +18207,10 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
         <p v-else>
           {{ $t('hud.connClosedOverlay.lostConnectionToLabel', { label: gameStore.state.connectionClosed.label }) }}<span v-if="gameStore.state.connectionClosed.code"> {{ $t('hud.connClosedOverlay.codeCode', { code: gameStore.state.connectionClosed.code }) }}</span>.<span v-if="gameStore.state.connectionClosed.reason"> {{ $t('hud.connClosedOverlay.theServerSaidReason', { reason: gameStore.state.connectionClosed.reason }) }}</span>
         </p>
-        <!-- S44: an official game has no automatic reconnect — Reconnect is one password rejoin per click, and without a saved password only a fresh JNLP can get back in. -->
+        <p v-if="gameStore.state.connectionClosed.loginFailure" role="alert">{{ gameStore.state.connectionClosed.loginFailure }}</p>
+        <!-- S44: an official game has no automatic reconnect — Reconnect is one rejoin with the website login per click, and without it only a fresh JNLP can get back in. -->
         <p v-if="gameStore.state.connectionClosed.official && !gameStore.state.connectionClosed.reconnecting && !officialRejoinTarget()" class="hint">
           {{ officialRejoinBlocker() || $t('hud.connClosedOverlay.aFreshJnlpIs') }}
-        </p>
-        <p v-if="gameStore.state.connectionClosed.official && !gameStore.state.connectionClosed.reconnecting && officialRejoinTarget()?.viaJnlp" class="hint">
-          {{ $t('hud.connClosedOverlay.reconnectUsesYourSaved') }}
         </p>
         <div class="conn-closed-actions">
           <button v-if="!gameStore.state.connectionClosed.reconnecting && gameStore.state.connectionClosed.official && !officialRejoinTarget()" type="button" class="primary" @click="dropJnlpInput?.click()">{{ $t('hud.connClosedOverlay.openJnlp') }}</button>
@@ -18392,19 +18349,6 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
           </template>
           <template v-else-if="isPlayMode">
             <!-- FUMBBL play branch (spectate mode shows nothing here — the filter bar + list handle it). -->
-            <!-- JNLP-free FUMBBL login (owner 2026-07-09): mint a one-time token via FUMBBL's API
-                 instead of downloading ffblive.jnlp. The API credential is a SINGLE application
-                 token baked in at build time (see game/fumbblAuth.ts) — occluded from settings; the
-                 form only shows when the build carries it, otherwise the JNLP path is the fallback. -->
-            <form v-if="fumbblApiConfigured()" class="gb-entry-row gb-entry-quick" @submit.prevent="fumbblLoginNoJnlp()"
-              :title="$t('hud.gbEntryRow.logInToFumbbl')">
-              <input v-model="fumbblNoJnlpTeamId" type="text" :placeholder="$t('hud.gbEntryRow.teamId')" size="10"
-                :title="$t('hud.gbEntryRow.yourFumbblTeamId')" />
-              <button type="submit" :disabled="fumbblLoginBusy || !fumbblNoJnlpTeamId.trim()">
-                {{ fumbblLoginBusy ? $t('hud.gbEntryRow.loggingIn') : $t('hud.gbEntryRow.logInNoJnlp') }}
-              </button>
-            </form>
-            <p v-if="fumbblLoginError" class="hint gb-fumbbl-err">{{ fumbblLoginError }}</p>
             <div class="gb-entry-row">
               <button type="button" class="gb-creategame" disabled
                 :title="$t('hud.gbEntryRow.fumbblLivePlayRuns')">{{ $t('hud.gbEntryRow.createGame') }}</button>

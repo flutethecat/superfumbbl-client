@@ -5,12 +5,13 @@
 // sent only to a server that carries the PR (serverVersionGate JOIN_CLIENT_IDENTIFICATION_MIN_SERVER_VERSION).
 import { clientIdentityFields, type ClientIdentity, type ServerCommandVersion } from '@fumbbl40k/ffb-protocol';
 import { SPOKEN_FFB_PROTOCOL_VERSIONS, compareServerVersions, serverSupportsJoinClientIdentification } from './serverVersionGate';
+import { PUBLIC_REPO_BUILD } from './buildSource';
 
 declare const __APP_VERSION__: string;
 
 /** Owner (Sol r1): the join's `clientName` is one token, lowercase with an underscore, no space. Every join site uses
  *  this constant (via CLIENT_IDENTITY). */
-export const FFB_CLIENT_NAME = 'super_fumbbl';
+export const FFB_CLIENT_NAME = PUBLIC_REPO_BUILD ? 'super_fumbbl_public_repo' : 'super_fumbbl';
 
 /** The app version, the same `__APP_VERSION__` stamp the build badge and bug reports carry. */
 export const CLIENT_VERSION = typeof __APP_VERSION__ !== 'undefined' ? String(__APP_VERSION__) : 'dev';

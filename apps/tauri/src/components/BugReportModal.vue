@@ -7,6 +7,7 @@
 //
 // Zero game-wire impact: the send is HTTP to config-web, never the game websocket.
 // Credentials: `passwordMd5` only (see bugReport.ts). The clear text never leaves this process.
+import { PUBLIC_REPO_BUILD } from '../game/buildSource';
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import { fetch as tauriFetch } from '@tauri-apps/plugin-http';
 import { FORK_EDITION } from '../game/edition';
@@ -250,7 +251,7 @@ async function submitReport() {
       screenshot,
       // Owner 10-21: allow-listed display / performance settings + machine facts, so performance reports are diagnosable.
       // Owner 11-13: context.os, the operating system and device model (next to the host's userAgent).
-      context: { ...props.host.context(), os, settings: bugReportSettingsSnapshot(settings, collectBugReportEnv(props.host.pitch()?.element)) },
+      context: { ...props.host.context(), os, ...(PUBLIC_REPO_BUILD ? { builtFrom: 'public repo' } : {}), settings: bugReportSettingsSnapshot(settings, collectBugReportEnv(props.host.pitch()?.element)) },
     });
     // Owner ruling 11-01: public reports go to the baked default host's config-web, flag or no flag (bugReportBaseUrl).
     const { screenshotDropped, response } = await sendBugReportWithScreenshotFallback(payload, tauriFetch, bugReportBaseUrl());

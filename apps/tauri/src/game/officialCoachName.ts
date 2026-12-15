@@ -91,11 +91,6 @@ export function storedFumbblCoach(): string {
   return settings.coach;
 }
 
-/** The FUMBBL password as the existing credential holder has it right now (never copied anywhere else). */
-export function storedFumbblPassword(): string {
-  return settings.password;
-}
-
 /** Plain-words notice for a corrected name (shown once: the next join already matches). */
 export function coachCorrectedNotice(was: string, exact: string): string {
   return `Your coach name was saved as '${was}'. The server knows you as '${exact}'. It has been corrected.`;

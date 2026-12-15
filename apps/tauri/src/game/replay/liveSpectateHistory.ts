@@ -274,7 +274,7 @@ export function placeBackfillJoinCommands(replay: readonly Readonly<Record<strin
  *  - actingPlayer.skillsGrantedBy: the server fills it (ActingPlayer.addGrantedSkill, e.g. Wisdom of the White Dwarf)
  *    without emitting a model change, so a replay reduction never reconstructs it (Astra 10-15 round 11, upstream source).
  *  null and an absent field are treated alike (dialogParameter, targetSelectionState: null vs absent in the evidence).
- *  In actingPlayer so are false and an empty list: a newer server adds such a field to every snapshot, while the replay
+ *  In actingPlayer and the turn data so are false and an empty list: a newer server adds such a field to every snapshot, while the replay
  *  names it only once it is set (awaitingActionDeclaration, 2026-12-14, game 1973792: no live game got its history).
  *  Everything compared is listed in backfillContinuityProjection; anything else (markers, rosters, clocks, results
  *  other than the score) is not part of the check. */
@@ -282,14 +282,14 @@ export const BACKFILL_CONTINUITY_IGNORED: Readonly<{ turnData: ReadonlySet<strin
   turnData: new Set(['blitzingPlayerId', 'leaderState', 'inducementSet', 'rerollPumpUpTheCrowdOneDrive', 'rerollShowStarOneDrive', 'singleUseReRolls']),
   actingPlayer: new Set(['strength', 'dodging', 'leaping', 'hasJumped', 'skillsGrantedBy']),
 });
-/** Own-key copy without the ignored keys and without null/undefined values (null and absent compare alike). */
+/** Own-key copy without the ignored keys and without unset values (null, false, an empty list: all like absent). */
 function continuityRecord(value: unknown, ignored: ReadonlySet<string> = new Set()): unknown {
   if (!isPlainObject(value)) return value ?? null;
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(value)) {
     if (ignored.has(key)) continue;
     const field = value[key];
-    if (field === null || field === undefined) continue;
+    if (field === null || field === undefined || field === false || (Array.isArray(field) && field.length === 0)) continue;
     out[key] = field;
   }
   return out;
@@ -316,9 +316,9 @@ export function backfillContinuityProjection(model: Readonly<GameJson>): Record<
       const record = continuityRecord(game.actingPlayer, BACKFILL_CONTINUITY_IGNORED.actingPlayer);
       // initialAdjacentPartnerIds is one too.
       if (isPlainObject(record)) {
-        for (const [key, value] of Object.entries(record)) {
-          if (value === false || (Array.isArray(value) && value.length === 0)) delete record[key];
-          else if (Array.isArray(value) && (key === 'usedSkills' || key === 'initialAdjacentPartnerIds')) record[key] = value.map((entry) => JSON.stringify(entry)).sort();
+        for (const key of ['usedSkills', 'initialAdjacentPartnerIds']) {
+          const list = record[key];
+          if (Array.isArray(list)) record[key] = list.map((entry) => JSON.stringify(entry)).sort();
         }
       }
       return record;

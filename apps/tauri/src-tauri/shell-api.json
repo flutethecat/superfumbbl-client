@@ -1,6 +1,6 @@
 {
-  "_about": "The shell's command set (S51 E1). `version` MUST equal the version of the shell being built whenever `commands` change (bump it in the set-version step of that release): app patches require shell >= version (app-patch.json shell.min). A Rust test (app_patch.rs) fails when generate_handler! differs from `commands`; apps/tauri/test/shellApi.test.ts fails when the web app invokes a name missing here. Exception: an OPTIONAL command the page feature-detects and fails open without (launch_flags 1.0.206, fumbbl_home_history 1.0.258, launch_second_instance 1.0.267, coach_history_load / coach_history_append: the coach card falls back to localStorage; coach_history_patch_opponent_cr: without it a late opponent CR shows for the session only; bug_receipts_load / bug_receipts_update: the bug report updates fall back to localStorage; coach_history_patch_stats_v2 / list_wire_logs / read_wire_log / delete_wire_log (statistics backfill 12-10): without them the backfill reports 'unsupported' and the panel shows the games' recorded statistics only; platform_info 1.0.321: without it the page reads 'not ChromeOS'; app_patch_boot_ok (app-patch boot handshake): a desktop shell never needs it, the page ignores its absence, and only an Android shell that has it accepts patches at all) may be listed without bumping `version`, so existing installs keep patching.",
-  "version": "1.0.163",
+  "_about": "The shell's command set (S51 E1). `version` MUST equal the version of the shell being built whenever `commands` change (bump it in the set-version step of that release): app patches require shell >= version (app-patch.json shell.min). A Rust test (app_patch.rs) fails when generate_handler! differs from `commands`; apps/tauri/test/shellApi.test.ts fails when the web app invokes a name missing here. Exception: an OPTIONAL command the page feature-detects and fails open without (launch_flags 1.0.206, fumbbl_home_history 1.0.258, launch_second_instance 1.0.267, coach_history_load / coach_history_append: the coach card falls back to localStorage; coach_history_patch_opponent_cr: without it a late opponent CR shows for the session only; bug_receipts_load / bug_receipts_update: the bug report updates fall back to localStorage; coach_history_patch_stats_v2 / list_wire_logs / read_wire_log / delete_wire_log (statistics backfill 12-10): without them the backfill reports 'unsupported' and the panel shows the games' recorded statistics only; platform_info 1.0.321: without it the page reads 'not ChromeOS'; app_patch_boot_ok (app-patch boot handshake): a desktop shell never needs it, the page ignores its absence, and only an Android shell that has it accepts patches at all) may be listed without bumping `version`, so existing installs keep patching. fumbbl_login_* / fumbbl_game_answer are NOT optional since 2026-12-14 (the only FUMBBL login): the first release with them MUST bump `version`, or older installers get a client that cannot log in.",
+  "version": "1.0.364",
   "commands": [
     "app_patch_activate",
     "app_patch_boot_ok",
@@ -37,6 +37,7 @@
     "discord_presence_clear",
     "discord_presence_set",
     "drain_launch_jnlps",
+    "fumbbl_game_answer",
     "fumbbl_home_available",
     "fumbbl_home_focus_region",
     "fumbbl_home_hide",
@@ -48,6 +49,11 @@
     "fumbbl_home_set_zoom",
     "fumbbl_home_show",
     "fumbbl_home_tour",
+    "fumbbl_login_begin",
+    "fumbbl_login_cancel",
+    "fumbbl_login_finish",
+    "fumbbl_login_forget",
+    "fumbbl_login_status",
     "inspect_asset_pack",
     "install_asset_pack",
     "jnlp_association_status",

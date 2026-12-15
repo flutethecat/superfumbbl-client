@@ -309,9 +309,8 @@ export interface AppSettings extends ConfirmationSettings, SettingsReflowFeature
   assetPackAssignments: { skillIcons: string; playerSprites: string; walkSheets: string; soundEvents: string; teamLogos: string; blockDice: string };
   // client options
   url: string;
-  /** FUMBBL (official) account credentials. */
+  /** The FUMBBL account's coach name. It comes with the website login (fumbblLogin.ts); there is no FUMBBL password. */
   coach: string;
-  password: string;
   /** Owner 2026-07-04: Super FUMBBL (fork) account credentials — kept SEPARATE from
    *  the FUMBBL account so a coach can log into either service. Used when the
    *  active server target is our fork (auth 'standalone'). */
@@ -884,7 +883,6 @@ const DEFAULTS: AppSettings = {
   assetPackAssignments: { skillIcons: '', playerSprites: '', walkSheets: '', soundEvents: '', teamLogos: '', blockDice: '' },
   url: FORK_EDITION ? FORK_WS_URL : FUMBBL_WS_URL, // as on base (Sol r20); hydrate() re-derives a 'fork' target's url from the effective host. Owner 2026-07-13: match the default target ('fork' below; public edition = Official FUMBBL) — was ws://fumbbl.com (a fresh install then connected to FUMBBL, not the fork). RC/public builds set BOTH this + activeServerTarget to fumbbl.
   coach: '',
-  password: '',
   coach40k: '',
   compression: true,
   // Owner 2026-07-07: TEST builds default to the FORK server. ⚠ RC/public builds MUST ship this
@@ -1252,7 +1250,7 @@ export function purgeStoredPassword40k(): void {
   }
 }
 
-/** Same retirement for the FUMBBL (official) password, once its keychain row confirms. */
+/** Remove the clear-text FUMBBL password an older build left: the website login replaced it (owner 12-14). */
 export function purgeStoredPassword(): void {
   purgeStoredSecret('password');
 }
@@ -1522,6 +1520,7 @@ function hydrate(rawText: string | null, stampToLocalStorage = true): AppSetting
     if (typeof storedPw === 'string' && storedPw) legacyPassword40k = storedPw;
     else if (stampToLocalStorage) legacyPassword40k = '';
     delete (merged as { password40k?: unknown }).password40k;
+    delete (merged as { password?: unknown }).password; // an older build's FUMBBL password (owner 12-14: the website login only)
     // fail-closed: a non-boolean/corrupted stored value resolves to the default (chat enabled).
     merged.chatDisabled = raw.chatDisabled === true;
     merged.logDiceAsNumbers = raw.logDiceAsNumbers === true;
@@ -1953,10 +1952,9 @@ registerConfigWebResolver((host) => {
  *  HELD a value for (a deliberate clear); one that never saw a value carries the disk copy
  *  forward instead. Tracked per-field: seeded from the loaded blob, marked on any non-empty
  *  persist. */
-const CRED_FIELDS = ['coach', 'password', 'coach40k'] as const;
+const CRED_FIELDS = ['coach', 'coach40k'] as const;
 const credHeld: Record<(typeof CRED_FIELDS)[number], boolean> = {
   coach: !!settings.coach,
-  password: !!settings.password,
   coach40k: !!settings.coach40k,
 };
 
@@ -2034,13 +2032,7 @@ function persistSettings(value: AppSettings): void {
       if (typeof onDisk === 'string' && onDisk) payload[field] = onDisk;
     }
     // Android (owner 11-12): no password ever reaches this blob, whatever the session holds or the disk carried.
-    if (isMobile) { delete payload.password; delete payload.password40k; }
-    // Owner 12-13: the app never writes the FUMBBL password here in clear text (credentials.ts owns it). A copy an older
-    // build left is carried until purgeStoredPassword() has it safe elsewhere; the browser preview keeps its own copy.
-    else if (inTauri) {
-      delete payload.password;
-      if (typeof disk.password === 'string' && disk.password) payload.password = disk.password;
-    }
+    if (isMobile) delete payload.password40k;
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(payload));
   } catch { /* ignore */ }
 }
@@ -2254,11 +2246,7 @@ export function backupRefreshOk(outcome: SettingsSaveOutcome | null): boolean {
 
 /** Adopt a hydrated blob into the live reactive object and re-seed the cred-clobber guard. */
 function adoptLoaded(loaded: AppSettings): void {
-  // The file never carries secrets, so a file-load merges '' over a password already captured
-  // from the localStorage/recovery blob at module eval — keep that copy for credentials.ts.
-  const heldPassword = settings.password;
   Object.assign(settings, loaded);
-  if (!settings.password && heldPassword) settings.password = heldPassword;
   for (const field of CRED_FIELDS) if (settings[field]) credHeld[field] = true;
 }
 
@@ -2270,7 +2258,6 @@ function retireLocalStorageBlob(): void {
       const raw = JSON.parse(localStorage.getItem(key) ?? '{}') as Record<string, unknown>;
       const tomb: Record<string, unknown> = { movedToFile: true };
       if (typeof raw.password40k === 'string' && raw.password40k) tomb.password40k = raw.password40k;
-      if (typeof raw.password === 'string' && raw.password) tomb.password = raw.password;
       localStorage.setItem(key, JSON.stringify(tomb));
     } catch { /* ignore */ }
   }
@@ -2357,6 +2344,8 @@ export async function initSettingsFile(): Promise<void> {
         if (pendingRepair) void persistToFile().catch(() => { /* noted; retried by the next persist */ });
       }
       if (source !== 'file') noteSettingsIssue('settings restored from file backup');
+      // A recovery file is read only when there is no settings file. One left beside it holds clear-text passwords for nothing.
+      if (payload.recovery !== null) void invokeTauri('settings_purge_recovery').catch(() => { /* next start */ });
       return;
     } catch (e) {
       noteSettingsIssue(`settings ${source} corrupt (${(e as Error)?.message ?? String(e)})`);
@@ -2863,7 +2852,7 @@ export function resolveJoinCreds(): { coach: string; password: string } {
     if (settings.coach40k.trim()) return { coach: settings.coach40k, password: coachPassword40k() };
     return { coach: 'TestCoach', password: 'test' };
   }
-  return { coach: settings.coach, password: settings.password };
+  return { coach: settings.coach, password: '' }; // the website login answers the server's challenge
 }
 
 /** Sol r15: the Super FUMBBL FORK account's saved credentials, whatever the active target - what every config-web

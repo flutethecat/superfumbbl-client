@@ -159,6 +159,12 @@ export function clientIdentityFields(identity: ClientIdentity | null | undefined
  *  leaves. A string refuses the join with that reason (the session emits `refused` and closes); null lets it through. */
 /** `gameName` = a join by game name; `listOnly` = the lobby's open-games list request (no seat is taken). */
 export type JoinGate = (version: ServerCommandVersion, join: { mode: ClientMode; gameId: number | null; coach: string | null; gameName?: string | null; listOnly?: boolean }) => string | null;
+/** Owner 2026-12-13 (FUMBBL website login): who answers the server's password challenge for this coach instead of the
+ *  password. Asked when a join needs it; null = the password does, as before. The answer is the server's one-time token.
+ *  An empty challenge (the server knows no such coach) is passed on only for the reason to refuse: nothing is sent.
+ *  Give it ONLY to a session with the official FUMBBL game server: any other server could pass a FUMBBL challenge on
+ *  and log in with the answer. */
+export type ChallengeAnswerer = (coach: string) => ((challenge: string) => Promise<string>) | null;
 type GateTarget = { gameId: number | null; gameName?: string | null; listOnly?: boolean };
 
 export interface GameSessionEvents {
@@ -228,13 +234,16 @@ export class GameSession {
   };
 
   private readonly joinGate: JoinGate | null;
+  private readonly challengeAnswerer: ChallengeAnswerer | null;
+  private lastAuthFailure: string | null = null;
   private readonly clientIdentity: ClientIdentitySource | null;
   private lastVersion: ServerCommandVersion | null = null;
   /** The coach's server-stored user settings (serverUserSettings), name -> value. */
   private readonly userSettings = new Map<string, string>();
 
-  constructor(connectionOptions: FfbConnectionOptions & { joinGate?: JoinGate; clientIdentity?: ClientIdentitySource }) {
+  constructor(connectionOptions: FfbConnectionOptions & { joinGate?: JoinGate; clientIdentity?: ClientIdentitySource; challengeAnswerer?: ChallengeAnswerer }) {
     this.joinGate = connectionOptions.joinGate ?? null;
+    this.challengeAnswerer = connectionOptions.challengeAnswerer ?? null;
     this.clientIdentity = connectionOptions.clientIdentity ?? null;
     this.connection = new FfbConnection(connectionOptions);
     this.connection.on('command', (command) => this.handleCommand(command as ServerCommand));
@@ -279,10 +288,10 @@ export class GameSession {
     await this.prepare(params, false);
   }
 
-  /** Owner 09-24: the same prepared lobby, entered with the stored coach + password (no JNLP). */
-  async prepareFumbblLobbyWithPassword(params: GameSessionParams): Promise<void> {
-    if (params.mode !== 'player' || !(params.password || isMd5Hex(params.passwordMd5))) {
-      throw new Error('A coach password is required to open the FUMBBL lobby');
+  /** Owner 09-24: the same prepared lobby, entered with the coach's own login (no JNLP). */
+  async prepareFumbblLobbyWithLogin(params: GameSessionParams): Promise<void> {
+    if (params.mode !== 'player' || !(params.password || isMd5Hex(params.passwordMd5) || this.challengeAnswerer?.(params.coach))) {
+      throw new Error('A FUMBBL login is required to open the lobby');
     }
     await this.prepare(params, false);
     this.passwordLobby = true;
@@ -295,6 +304,8 @@ export class GameSession {
     this.oneTimeFumbblToken = fumbblAuthToken ?? null;
     this.autoJoinAfterVersion = autoJoinAfterVersion;
     this.versionReady = false;
+    this.waitingAnswer = null;
+    this.lastAuthFailure = null;
     this.setState('connecting');
     try {
       await this.connection.connect();
@@ -405,6 +416,45 @@ export class GameSession {
   private lastRefusal: string | null = null;
   /** The gate's refusal that closed this session, if any (the app's close handlers read it instead of guessing). */
   get refusal(): string | null { return this.lastRefusal; }
+  /** Why the website login could not answer the challenge, when that closed this session (text for the coach). */
+  get authFailure(): string | null { return this.lastAuthFailure; }
+
+  /** The website's answer takes a moment; it counts only while this join still waits for this very challenge. */
+  private async answerWithLogin(challenge: string, answerer: (challenge: string) => Promise<string>): Promise<void> {
+    const params = this.params;
+    const waiting = (this.waitingAnswer = {});
+    const current = (): boolean => this.waitingAnswer === waiting && this.params === params && this.currentState === 'authenticating';
+    let sending = false;
+    try {
+      if (!challenge) await answerer(''); // the server knows no such coach: when nobody is logged in, the login says so
+      if (!challenge) throw new Error('The server sent an empty password challenge');
+      const answer = await answerer(challenge);
+      if (!current()) return;
+      sending = true;
+      this.waitingAnswer = null;
+      this.answeredAt = Date.now();
+      this.sendChallengeAnswer(answer);
+    } catch (error) {
+      if (!sending && !current()) return;
+      this.waitingAnswer = null;
+      if (!sending) this.lastAuthFailure = error instanceof Error ? error.message : String(error);
+      this.emit('error', error);
+      this.close();
+    }
+  }
+  private waitingAnswer: object | null = null;
+  private answeredAt = 0;
+  /** When the website login's answer went out (0 = never). */
+  get loginAnsweredAt(): number { return this.answeredAt; }
+  /** The join waits for the website login's answer, not for the game server. */
+  get awaitingLogin(): boolean { return !!this.waitingAnswer && this.currentState === 'authenticating'; }
+
+  private sendChallengeAnswer(answer: string): void {
+    const pending = this.pendingPasswordJoin;
+    this.pendingPasswordJoin = null;
+    this.sendJoinCommand(answer, pending ? { ...pending, joining: true } : undefined);
+  }
+
   private refuseJoin(reason: string): void {
     this.lastRefusal = reason;
     this.emit('refused', { reason, serverVersion: String(this.lastVersion?.serverVersion ?? '') });
@@ -526,15 +576,18 @@ export class GameSession {
         const params = this.params;
         if (!params || this.currentState === 'joined') break; // already in: a stray challenge must not answer from a scrubbed password
         const challenge = (command as ServerCommandPasswordChallenge).challenge;
+        const answerer = this.challengeAnswerer?.(params.coach);
+        if (answerer) {
+          if (this.currentState === 'authenticating') void this.answerWithLogin(challenge, answerer);
+          break;
+        }
         // Both branches run upstream's PasswordChallenge.createResponse; they differ only in
         // where md5(pw) came from. A pre-hashed credential means the clear text never had to
         // exist on this side of the launch at all.
         const response = isMd5Hex(params.passwordMd5)
           ? createChallengeResponse(challenge, fromHexString(params.passwordMd5!.toLowerCase()))
           : respondToChallenge(challenge, params.password);
-        const pending = this.pendingPasswordJoin;
-        this.pendingPasswordJoin = null;
-        this.sendJoinCommand(response, pending ? { ...pending, joining: true } : undefined);
+        this.sendChallengeAnswer(response);
         break;
       }
       case NetCommandId.SERVER_JOIN:

@@ -28,6 +28,7 @@ export {
   DODGE_BLOCK_VALUES,
   DODGE_BLOCK_SERVER_DEFAULT,
   type ClientIdentity,
+  type ChallengeAnswerer,
   type ClientIdentitySource,
   type GameSessionParams,
   type SessionState,
