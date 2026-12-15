@@ -18,6 +18,8 @@
    their fixed 0.9 alpha. Seat fills carry white lettering (the Current Player tag, the active turn pill). */
 .sf-lm.lm-game .pitch-host {
   --lmg-coach-top: rgb(35 39 45 / var(--hud-coach-opacity, 0.9));
+  --lmg-chance-tag-hi: rgb(255 255 255 / 0.13);
+  --lmg-chance-tag-lo: rgb(255 255 255 / 0.07);
   --lmg-coach-bottom: rgb(10 12 15 / var(--hud-coach-opacity, 0.9));
   --lmg-board-top: rgb(35 39 45 / var(--hud-scoreboard-opacity, 0.9));
   --lmg-board-bottom: rgb(10 12 15 / var(--hud-scoreboard-opacity, 0.9));
@@ -26,6 +28,8 @@
 }
 :root[data-ui-color-scheme="light"] .sf-lm.lm-game .pitch-host {
   --lmg-coach-top: rgb(218 221 225 / var(--hud-coach-opacity, 0.9));
+  --lmg-chance-tag-hi: rgb(255 255 255 / 0.5);
+  --lmg-chance-tag-lo: rgb(255 255 255 / 0.3);
   --lmg-coach-bottom: rgb(208 209 212 / var(--hud-coach-opacity, 0.9));
   --lmg-board-top: rgb(218 221 225 / var(--hud-scoreboard-opacity, 0.9));
   --lmg-board-bottom: rgb(208 209 212 / var(--hud-scoreboard-opacity, 0.9));
@@ -158,6 +162,17 @@
   box-shadow: var(--sf-bevel), 0 3px 0 var(--sf-panel-drop);
 }
 .sf-lm.lm-game .pitch-host .coach-panel .prayer-tag-row + .prayer-tag-row { border-top-color: var(--sf-gold); border-radius: 2px; }
+/* Owner 12-14: the scoring chance box (spectators and replays) under the drive team's panel */
+.sf-lm.lm-game .pitch-host .coach-panel .chance-box {
+  background: linear-gradient(var(--lmg-coach-top), var(--lmg-coach-bottom));
+  border-color: var(--sf-panel-line);
+  border-radius: 2px;
+  box-shadow: 0 3px 0 var(--sf-panel-drop), 0 6px 14px var(--sf-discord-drop), inset 0 1px 0 var(--sf-panel-hi);
+}
+.sf-lm.lm-game .pitch-host .coach-panel.slot-left .chance-box { border-left-color: var(--lmg-team-seat); }
+.sf-lm.lm-game .pitch-host .coach-panel.slot-right .chance-box { border-right-color: var(--lmg-team-seat); }
+.sf-lm.lm-game .pitch-host .coach-panel .chance-box-title { font-family: var(--sf-band-title-font); background: linear-gradient(var(--lmg-chance-tag-hi), var(--lmg-chance-tag-lo)), var(--lmg-coach-top); border-bottom-color: var(--sf-panel-line); box-shadow: inset 0 1px 0 var(--sf-panel-hi); }
+.sf-lm.lm-game .pitch-host .coach-panel .chance-box-value { font-family: var(--sf-band-title-font); }
 
 /* RES / OUT tab (components/CoachCornerCounts.vue, owner 10-06 / 10-08) */
 .sf-lm.lm-game .pitch-host .coach-panel .coach-corner-counts {

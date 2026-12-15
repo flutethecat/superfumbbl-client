@@ -32869,6 +32869,10 @@ export const gameStore = {
   },
   /** M4.2: true when joined as a PLAYER (real commands), not a spectator/demo. */
   isPlaying: computed(() => play.active),
+  /** The replay on screen is of a game that has ended (its final state carries a real finished flag). */
+  replayIsOfFinishedGame: () => { const f = (replayBundle?.finalState as { finished?: unknown } | undefined)?.finished; return f === true || (typeof f === 'string' && f.trim().length > 0 && f.trim().toLowerCase() !== 'false'); },
+  /** The name this client joined the live game under as a spectator; null when it is not spectating one. */
+  spectatingAs: () => (lastConnect?.mode === 'spectator' && !state.demoMode ? lastConnect.params.coach : null),
   /** Astra confirmation 10-19 (P3): increments on every playback reset (see resetPlayback). */
   playbackResetRev: computed(() => playbackResetRev.value),
   /** Strict seat for ownership presentation/decision gates; null on missing or ambiguous coach identity. */

@@ -627,6 +627,8 @@ import { telestratorAvailable } from '../game/telestratorMode';
 import { createEdgePanController, domOverlayOpen, installEdgePanListeners, textInputFocused } from '../game/edgePan';
 import { uiZoomState } from '../game/uiZoomShell';
 import { flashingReduced, motionReduced } from '../game/accessibilityModes';
+import { mayShowScoringChance, scoringMoment } from '../game/scoringChance/position';
+import { createScoringChanceFeed } from '../game/scoringChance/scoringChanceFeed';
 // Owner 2026-07-06: supporter names for the crowd "I ♥ name" signs. The CSV is the
 // single source of truth — add names to apps/tauri/src/assets/givethanks.csv and
 // they are incorporated on the next build (Vite ?raw import, header row skipped).
@@ -674,6 +676,25 @@ void loadIconsetManifest().then(() => { inducementAssetManifestReady.value = tru
 // owner 2026-07-03 r6f: this view backs BOTH Spectate and Play. Play mode swaps the
 // connect bar's Game-id/Spectate for a Game-name/Play (the future in-client joiner).
 const props = withDefaults(defineProps<{ mode?: 'spectate' | 'play' | 'replay' }>(), { mode: 'spectate' });
+// Owner 12-14: the chance to score this turn, for spectators and replays. Nobody in a game may get it (mayShowScoringChance),
+// and it reads the position ON SCREEN, so it never runs ahead of the dice.
+const scoringChanceFeed = createScoringChanceFeed(() => new Worker(new URL('../game/scoringChance/scoringChance.worker.ts', import.meta.url), { type: 'module' }));
+const scoringChanceView = scoringChanceFeed.view;
+watch(() => {
+  const g = gameStore.game.value;
+  return mayShowScoringChance({ enabled: settings.scoringChance, mode: props.mode, playing: gameStore.isPlaying.value,
+    names: [settings.coach, settings.coach40k], watchingAs: gameStore.spectatingAs(), finishedReplay: gameStore.replayIsOfFinishedGame() }, g) ? scoringMoment(g) : null;
+}, (moment) => scoringChanceFeed.update(moment), { immediate: true });
+onBeforeUnmount(() => scoringChanceFeed.dispose());
+const scoringChanceText = computed(() => {
+  const v = scoringChanceView.value;
+  if (v.kind === 'unable') return '??'; // owner 12-14: no answer in time reads ??%
+  if (v.kind !== 'value') return '…';
+  if (!Number.isFinite(v.chance)) return '??';
+  return v.chance < 0.05 ? '<5' : String(v.chance < 1 ? Math.min(99, Math.round(v.chance * 100)) : 100);
+});
+// the sign alone, from the locale's own pattern; drawn small beside the number so the number itself stays centered
+const scoringChancePct = computed(() => (scoringChanceView.value.kind === 'value' || scoringChanceView.value.kind === 'unable' ? $t('hud.scoringChance.value', { percent: '' }).trim() : ''));
 // Owner 08-19: the endgame card's old #234 Play Game / Spectate Game pair (select-mode → the legacy
 // in-game browser overlay popping over the end screen) is DEPRECATED. Endgame exits now ride
 // 'end-game-exit' — App.vue tears the game down (confirm-free; the game is over) and lands on a BLADE.
@@ -18566,9 +18587,19 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
           <!-- Owner 11-14: the turn clock, a tag under Current Player on the active coach's panel. -->
           <CoachClockTag v-if="hud && !gameOver && cs.panel.playing" :side="cs.slot === 'left' ? 'home' : 'away'" :clock="turnClock" :timeout-enforced="hud.timeoutEnforced"
             :call-offered="hud.timeoutPossible" :call-enabled="gameStore.isPlaying.value && !gameStore.myTurn.value" :call-pending="timeoutCalled" @call="onCallTimeout" @layout="onEdgeTagLayout" />
-          <div v-if="cs.prayers.length" class="prayer-tag" role="list" :aria-label="$t('hud.coachPanel.prayersToNuffleIn')">
-            <div v-for="pr in cs.prayers" :key="pr.name" class="prayer-tag-row" role="listitem" :title="pr.effect">
-              <span class="prayer-tag-icon">{{ pr.icon }}</span><span class="prayer-tag-name">{{ sentenceCaseLine(pr.label) }}</span>
+          <div v-if="cs.prayers.length || (scoringChanceView.kind !== 'hidden' && scoringChanceView.side === cs.side)" class="prayer-tag">
+            <div v-if="cs.prayers.length" class="prayer-tag-list" role="list" :aria-label="$t('hud.coachPanel.prayersToNuffleIn')">
+              <div v-for="pr in cs.prayers" :key="pr.name" class="prayer-tag-row" role="listitem" :title="pr.effect">
+                <span class="prayer-tag-icon">{{ pr.icon }}</span><span class="prayer-tag-name">{{ sentenceCaseLine(pr.label) }}</span>
+              </div>
+            </div>
+            <!-- Owner 12-14: the scoring chance is its own small box under the panel of the team with the drive (below any
+                 prayers, never inside them); spectators and replays only. -->
+            <div v-if="scoringChanceView.kind !== 'hidden' && scoringChanceView.side === cs.side" class="chance-box" :class="cs.side" role="status"
+              data-testid="scoring-chance" :data-state="scoringChanceView.kind" :data-stale="('stale' in scoringChanceView && scoringChanceView.stale) || undefined"
+              :data-goal="scoringChanceView.goal" :title="scoringChanceView.kind === 'unable' ? $t('hud.scoringChance.unable') : scoringChanceView.goal === 'recover' ? $t('hud.scoringChance.recoverTip') : $t('hud.scoringChance.tip')">
+              <span class="chance-box-title">{{ scoringChanceView.goal === 'recover' ? $t('hud.scoringChance.recoverTitle') : $t('hud.scoringChance.title') }}</span>
+              <span class="chance-box-value"><span class="chance-box-num">{{ scoringChanceText }}<span v-if="scoringChancePct" class="chance-box-pct">{{ scoringChancePct }}</span></span></span>
             </div>
           </div>
           <CoachCornerCounts :edge="cs.slot" :reserves="cs.box.reserves" :out="cs.box.out" :notify="pushReportToast" />
@@ -21619,6 +21650,59 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
   text-shadow: 0 1px 1px #000;
   white-space: nowrap;
 }
+.prayer-tag-list { display: contents; }
+/* Owner 12-14: the scoring chance tag, in the team's seat colours, under the prayers when both show. */
+/* Owner 12-14: the chance box under the drive team's panel, drawn like the corner panels: a tag across the top, a shade
+   brighter than the box, with the red SCORE / RECOVERY label, and a large red number below. Label and number are
+   lettered like the scoreboard's 1st Half (SNES band face, weight 800, uppercase). It hangs below any Prayers to Nuffle
+   tags, never over them. */
+.chance-box {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  margin-top: 8px;
+  box-sizing: border-box;
+  min-width: 112px;
+  max-width: 190px;
+  overflow: hidden;
+  background: linear-gradient(180deg, rgb(35 39 45 / var(--hud-coach-opacity, 0.9)), rgb(10 12 15 / var(--hud-coach-opacity, 0.9)));
+  border: 2px solid #353b44;
+  border-radius: 5px;
+  box-shadow: 0 4px 0 #050607, 0 7px 18px #000b, inset 0 0 0 1px #14171b;
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: auto;
+}
+.coach-panel.slot-left .chance-box { border-left: 4px solid var(--team-mid); }
+.coach-panel.slot-right .chance-box { border-right: 4px solid var(--team-mid); }
+.chance-box-title,
+.chance-box-value {
+  color: #ff3b3b;
+  font-family: "SF Band Italic", var(--font-display);
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-align: center;
+}
+.chance-box-title {
+  padding: 4px 6px 3px;
+  font-size: 14px;
+  white-space: normal; /* a long label (it, fr, cy...) wraps onto a second line rather than being cut */
+  background: linear-gradient(180deg, rgb(74 82 94 / var(--hud-coach-opacity, 0.9)), rgb(52 58 67 / var(--hud-coach-opacity, 0.9)));
+  border-bottom: 1px solid #14171b;
+  box-shadow: inset 0 1px 0 #7a8491;
+  text-shadow: 0 1px 1px #000;
+}
+.chance-box-value {
+  padding: 6px 16px 8px; /* room for the hanging % even on 100% */
+  font-size: 32px;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 2px 0 #4a0508, 0 3px 6px #000c;
+}
+.chance-box-num { position: relative; display: inline-block; }
+/* the % hangs off the number's right edge, out of the flow, so the digits are what is centered */
+.chance-box-pct { position: absolute; left: 100%; bottom: 0.12em; margin-left: 0.08em; font-size: 0.5em; letter-spacing: 0; }
+.chance-box[data-stale] .chance-box-value, .chance-box[data-state='working'] .chance-box-value { opacity: 0.55; }
 .prayer-tag-row + .prayer-tag-row { border-top: 1px solid #e0b04055; border-radius: 3.75px; }
 .prayer-tag-icon { font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif; font-size: 1.05em; line-height: 1; filter: drop-shadow(0 1px 2px #000c); }
 .active-label {

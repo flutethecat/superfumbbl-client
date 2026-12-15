@@ -28,7 +28,7 @@ export const BUG_REPORT_SETTINGS_KEYS = [
   // HUD / log / chat presentation
   'uiMode', 'modernHudStyle', 'uiTheme', 'uiStyle', 'uiColorScheme', 'uiGameStyle', 'uiFont', 'uiTextSize', 'uiCustomize', 'useFantasyCursor',
   'logStyle', 'chatStyle', 'logFont', 'logFontSize', 'chatToastsEnabled', 'chatDisabled', 'chatPoppedOut',
-  'playerCardMode', 'spectatorView', 'spectatorClean', 'autoDirector',
+  'playerCardMode', 'spectatorView', 'spectatorClean', 'autoDirector', 'scoringChance',
   // input / audio / play mode / diagnostics switches
   'inputMethod', 'controllerSupportEnabled', 'soundVolume', 'compression', 'wireLog', 'debugLog', 'devMode',
   'devWireCapture',

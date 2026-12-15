@@ -252,6 +252,7 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   { id: 'audio.cue.rollFailed', tab: 'audio', label: 'app.uiCueToggles.failedDiceRoll', info: 'settings.info.cueRollFailed', group: 'settings.audio.uiCues.uiCues' },
   { id: 'video.lowPerformanceMode', tab: 'video', label: 'settings.display.video.lowPerformanceMode', info: 'settings.info.lowPerformanceMode', group: 'settings.display.video.video' },
   { id: 'video.autoDirectorCameraFollows', tab: 'video', label: 'settings.display.video.autoDirectorCameraFollows', info: 'settings.info.autoDirector', group: 'settings.display.video.video' },
+  { id: 'video.scoringChance', tab: 'video', label: 'settings.display.video.scoringChance', info: 'settings.info.scoringChance', group: 'settings.display.video.video' },
   { id: 'video.resolutionScale', tab: 'video', label: 'settings.display.video.resolutionScale', info: 'settings.info.renderScale', group: 'settings.display.video.video' },
   { id: 'video.fpsLimit', tab: 'video', label: 'settings.display.video.fpsLimit', info: 'settings.info.fpsLimit', group: 'settings.display.video.video' },
   { id: 'video.fullscreenLabel', tab: 'video', label: 'settings.info.fullscreenLabel', info: 'settings.info.fullscreen', group: 'settings.display.video.video' },

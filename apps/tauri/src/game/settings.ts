@@ -539,6 +539,8 @@ export interface AppSettings extends ConfirmationSettings, SettingsReflowFeature
    *  the active player in view. Off = a calm, static camera (dice/splashes still
    *  play, the camera just doesn't move). Replaces the old `followActivePlayer`. */
   autoDirector: boolean;
+  /** Owner 12-14: the chance to score this turn, for spectators and replays only (game/scoringChance). Costs CPU. */
+  scoringChance: boolean;
   /** Turf/tileset theme (owner 2026-07-03: moved off the quick config-bar into
    *  Settings → Client). Options come from the renderer (`turfCatalog`). */
   turf: string;
@@ -986,6 +988,7 @@ const DEFAULTS: AppSettings = {
   // ⚠ RELEASE CANDIDATES / public releases MUST ship this false — flip it back before an RC
   // build (see docs/release-checklist.md). Only affects fresh installs; a user's stored choice wins.
   wireLog: true,
+  scoringChance: false, // owner 12-14: off by default - the search is heavy on the CPU
   autoDirector: false, // owner 10-06: off by default - the camera stays where the user put it
   clickDismissCinematics: false,
   playAuthToken: '',

@@ -5212,6 +5212,15 @@ onBeforeUnmount(() => {
               </label>
               <SettingInfo :text="$t('settings.info.autoDirector')" :def="$t('settings.info.valueOff')" />
             </div>
+            <div class="row" data-setting-id="video.scoringChance">
+              <label class="row-main">
+                <span>{{ $t('settings.display.video.scoringChance') }}</span>
+                <span class="row-ctl">
+                  <input v-model="settings.scoringChance" type="checkbox" />
+                </span>
+              </label>
+              <SettingInfo :text="$t('settings.info.scoringChance')" :def="$t('settings.info.valueOff')" />
+            </div>
             <div class="row" data-setting-id="video.resolutionScale">
               <label class="row-main">
                 <span>{{ $t('settings.display.video.resolutionScale') }}</span>
