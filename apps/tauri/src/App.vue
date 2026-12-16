@@ -26,6 +26,7 @@ import PlayView from './views/console/PlayView.vue';
 import TeamBuilderView from './views/console/TeamBuilderView.vue';
 import TournamentsView from './views/console/TournamentsView.vue';
 import StatisticsView from './views/console/StatisticsView.vue';
+import CoachStatsView from './views/console/CoachStatsView.vue';
 import SpectateBrowserView from './views/console/SpectateBrowserView.vue';
 import RejoinProgressModal from './views/console/play/RejoinProgressModal.vue';
 import ReplayLauncherView from './views/ReplayLauncherView.vue';
@@ -966,7 +967,7 @@ const twitchChannelUrl = 'https://twitch.tv/flutethecat';
 // openExternal (system browser; window.open fallback) lives in game/openExternal.ts — shared with the setup wizard.
 
 // Owner ruling (console shell restructure): Hub is deprecated — Play is the console shell's landing/home blade.
-type AppView = 'home' | 'spectate' | 'play' | 'replay' | 'console' | 'team' | 'tournaments' | 'statistics' | 'league' | 'players' | 'store';
+type AppView = 'home' | 'spectate' | 'play' | 'replay' | 'coachStats' | 'console' | 'team' | 'tournaments' | 'statistics' | 'league' | 'players' | 'store';
 const view = ref<AppView>('play');
 /** The FUMBBL.COM blade exists wherever its pane module is in the bundle (every edition since 10-06), except on Android:
  *  the docked site is a second native webview the Android shell does not have (fumbbl_home.rs, platform.ts). */
@@ -2581,7 +2582,7 @@ watch(() => ui.settingsOpen, (open) => { if (!open) { clearCaptureBHold(); captu
 /** The main-screen blades in ribbon order (only those the ribbon shows). */
 function visibleBlades(): AppView[] {
   const blades: AppView[] = homeBladeEnabled ? ['home'] : [];
-  blades.push('play', 'spectate', 'replay');
+  blades.push('play', 'spectate', 'replay', 'coachStats'); // owner 12-16: Statistics after Replay
   if (forkFeaturesEnabled()) blades.push('team'); // owner 10-31: runtime (public: --fork-server)
   return blades;
 }
@@ -2621,6 +2622,12 @@ function runShellAction(id: ControlActionId, source: 'keyboard' | 'controller'):
 // description, the attachments list, Send. No game is loaded on the shell, so the report carries gameId null and the
 // MOST RECENT wire log (remembered from the last game, game/bugReportHost.ts), and context.blade says which blade.
 const shellReportOpen = ref(false);
+/** Neon r1/r2 (12-16): a shell window is over the main screen, so the Statistics page's controller scope stands down.
+ *  Every overlay the shell can draw (SETTINGS_OVERLAYS: splash, .jnlp choice, touch-mode choice, onboarding, prompts...)
+ *  plus Settings, the Game Menu and SpectateView's report. The rejoin modal's entry reads the DOM, so it is not tracked
+ *  on its own; a rejoin leaves the main screen for the game anyway. */
+const shellWindowOpen = computed(() => ui.settingsOpen || ui.gameMenuOpen || ui.reportOpen
+  || SETTINGS_OVERLAYS.some((overlay) => overlay.shown()));
 const shellReportBusy = ref(false);
 const shellReportModal = ref<InstanceType<typeof BugReportModal> | null>(null);
 // The store clears its wire-log path when a game is left: remember the last one for a report filed from the shell.
@@ -2873,6 +2880,7 @@ onBeforeUnmount(() => {
           <button class="sf-tab lm-blade" type="button" data-tour="blade-play" :aria-current="view === 'play' ? 'page' : undefined" :data-active="view === 'play'" @click="selectBlade('play')">{{ $t('blades.play') }}</button>
           <button class="sf-tab lm-blade" type="button" data-tour="blade-spectate" :aria-current="view === 'spectate' ? 'page' : undefined" :data-active="view === 'spectate'" @click="selectBlade('spectate')">{{ $t('blades.spectate') }}</button>
           <button class="sf-tab lm-blade" type="button" data-tour="blade-replay" :aria-current="view === 'replay' ? 'page' : undefined" :data-active="view === 'replay'" @click="selectBlade('replay')">{{ $t('blades.replay') }}</button>
+          <button class="sf-tab lm-blade" type="button" data-testid="blade-statistics" :aria-current="view === 'coachStats' ? 'page' : undefined" :data-active="view === 'coachStats'" @click="selectBlade('coachStats')">{{ $t('blades.statistics') }}</button>
           <button v-if="forkFeaturesEnabled()" class="sf-tab lm-blade" type="button" :aria-current="view === 'team' ? 'page' : undefined" :data-active="view === 'team'" @click="selectBlade('team')">{{ $t('blades.team') }}</button>
         </template>
       </nav>
@@ -2906,6 +2914,8 @@ onBeforeUnmount(() => {
         <!-- Owner 10-06 (replay pane revamp): the Replay blade is in BOTH editions again, after Play / Spectate — its
              search finds any coach's games or a game id (owner 09-25 had made it fork-only; reverse here if wanted). -->
         <button class="blade" type="button" data-tour="blade-replay" :data-active="view === 'replay'" @click="selectBlade('replay')">{{ $t('blades.replay') }}</button>
+        <!-- Owner 12-16: Statistics after Replay, both editions: the signed-in coach's Coach Statistics as a page. -->
+        <button class="blade" type="button" data-testid="blade-statistics" :data-active="view === 'coachStats'" @click="selectBlade('coachStats')">{{ $t('blades.statistics') }}</button>
         <template v-if="forkFeaturesEnabled()">
         <span class="blade-ribbon-sep" aria-hidden="true"></span>
         <button class="blade" type="button" :data-active="view === 'team'" @click="selectBlade('team')">{{ $t('blades.team') }}</button>
@@ -2984,6 +2994,7 @@ onBeforeUnmount(() => {
       <PlayView v-else-if="view === 'play'" ref="playViewRef" />
       <SpectateBrowserView v-else-if="view === 'spectate'" :tour-example="ui.clientTourActive" @spectate="openSpectateGame" />
       <ReplayLauncherView v-else-if="view === 'replay'" />
+      <CoachStatsView v-else-if="view === 'coachStats'" :pad-blocked="shellWindowOpen" />
       <TeamBuilderView v-else-if="forkFeaturesEnabled() && view === 'team'" :initial-mode="tournamentBuilderPackage ? 'tournament' : 'create'" :initial-package-name="tournamentBuilderPackage" :launch-revision="tournamentBuilderLaunchRevision" />
       <TournamentsView v-else-if="FORK_EDITION && view === 'tournaments'" @create-team="openTournamentTeamBuilder" />
       <StatisticsView v-else-if="FORK_EDITION && view === 'statistics'" />

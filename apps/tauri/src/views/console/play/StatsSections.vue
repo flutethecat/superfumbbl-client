@@ -418,8 +418,14 @@ const actionFigure = (r: ActionRollRow) => (r.like ? { verdict: verdictOf(r.like
 .ss-turn-table thead th { position: sticky; top: 0; z-index: 1; background: var(--sf-panel-top, var(--ui-old-lace, #F8F5E7)); }
 .ss-turn-table thead tr + tr th { top: 30px; }
 .ss-turn-table th[aria-current='true'] { text-decoration: underline; text-underline-offset: 3px; }
-.ss-turn-table td, .ss-turn-table thead th { text-align: right; }
-.ss-turn-table tbody th { text-align: left; }
+/* Owner 12-16: headers sit over their columns. Two classes so these beat the app-wide .sf-lm .sf-table th/td
+   { text-align: left } (it used to win for the figures only, leaving them left while their headers sat right). */
+.ss-table.ss-turn-table td, .ss-table.ss-turn-table thead th { text-align: right; }
+.ss-table.ss-turn-table thead th[scope='colgroup'] { text-align: center; }
+.ss-table.ss-turn-table thead tr:first-child th:first-child, .ss-table.ss-turn-table tbody th { text-align: left; } /* the Turn header and the H1 T1 labels */
+/* each series' pair (you, them) reads as one block under its header */
+.ss-table.ss-turn-table thead th[scope='colgroup'], .ss-table.ss-turn-table .ss-you-h,
+.ss-table.ss-turn-table tbody td:nth-of-type(odd) { border-left: 1px solid var(--sf-panel-line, var(--ss-line)); }
 .ss-you-h, .ss-them-h { font-size: .8em; }
 
 /* Retro (the parchment card, stage 5): forest ink on old lace, the panel's outlined buttons, ruled tables */

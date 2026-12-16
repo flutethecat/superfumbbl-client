@@ -44,7 +44,7 @@
  * The first open in a session backfills statistics from the wire logs this client wrote, with a progress line, and the
  * footer's "Rebuild from logs" runs it again (game/statsBackfill.ts).
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Directive } from 'vue';
 import StatsSections from './StatsSections.vue';
 import {
   filterChoices, gamesInRange, HISTORY_RANGES, NO_FILTERS, statsView, type StatsFilters, type StatsRange,
@@ -54,7 +54,10 @@ import { ensureStatsBackfill, rebuildStatsFromLogs, shellStatsBackfillDeps, stat
 import { settings } from '../../../game/settings';
 import { lmRootClass } from '../../../game/lmTheme';
 import { motionReduced } from '../../../game/accessibilityModes';
-import { PAD_FOCUS_PRIORITY, padFocusControllerMode, padFocusedControl, vPadFocus } from '../../../game/cardFocus';
+import {
+  PAD_FOCUS_PRIORITY, padFocusControllerMode, padFocusedControl, registerPadFocusScope, removeWindowX, syncWindowX, unregisterPadFocusScope,
+  updatePadFocusScope,
+} from '../../../game/cardFocus';
 import { COACH_LUCK_KEYS, type CoachGameRecord, type CoachLuckKey, type CoachStatKey } from '../../../game/coachGameHistory';
 import { COACH_SYNC_GAMES, cancelCoachStatsSync, coachSyncState, coachSyncVisible, readCoachSyncAvailability } from '../../../game/coachStatsSync';
 import { coachSyncStorage, syncFumbblCoachGames } from '../../../game/coachStatsSyncRuntime';
@@ -82,7 +85,13 @@ const props = withDefaults(defineProps<{
   backfill?: (() => string) | null;
   /** opened from the game view: follows the in-game interface style (Settings > Interface style, in game) */
   inGame?: boolean;
-}>(), { thisGame: null, initialRange: 'last10', history: true, backfill: null, inGame: false });
+  /** Owner 12-16: the main screen's Statistics tab shows the panel as the page itself: not a dialog, no close button,
+   *  no backdrop, no focus trap (the ribbon and the rest of the shell stay reachable). */
+  inline?: boolean;
+  /** Inline only: a shell window (Settings, Game Menu, a report, the login window...) is over the page, so the controller
+   *  is not this page's (Neon r1: its scope stood down nowhere else and the pad acted behind the window). */
+  padBlocked?: boolean;
+}>(), { thisGame: null, initialRange: 'last10', history: true, backfill: null, inGame: false, inline: false, padBlocked: false });
 const emit = defineEmits<{ close: []; teamDetail: [side: 'you' | 'them'] }>();
 
 const styleNow = computed(() => (props.inGame ? settings.uiGameStyle : settings.uiStyle));
@@ -258,7 +267,7 @@ watch(syncRunning, (running) => {
   void nextTick(() => {
     if (extraOpen.value) return;
     if (running) { cancelBtn.value?.focus(); return; }
-    const target = syncBtn.value && !syncBtn.value.disabled ? syncBtn.value : extraBtn.value ?? closeBtn.value;
+    const target = syncBtn.value && !syncBtn.value.disabled ? syncBtn.value : extraBtn.value ?? closeBtn.value ?? root.value;
     target?.focus();
   });
 }, { flush: 'pre' });
@@ -274,8 +283,9 @@ const windowLabel = (size: number | null) => (size == null ? t('coachStats.dice.
 
 const root = ref<HTMLElement | null>(null);
 const closeBtn = ref<HTMLButtonElement | null>(null);
-function close(): void { emit('close'); }
+function close(): void { if (!props.inline) emit('close'); }
 function onKeydown(event: KeyboardEvent): void {
+  if (props.inline) return; // a page, not a modal: the shell's own keys (blade switching, Settings) keep working
   event.stopPropagation(); // Sol r4: a modal - the game view behind (chat focus on Enter, camera on arrows) never takes its keys
   if (event.key === 'Escape') { event.preventDefault(); close(); return; }
   if (event.key !== 'Tab' || !root.value) return;
@@ -288,7 +298,7 @@ function onKeydown(event: KeyboardEvent): void {
   if (event.shiftKey && (at === first || at === root.value || !root.value.contains(at))) { event.preventDefault(); last.focus(); }
   else if (!event.shiftKey && (at === last || at === root.value || !root.value.contains(at))) { event.preventDefault(); first.focus(); }
 }
-onMounted(() => { void nextTick(() => closeBtn.value?.focus()); });
+onMounted(() => { if (!props.inline) void nextTick(() => closeBtn.value?.focus()); });
 /** Controller (Sol r3): the body scrolls with the right stick (cardFocus `scroll`) and a page at a time with LB / RB, so
  *  every section is reachable however many races the history holds; the D-pad keeps moving between the controls. */
 const body = ref<HTMLElement | null>(null);
@@ -325,22 +335,35 @@ function onBoxKeydown(event: KeyboardEvent): void {
   else return;
   event.preventDefault();
 }
-const padOptions = computed(() => ({
-  cancel: close, priority: PAD_FOCUS_PRIORITY.confirmation, scroll: scrollTarget,
-  keys: { LB: () => page(-1), RB: () => page(1) },
-}));
+/** Inline (the Statistics tab) leaves LB / RB to the shell's blade switching (Neon r1: taking them kept a controller on
+ *  the tab for good); the right stick still scrolls. */
+const padOptions = computed(() => (props.inline
+  ? { priority: PAD_FOCUS_PRIORITY.card, scroll: scrollTarget }
+  : { cancel: close, priority: PAD_FOCUS_PRIORITY.confirmation, scroll: scrollTarget, keys: { LB: () => page(-1), RB: () => page(1) } }));
 const padHint = computed(() => padFocusControllerMode());
+/** Inline: the pad scope exists only while the controller is the active input and no shell window is over the page.
+ *  Any mounted scope keeps PadOverlay's rAF loop running every frame (see CoachCard), and a page lives as long as the
+ *  tab is open. The dialog keeps its scope for its whole life, as before. */
+const padScopeOn = computed(() => !props.inline || (padHint.value && !props.padBlocked));
+const vPanelPad: Directive<HTMLElement, { on: boolean; options: typeof padOptions.value }> = {
+  mounted(el, b) { if (b.value.on) { registerPadFocusScope(el, b.value.options); syncWindowX(el, b.value.options); } },
+  updated(el, b) {
+    if (b.value.on) { updatePadFocusScope(el, b.value.options); syncWindowX(el, b.value.options); } // registers when missing
+    else { unregisterPadFocusScope(el); removeWindowX(el); }
+  },
+  beforeUnmount(el) { unregisterPadFocusScope(el); removeWindowX(el); },
+};
 </script>
 
 <template>
-  <Teleport to="body">
-    <div class="cs-overlay" :class="lmClass" :data-motion="reduced ? 'reduced' : 'full'" data-testid="coach-stats-overlay" @click.self="close">
-      <section ref="root" v-pad-focus="padOptions" data-no-window-x class="cs-panel" tabindex="-1" :class="{ 'lm-panel': modern }" role="dialog" aria-modal="true"
+  <Teleport to="body" :disabled="inline">
+    <div class="cs-overlay" :class="[lmClass, { 'cs-inline': inline }]" :data-motion="reduced || inline ? 'reduced' : 'full'" data-testid="coach-stats-overlay" @click.self="close">
+      <section ref="root" v-panel-pad="{ on: padScopeOn, options: padOptions }" data-no-window-x class="cs-panel" tabindex="-1" :class="{ 'lm-panel': modern }" :role="inline ? 'region' : 'dialog'" :aria-modal="inline ? undefined : 'true'"
         aria-labelledby="coach-stats-title" data-testid="coach-stats-panel" :data-range="range" :data-pane="pane" @keydown="onKeydown">
         <header class="cs-head" :class="{ 'hm-band': modern }">
           <h2 id="coach-stats-title">{{ t('coachStats.panel.title') }}</h2>
           <span class="cs-name">{{ name }}</span>
-          <button ref="closeBtn" type="button" class="cs-close" :class="{ 'sf-btn small': modern }" data-pad-cancel :aria-label="t('coachStats.panel.close')" @click="close">&#x2715;</button>
+          <button v-if="!inline" ref="closeBtn" type="button" class="cs-close" :class="{ 'sf-btn small': modern }" data-pad-cancel :aria-label="t('coachStats.panel.close')" @click="close">&#x2715;</button>
         </header>
 
         <!-- owner 12-10: range, filters, panes -->
@@ -474,7 +497,7 @@ const padHint = computed(() => padFocusControllerMode());
           </template>
         </div>
 
-        <p v-if="padHint" class="cs-pad-hint" data-testid="coach-stats-pad-hint">{{ t('coachStats.panel.padScrollHint') }}</p>
+        <p v-if="padHint" class="cs-pad-hint" data-testid="coach-stats-pad-hint">{{ inline ? t('coachStats.panel.padScrollHintStick') : t('coachStats.panel.padScrollHint') }}</p>
         <footer class="cs-foot">
           <span v-if="ownGames.length" data-testid="coach-stats-footer">{{ syncedCount
             ? t('coachStats.footerSynced', { n: ownGames.length, date: sinceText, m: syncedCount })
@@ -550,6 +573,9 @@ const padHint = computed(() => padFocusControllerMode());
 :global(html.sf-reduce-motion) .cs-panel { animation: none !important; }
 
 .cs-panel { box-sizing: border-box; display: flex; flex-direction: column; width: min(1600px, 96vw); max-height: 92vh; overflow: hidden; font-size: 1.2rem; }
+/* Owner 12-16: the Statistics tab - the panel fills the main view under the ribbon (the body scrolls, as in the dialog) */
+.cs-overlay.cs-inline { position: relative; inset: auto; z-index: auto; flex: 1 1 auto; height: 100%; min-height: 0; box-sizing: border-box; align-items: stretch; padding: 12px 16px 24px; background: none; }
+.cs-overlay.cs-inline .cs-panel { width: min(1600px, 100%); max-height: none; height: 100%; margin: 0 auto; box-shadow: none; }
 .cs-head { display: flex; align-items: center; gap: 12px; flex: none; }
 .cs-head h2 { margin: 0; }
 .cs-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
@@ -612,6 +638,7 @@ const padHint = computed(() => padFocusControllerMode());
   border: 1px solid var(--ui-forest, #1A401C); border-radius: 8px; color: var(--ui-forest, #1A401C); background: var(--ui-old-lace, #F8F5E7);
   box-shadow: 0 20px 60px #000c;
 }
+.cs-overlay.cs-inline:not(.sf-lm) .cs-panel { box-shadow: none; } /* Neon r2: the page, not a dialog, in Retro too */
 .cs-overlay:not(.sf-lm) .cs-head { padding: 14px 22px; border-bottom: 1px solid color-mix(in srgb, var(--ui-forest, #1A401C) 30%, transparent); }
 .cs-overlay:not(.sf-lm) .cs-head h2 { font-family: var(--font-display); font-size: 1.8rem; }
 .cs-overlay:not(.sf-lm) .cs-close, .cs-overlay:not(.sf-lm) .cs-filter-btn, .cs-overlay:not(.sf-lm) .cs-details, .cs-overlay:not(.sf-lm) .cs-extra, .cs-overlay:not(.sf-lm) .cs-sync-btn {

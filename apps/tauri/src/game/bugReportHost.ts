@@ -100,7 +100,7 @@ export type ReportWireLogSource = 'currentGame' | 'lastGameThisRun' | 'none';
 
 /** The blade names the coach sees on the ribbon, for the attachments list (context.blade carries the raw view id). */
 const BLADE_LABELS: Record<string, string> = {
-  home: 'FUMBBL.COM', play: 'Play', spectate: 'Spectate', replay: 'Replay', team: 'Team', console: 'Protocol console',
+  home: 'FUMBBL.COM', play: 'Play', spectate: 'Spectate', replay: 'Replay', coachStats: 'Statistics', team: 'Team', console: 'Protocol console',
 };
 export function bladeLabel(view: string): string {
   return BLADE_LABELS[view] ?? view;
