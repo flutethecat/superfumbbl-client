@@ -574,8 +574,9 @@ const vPanelPad: Directive<HTMLElement, { on: boolean; options: typeof padOption
 
 .cs-panel { box-sizing: border-box; display: flex; flex-direction: column; width: min(1600px, 96vw); max-height: 92vh; overflow: hidden; font-size: 1.2rem; }
 /* Owner 12-16: the Statistics tab - the panel fills the main view under the ribbon (the body scrolls, as in the dialog) */
-.cs-overlay.cs-inline { position: relative; inset: auto; z-index: auto; flex: 1 1 auto; height: 100%; min-height: 0; box-sizing: border-box; align-items: stretch; padding: 12px 16px 24px; background: none; }
-.cs-overlay.cs-inline .cs-panel { width: min(1600px, 100%); max-height: none; height: 100%; margin: 0 auto; box-shadow: none; }
+.cs-overlay.cs-inline { position: relative; inset: auto; z-index: auto; flex: 1 1 auto; height: 100%; min-height: 0; box-sizing: border-box; align-items: stretch; padding: 18px 24px 24px; background: none; }
+/* Owner 12-16 (after 1.0.366): the page uses the whole window width, like the other main-screen blades (no 1600 px cap) */
+.cs-overlay.cs-inline .cs-panel { width: 100%; max-height: none; height: 100%; margin: 0; box-shadow: none; }
 .cs-head { display: flex; align-items: center; gap: 12px; flex: none; }
 .cs-head h2 { margin: 0; }
 .cs-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
