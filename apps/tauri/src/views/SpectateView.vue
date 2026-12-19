@@ -9285,7 +9285,16 @@ onBeforeUnmount(() => cancelAnimationFrame(multiBlockRaf));
 
 // Owner 09-07: Eye Gouge is a renderer chest marker now (addEyeGougeMarker, like the gaze eye); the DOM overlay is retired.
 // Clear any pending 2-click target when the activation ends (SELECT_PLAYER) so a cue never lingers into the next.
-watch(() => { const g = gameStore.game.value; return g && gameStore.isPlaying.value ? deriveClientState(g, o66Ctx()) : ''; },
+// Neon r1 #1 (bug #4788): a same-player change of declared action passes through a transient no-actor model (cancel ->
+// the server's clear -> the new declaration). While that switch is pending the staged Block / Blitz state is the coach's
+// request, not a finished activation: the watch reads 'SWITCHING' and keeps it. If the switch ends without its
+// declaration (refused, timed out, superseded) the value falls back to 'SELECT_PLAYER' and the cleanup runs then.
+watch(() => {
+  const g = gameStore.game.value;
+  if (!g || !gameStore.isPlaying.value) return '';
+  const st = deriveClientState(g, o66Ctx());
+  return st === 'SELECT_PLAYER' && gameStore.samePlayerSwitchPlayerId() ? 'SWITCHING' : st;
+},
   (st) => {
     if (st === 'SELECT_PLAYER' || st === '') { o66PendingPass.value = null; o66SubmittedPassDestination.value = null; o66PendingPunt.value = null; o66PendingHandOff.value = null; o66PendingFoul.value = null; o66PendingGaze.value = null; o66ThrownMate.value = null; o66PendingBlitzTarget.value = null; o66PendingLeftClickBlitzPlan.value = null; o66AggroStage.value = null; o66PendingBlockKind.value = null; o66PendingBlitzBlockKind.value = null; o66ExplicitBlockChoice.value = null; passTemplateForced.value = false; /* T-9 (#338): no menu-flavor mark survives the activation; #250: the forced pass template clears too */ endActConfirm.value = null; /* #12/#231: dismiss a stale end-activation confirm when the activation ends */ }
     // Auto-arm the range template for owned PASS/BOMB states; Bomb uses the same template and its own sender.
@@ -9294,6 +9303,13 @@ watch(() => { const g = gameStore.game.value; return g && gameStore.isPlaying.va
       if (actingId && gameStore.iControl(actingId)) o66ArmPassTemplate(actingId);
     }
   });
+// Neon r1 #1 (bug #4788): a same-player switch that ended without its declaration (refused, timed out, superseded)
+// leaves nothing staged for it: the Block / Blitz confirm state belonged to the declaration that never went out.
+watch(() => gameStore.samePlayerSwitchAbandoned(), () => {
+  o66AggroStage.value = null; o66PendingBlockKind.value = null; o66PendingBlitzBlockKind.value = null; o66ExplicitBlockChoice.value = null;
+  o66PendingBlitzTarget.value = null;
+  retireStoredBlitzRoute(); // Neon r2 #6: the stored quick-click route has one retirement (ref, preview and drawn path)
+});
 // g1950364 (mudarra93, Frenzy blitz): the activation's block is on the wire (hasBlocked) - any Block/Blitz confirm
 // stage armed before it is spent. Without this it outlived the block (and a Frenzy second block) into the
 // blitzMove rail: "Confirm Block" on the bar, Space sending a second clientBlock, and no Confirm Blitz for a dodge.
@@ -13182,7 +13198,10 @@ const touchCommitSenders: TouchCommitSenders = {
   blitzWalkThenBlock: (route, targetId) => {
     const actingId = currentActingId();
     if (!actingId || gameStore.isPlanActive()) return;
-    if (blitzBlockRefused(gameStore.game.value, actingId, targetId)) return false; // Neon 12-19: not the Blitz's target, or its block is done
+    if (blitzBlockRefused(gameStore.game.value, actingId, targetId)) { // Neon 12-19: not the Blitz's target, or its block is done
+      o66AggroStage.value = null; o66PendingBlitzBlockKind.value = null; o66ExplicitBlockChoice.value = null; // r2: the stage is retired, as confirmAggroStage does
+      return;
+    }
     if (chompSpentOn(actingId, targetId)) return; // it said why; "not sent, try again" would hide that
     const blockKind = o66PendingBlitzBlockKind.value;
     if (!gameStore.startPlan({ playerId: actingId, actKind: 'blitz', route, targetPlayerId: targetId, blockKind: blockKind ?? null })) return false; // refused: the drawn walk stays

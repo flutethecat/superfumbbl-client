@@ -1166,7 +1166,7 @@ dependencies = [
 
 [[package]]
 name = "fumbbl40k"
-version = "1.0.368"
+version = "1.0.369"
 dependencies = [
  "base64 0.22.1",
  "dirs",

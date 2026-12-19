@@ -2360,7 +2360,7 @@ function squigPlayerName(game: GameJson, playerId: string): string {
  *  action is null/unmapped (`clientStateMachine.ts:144-156`; call site below). Every field read here is carried by
  *  our acting-player model: initial JSON is `ActingPlayer.java:521-548`, and incremental setters are
  *  `modelChangeProcessor.ts:213-248`. */
-function declaresAllowed(game: GameJson): boolean {
+export function declaresAllowed(game: GameJson): boolean {
   const acting = game.actingPlayer as {
     playerId?: string | null; playerAction?: string | null; currentMove?: number; standingUp?: boolean;
     hasMoved?: boolean; hasFouled?: boolean; hasBlocked?: boolean; hasPassed?: boolean; hasFed?: boolean;
@@ -3957,8 +3957,10 @@ function playerDeclareSet(game: GameJson, playerId: string, p: PlayerDataLike, c
 
 /**
  * A right-click on the acting player may replace an untouched Move/Blitz/Block declaration with another legal
- * activation type. This is the same server-supported action change used by a pristine friendly-player switch,
- * but it is deliberately narrower: once the echoed acting-player model records movement, an attack, a skill, or
+ * activation type. The store sends it the way upstream's flow does (bug #4788): cancel (acting player null), wait
+ * for the server to clear the actor, then declare the new action (store.ts samePlayerActionSwitch); a bare
+ * same-player re-declare would be a silent rename with no action report and stale block dice. It is deliberately
+ * narrow: once the echoed acting-player model records movement, an attack, a skill, or
  * any other activation progress, the declaration set disappears. A declared Blitz never offers the set (owner
  * 11-30): the server cannot act on a re-declare once the Blitz has begun.
  */
