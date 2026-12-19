@@ -868,6 +868,23 @@ export function blitzTargetAcknowledged(game: GameJson | null | undefined, targe
   const outcome = blitzTargetOutcome(game);
   return outcome.kind === 'selected' && (!targetId || outcome.targetId === targetId);
 }
+/** Owner 12-19: a Blitz blocks only the opponent it declared. Upstream BlockLogicExtension.isValidBlitzTarget:210-216:
+ *  with no target selection state any opponent passes; with one, only the opponent it names (whatever its status). */
+export function blitzBlockTargetAllowed(game: GameJson | null | undefined, targetId: string): boolean {
+  if (!targetId) return false;
+  const state = (game?.fieldModel as { targetSelectionState?: { playerId?: unknown } | null } | undefined)?.targetSelectionState;
+  return state == null || String(state.playerId ?? '') === targetId; // a state that names nobody (skipped) passes nobody
+}
+/** Neon 12-19: the one question every Blitz block surface asks before a block is staged, planned or sent. True when
+ *  `attackerId` is the acting player on a Blitz (blitz / blitzMove) and the block may not go: his block is already
+ *  done (the server drops a second CLIENT_BLOCK, StepInitMoving:187-188), or `defenderId` is not the declared target
+ *  (which the server does NOT check). Any other action answers false: this rule is the Blitz's alone. */
+export function blitzBlockRefused(game: GameJson | null | undefined, attackerId: string, defenderId: string): boolean {
+  const acting = (game?.actingPlayer ?? {}) as { playerId?: string | null; playerAction?: string | null };
+  const action = String(acting.playerAction ?? '');
+  if (String(acting.playerId ?? '') !== attackerId || (action !== 'blitz' && action !== 'blitzMove')) return false;
+  return actingHasBlocked(game) || !blitzBlockTargetAllowed(game, defenderId);
+}
 /** What the view does with a stored quick-click Blitz route on each frame: wait while the selection is pending, start
  *  the approach once the server has taken THAT target, or drop the route for every other outcome (another target, a
  *  skipped / cancelled / failed selection): it was plotted to contact with the player the coach clicked. */
@@ -888,7 +905,7 @@ export function storedBlitzRouteOutlived(input: { playing: boolean; myTurn: bool
  *  pending. 'void' when this plan can never run: the blitz was called off or failed, the server took another target,
  *  or the selection was skipped and the plan wanted a block. */
 export function blitzPlanGate(game: GameJson | null | undefined, targetId: string | null): 'send' | 'wait' | 'void' {
-  if (actingHasBlocked(game)) return 'send';
+  if (actingHasBlocked(game)) return targetId ? 'void' : 'send'; // Neon 12-19: a plan that still carries a block is over
   const outcome = blitzTargetOutcome(game);
   if (outcome.kind === 'pending') return 'wait';
   if (outcome.kind === 'void') return 'void';
@@ -1579,7 +1596,9 @@ export function onPlayerClick(
       const acting = actingPlayerId(game);
       // Upstream BlitzLogicModule.playerInteraction offers the block only while !actingPlayer.hasBlocked(): after
       // the blitz block (BB2025 lets the blitzer keep moving) an adjacent opponent is just another opponent.
-      if (acting && !actingHasBlocked(game) && adjacentStandingEnemyIds(game, acting).includes(clickedPlayerId)) {
+      // Owner 12-19: so is an adjacent opponent the Blitz did not declare (blitzBlockTargetAllowed).
+      if (acting && !actingHasBlocked(game) && blitzBlockTargetAllowed(game, clickedPlayerId)
+          && adjacentStandingEnemyIds(game, acting).includes(clickedPlayerId)) {
         // P0 g1963245: BlockLogicExtension.java:189 - a Blitz block needs a square left to spend (or a pinned blitzer).
         const verdict = blitzBlockMoveVerdict(game, acting);
         // BlitzLogicModule.java:50-51: the next square is a Rush the server has not flagged - the acting player's menu opens.

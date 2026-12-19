@@ -2592,6 +2592,30 @@ export function chompAvailable(game: GameJson, playerId: string): boolean {
   return adjacentBlockableEnemyIds(game, playerId).some((targetId) => !chompedTargets.includes(targetId));
 }
 
+/** Owner 12-18: the special blocks a declared Blitz offers on the blitzer's own menu (Stab, Chainsaw, Projectile Vomit,
+ * Breathe Fire, Chomp). Once the Blitz's block is done (actingPlayer.hasBlocked) none is offered: there is no block
+ * left for the pick to arm. Upstream never puts them on that menu at all, only on the defender's block menu
+ * (BlockLogicExtension.blockActionContext), which a finished block can no longer open. */
+export function blitzBlockFlavorKinds(game: GameJson, playerId: string): BlockKind[] {
+  const acting = (game.actingPlayer ?? {}) as { playerId?: string | null; hasBlocked?: boolean };
+  if (String(acting.playerId ?? '') !== playerId || acting.hasBlocked) return [];
+  // Neon 12-19: a declared target decides the offer. A selection that names nobody (skipped) has no block to arm, and
+  // Chomp is asked of the declared target alone (once per pair, FieldModel.notChomped); he need not be adjacent yet.
+  const selection = (game.fieldModel as { targetSelectionState?: { playerId?: unknown } | null } | undefined)?.targetSelectionState;
+  const declared = selection == null ? null : String(selection.playerId ?? '');
+  if (declared === '') return [];
+  const kinds: BlockKind[] = blockAlternativeOffers(game, playerId).map((offer) => offer.kind);
+  if (declared == null) {
+    if (chompAvailable(game, playerId)) kinds.push('chomp');
+  } else {
+    const base = baseState(findPlayer(game, playerId)?.playerState);
+    const chomped = (game.fieldModel?.chomped?.[playerId] as string[] | undefined) ?? [];
+    if ((base === BASE_STANDING || base === BASE_MOVING) && CHOMP_GRANTORS.some((skill) => hasSkill(game, playerId, skill))
+        && !chomped.includes(declared)) kinds.push('chomp');
+  }
+  return [...new Set(kinds)];
+}
+
 /** Chomp against ONE chosen defender. Upstream performs the Chomp only when `isChompAvailable(player, defender)`
  * holds for the defender that was clicked (plugin/bb2025/BlockLogicExtensionPlugin.performAvailableAction:24-30;
  * LogicModule.isChompAvailable(player, target):734-737 = canChomp && FieldModel.notChomped(player, target)). So a

@@ -178,7 +178,7 @@ import {
   type ShadowFrameInput,
 } from './rails/shadowRunner';
 // #173: the action-surface lock's wire-boundary consult (Meero SR-95 — one gate at sendCommand, not N view sites).
-import { actionAllowed, canFreeSelectPass, passTargetInTemplate, canSwitchMoveActingPlayer, friendlyActivationSwitchDisposition, throwTeamMateTerminalReason, blitzBlockChoiceStale, blitzPlanGate, blitzTargetOutcome, actingHasBlocked, type ActionClass, type FriendlyActivationSwitchDisposition, type ThrowTeamMateTerminalReason } from './logic/order66Interaction';
+import { actionAllowed, canFreeSelectPass, passTargetInTemplate, canSwitchMoveActingPlayer, friendlyActivationSwitchDisposition, throwTeamMateTerminalReason, blitzBlockChoiceStale, blitzBlockRefused, blitzPlanGate, blitzTargetOutcome, actingHasBlocked, type ActionClass, type FriendlyActivationSwitchDisposition, type ThrowTeamMateTerminalReason } from './logic/order66Interaction';
 import {
   KickElectionController,
   projectAuthoritativeKick,
@@ -17639,6 +17639,7 @@ function blitzBlockRefusedNoMove(attackerId: string): boolean {
 function holdBlitzBlockChoice(blitzerId: string, targetId: string, requestEveryAlternative = false): boolean {
   const g = game.value;
   if (!g || state.blitzBlockChoice) return false;
+  if (blitzBlockRefused(g, blitzerId, targetId)) return false; // Neon 12-19: no chooser for a block that may not go
   // Review r4 1a: no attack chooser while the blitzer's array is outstanding (the coach clicks again once it resolves,
   // as a planned block waits for it).
   if (plannerArrayBarsTerminal(blitzerId)) { log('system', 'play: the planned run is still being walked - choose the attack once it ends'); return false; }
@@ -36610,6 +36611,12 @@ export const gameStore = {
     if (flags && squigForcedAttacker(game.value, attackerId) && Object.values(flags).some(Boolean)) {
       log('system', 'Squig Rage forced block: sending a plain Block (no special attack on a forced block)');
       flags = blockFlagsFromKind(null);
+    }
+    // Neon 12-19: the wire backstop for the Blitz rules the server does not check (the declared target) or drops
+    // silently (a second block). Every path that sends a block passes here.
+    if (blitzBlockRefused(game.value, attackerId, defenderId)) {
+      log('system', 'block not sent: a Blitz blocks only its declared target, once');
+      return false;
     }
     // P0 g1963245: a Blitz block (any flavor) needs a square left to spend on it, or a pinned blitzer.
     if (blitzAttackGate(attackerId)) return false;

@@ -244,10 +244,10 @@ const FOLLOW_TOAST_ABOVE_FRACTION = 0.6;
 /** The armour dice drawn over a below-dice injury pill (renderer: dice ~17 px tall, 18 px above the pill anchor at unit
  *  camera scale): the follow / stay toast keeps this much clear above such a pill. Scaled by the camera. */
 const ARMOUR_DICE_CLEARANCE_PX = 30;
-import { actingHasBlocked, blitzTargetOutcome, storedBlitzRouteDisposition, storedBlitzRouteOutlived, endActivationPromptKind, endRowClearsArmsBeforeEnding, movementSurfaceReselectsActing, isBlitzMovementState, requiresBlitzEndConfirmation, friendlyActivationSwitchDisposition, onSquareClick as o66SquareClick, passFamilyTileRoute, reactingMovePlanClick, swoopCoordinateSquares, blitzTerminalShouldTryHold, blitzAdjacentTerminalDecision, tileClickDuringChooserHold, playerClickDuringChooserHold, activationUntouched, blitzEndRefunds } from '../game/logic/order66Interaction';
+import { actingHasBlocked, blitzBlockRefused, blitzBlockTargetAllowed, blitzTargetOutcome, storedBlitzRouteDisposition, storedBlitzRouteOutlived, endActivationPromptKind, endRowClearsArmsBeforeEnding, movementSurfaceReselectsActing, isBlitzMovementState, requiresBlitzEndConfirmation, friendlyActivationSwitchDisposition, onSquareClick as o66SquareClick, passFamilyTileRoute, reactingMovePlanClick, swoopCoordinateSquares, blitzTerminalShouldTryHold, blitzAdjacentTerminalDecision, tileClickDuringChooserHold, playerClickDuringChooserHold, activationUntouched, blitzEndRefunds } from '../game/logic/order66Interaction';
 import { receivedTransitionClearsSelection, receivedTurnEndedForMySeat, selectionAfterTargetConfirm } from '../game/logic/selectionClearOnTransition';
 import { syncTtmPassRailSurface, useTtmPassRailBoundaries } from '../game/logic/ttmPassRailLifecycle';
-import { passRangeSquares, passTargetAllowed, handOffCatcherAllowed, PASS_CLICK_THROWS_AT_ANY_PLAYER_SQUARE, ttmRangeSquares, throwRollSurface, adjacentStandingEnemyIds, handOffReceiverIdsFrom, handOffCatchTargetAt, normSquare, highKickNomineeIds, serverMoveSquares, movesRandomly, BLOCK_KIND_LABEL, blockAlternativeOffers, blockAlternativeArmourTarget, blockAttackPreview, chompAvailable, chompAvailableAgainst, pickupTargetAtBall, foulArmourTargetAt, passDestinationRollPreview, canBeBlocked, jumpVerbForPlayer, boundingLeapOffer, kegTargetIds, skillTargetMarkIds, vomitLatchAfterSend, blastinPickLatched, vomitMarksHidden, vomitWatchSource, availableActions, BIG_GUY_ACTIVATE_RULE_ID, hasWideRailActivationRule, zoatBlitzGazeSendable, furiousOutburstCoordinatePrompt, allYouCanEatSecondBombPrompt, caughtBombThrowPrompt, type CoachAction, type BlockKind, type WideRailActivationOption } from '../game/logic/availableActions';
+import { passRangeSquares, passTargetAllowed, handOffCatcherAllowed, PASS_CLICK_THROWS_AT_ANY_PLAYER_SQUARE, ttmRangeSquares, throwRollSurface, adjacentStandingEnemyIds, handOffReceiverIdsFrom, handOffCatchTargetAt, normSquare, highKickNomineeIds, serverMoveSquares, movesRandomly, BLOCK_KIND_LABEL, blockAlternativeOffers, blockAlternativeArmourTarget, blockAttackPreview, chompAvailableAgainst, blitzBlockFlavorKinds, pickupTargetAtBall, foulArmourTargetAt, passDestinationRollPreview, canBeBlocked, jumpVerbForPlayer, boundingLeapOffer, kegTargetIds, skillTargetMarkIds, vomitLatchAfterSend, blastinPickLatched, vomitMarksHidden, vomitWatchSource, availableActions, BIG_GUY_ACTIVATE_RULE_ID, hasWideRailActivationRule, zoatBlitzGazeSendable, furiousOutburstCoordinatePrompt, allYouCanEatSecondBombPrompt, caughtBombThrowPrompt, type CoachAction, type BlockKind, type WideRailActivationOption } from '../game/logic/availableActions';
 import { wideRailPreActionRule, type WideRailPreActionRuleId } from '../game/logic/wideRailPreAction';
 import { leftClickBlitzContactRoute, plannedContactStep, routeEndsBeside, type PlannedContactStep } from '../game/logic/leftClickBlitzPlanner';
 import { createMoveClickGate } from '../game/logic/moveClickGate';
@@ -9298,7 +9298,8 @@ watch(() => { const g = gameStore.game.value; return g && gameStore.isPlaying.va
 // stage armed before it is spent. Without this it outlived the block (and a Frenzy second block) into the
 // blitzMove rail: "Confirm Block" on the bar, Space sending a second clientBlock, and no Confirm Blitz for a dodge.
 watch(() => actingHasBlocked(gameStore.game.value), (blocked) => {
-  if (blocked) { o66AggroStage.value = null; o66PendingBlock.value = null; }
+  // Neon 12-19: a special block picked for this block goes with it.
+  if (blocked) { o66AggroStage.value = null; o66PendingBlock.value = null; o66PendingBlitzBlockKind.value = null; o66PendingBlockKind.value = null; o66ExplicitBlockChoice.value = null; }
 });
 // UAT 1.0.208 (JLeav, owner option A): until a block/blitz target is clicked the renderer draws the server's dice
 // decorations for my declared Block/Blitz as dots; a click hands over to the existing post-click presentation.
@@ -11273,9 +11274,8 @@ function assembleActingPlayerRows(target: ContextTarget, x: number, y: number): 
     const actingId = String((g.actingPlayer as { playerId?: string | null } | undefined)?.playerId ?? '');
     // Declared Blitz: flavor pick (Stab/Chainsaw/…) only arms the flagged CLIENT_BLOCK terminal; never a redeclare.
     if (target.playerId === actingId && deriveClientState(g, o66Ctx()) === 'BLITZ') {
-      const kinds: BlockKind[] = blockAlternativeOffers(g, actingId).map((offer) => offer.kind);
-      if (chompAvailable(g, actingId)) kinds.push('chomp');
-      for (const kind of [...new Set(kinds)].reverse()) {
+      // Owner 12-18: none once the Blitz's block is done (blitzBlockFlavorKinds).
+      for (const kind of blitzBlockFlavorKinds(g, actingId).reverse()) {
         items.unshift({
           ffb: ffbClientAction({ action: 'block', kind: 'declare', blockKind: kind }),
           label: `${o66PendingBlitzBlockKind.value === kind ? '✓ ' : ''}${BLOCK_KIND_LABEL[kind]}`,
@@ -11339,7 +11339,10 @@ function openO66Menu(target: ContextTarget, x: number, y: number) {
     const attackState = deriveClientState(g, o66Ctx());
     const targetIsAdjacentEnemy = !!target.playerId && !!actingNow && !gameStore.iControl(target.playerId)
       && adjacentStandingEnemyIds(g, actingNow).includes(target.playerId);
-    if ((attackState === 'BLOCK' || attackState === 'BLITZ') && targetIsAdjacentEnemy) {
+    // Owner 12-18: once the Blitz's block is done there is no attack menu on an opponent (upstream BlitzLogicModule
+    // opens the block extension only while !actingPlayer.hasBlocked()); the click falls through as for any opponent.
+    // Owner 12-19: nor on an opponent the Blitz did not declare (blitzBlockTargetAllowed).
+    if ((attackState === 'BLOCK' || (attackState === 'BLITZ' && blitzBlockTargetAllowed(g, target.playerId ?? ''))) && !actingHasBlocked(g) && targetIsAdjacentEnemy) {
       // P0 g1963245: upstream sends no Blitz block here. No square left: no attack rows, one disabled row says why. The
       // rush prompt (BlitzLogicModule.java:50-51): the acting player's menu opens instead, as on a target click.
       const blitzVerdict = attackState === 'BLITZ' ? blitzBlockMoveVerdict(g, actingNow) : 'notBlitz';
@@ -12380,6 +12383,14 @@ function confirmAggroStage(): boolean {
     // Owner 09-29 (S33): the click that confirmed the quick blitz selected the opposing target in the renderer; like
     // the `block` intent, hand the selection back so the target's reach never shows once the activation ends.
     swallowBlockTargetSelection(st.target);
+    // Neon 12-19: a stage his declared Blitz may not act on (its block is done, or this is not its target) is retired
+    // here. It never reaches the walk plan, the block commit or the fresh quick-click Blitz below.
+    if (deriveClientState(g, o66Ctx()) === 'BLITZ' && actingId && blitzBlockRefused(g, actingId, st.target)) {
+      o66AggroStage.value = null;
+      o66PendingBlitzBlockKind.value = null;
+      o66ExplicitBlockChoice.value = null;
+      return true;
+    }
     // Sol r1 (P2): a readiness stage whose activation is gone (a replacement snapshot) confirms nothing; it is retired.
     const armedReady = rootedBlitzReadyArmed.value;
     if (armedReady && armedReady.targetId === st.target && !rootedBlitzReadyLive()) {
@@ -12406,7 +12417,7 @@ function confirmAggroStage(): boolean {
     }
     // Once Blitz is authoritative and the target is adjacent, this is the second-click terminal. The menu-selected
     // flavor rides the existing CLIENT_BLOCK flags; no second Blitz declare or target-selection command is sent.
-    if (deriveClientState(g, o66Ctx()) === 'BLITZ' && actingId
+    if (deriveClientState(g, o66Ctx()) === 'BLITZ' && actingId && blitzBlockTargetAllowed(g, st.target)
         && adjacentStandingEnemyIds(g, actingId).includes(st.target)) {
       // P0 g1963245: upstream sends no Blitz block here - no chooser, no send. No square left (BlockLogicExtension.java:189):
       // say why. The rush prompt (BlitzLogicModule.java:50-51): the acting player's menu opens, the staged attack stays.
@@ -13171,6 +13182,7 @@ const touchCommitSenders: TouchCommitSenders = {
   blitzWalkThenBlock: (route, targetId) => {
     const actingId = currentActingId();
     if (!actingId || gameStore.isPlanActive()) return;
+    if (blitzBlockRefused(gameStore.game.value, actingId, targetId)) return false; // Neon 12-19: not the Blitz's target, or its block is done
     if (chompSpentOn(actingId, targetId)) return; // it said why; "not sent, try again" would hide that
     const blockKind = o66PendingBlitzBlockKind.value;
     if (!gameStore.startPlan({ playerId: actingId, actKind: 'blitz', route, targetPlayerId: targetId, blockKind: blockKind ?? null })) return false; // refused: the drawn walk stays

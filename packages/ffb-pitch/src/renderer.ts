@@ -12511,7 +12511,6 @@ export class PitchRenderer {
     this.dugoutGroundLayer.sortableChildren = true;
     this.dugoutHits = []; // owner 2026-07-08: rebuilt below for the direct dugout click hit-test
     this.drawnRaisedEdge = this.sidelineRaisedEdge();
-    this.drawnPlainDugoutFloor = this.plainDugoutFloor();
     // A redraw outside refresh() may put the boxes on other columns: no player keeps the square he left.
     for (const key of this.dugoutSquareKeys) this.playersBySquare.delete(key);
     this.dugoutSquareKeys = [];
@@ -12612,11 +12611,8 @@ export class PitchRenderer {
         for (let x = X0; x <= X1; x++) {
           for (const y of columns) {
             const quad = squareQuad(x, y);
-            if (this.drawnPlainDugoutFloor) {
-              // Owner 12-14: in the 3D stadium the cobble floor blended into the cobbled walkway around it; a plain dark
-              // floor inside the team trim reads as its own place and lets the players stand out.
-              ground.poly(quad.points.flat()).fill({ color: 0x14171c });
-            } else if (this.stoneTexture) {
+            // Owner 12-16: the 3D stadium's plain dark dugout floor (12-14) is gone; every stand style keeps the cobble.
+            if (this.stoneTexture) {
               const matrix = this.tileTexMatrix(x, y, this.stoneTexture.width, this.stoneTexture.height);
               ground.poly(quad.points.flat()).fill({ texture: this.stoneTexture, matrix });
               ground.poly(quad.points.flat()).fill({ color: 0x0a0c10, alpha: 0.22 });
@@ -20267,7 +20263,7 @@ export class PitchRenderer {
     this.stadiumDrawKey = this.stadiumInputKey();
     this.ensureStadiumBake();
     // Owner 12-14: the dugouts and trackers move with the surround they stand in (a stand style or stadium change).
-    if (this.drawnRaisedEdge !== this.sidelineRaisedEdge() || this.drawnPlainDugoutFloor !== this.plainDugoutFloor()) {
+    if (this.drawnRaisedEdge !== this.sidelineRaisedEdge()) {
       this.redrawDugoutsWithArrows();
       this.drawTurnTrack();
       // The markers that point at a dugout player follow him.
@@ -20276,12 +20272,6 @@ export class PitchRenderer {
         this.drawCrosshair(typeof performance !== 'undefined' ? performance.now() : Date.now());
       }
     }
-  }
-  /** Whether the dugouts were last drawn with the plain floor (see plainDugoutFloor). */
-  private drawnPlainDugoutFloor = false;
-  /** Owner 12-14: the '3D stadium' (either orientation) gives the dugouts a plain dark floor instead of the cobble. */
-  private plainDugoutFloor(): boolean {
-    return this.standStyle === 'stadium3d' && this.stadiumEnabled && !this.stadiumModel && !this.stadiumBakeFailed;
   }
   /** The playersBySquare keys the last drawDugouts() wrote. */
   private dugoutSquareKeys: string[] = [];

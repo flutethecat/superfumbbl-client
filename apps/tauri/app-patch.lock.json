@@ -1069,6 +1069,11 @@
     "size": 5484313,
     "sha256": "5104748d367fd0837c81d5a1c70259d72c6fa018ebfbc22bf357f9c7e33baf53"
   },
+  "app@a2e6f33d740f79e6": {
+    "url": "https://github.com/flutethecat/superfumbbl-client/releases/download/parts/app-a2e6f33d.zip",
+    "size": 15606851,
+    "sha256": "bfef0a34ab1e1004dbc64be4b0f0beaec316e7c77af9286673a17835beefde09"
+  },
   "app@a2f75827b538c4c8": {
     "url": "https://github.com/flutethecat/superfumbbl-client/releases/download/parts/app-a2f75827.zip",
     "size": 5428442,
