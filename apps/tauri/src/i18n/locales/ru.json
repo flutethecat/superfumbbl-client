@@ -1365,6 +1365,8 @@
   "hud.push": "Отталкивание",
   "hud.quickSnap": "Быстрый снэп!",
   "hud.quickSnapConfirmation": "Подтверждение «Быстрого снэпа»",
+  "hud.endQuickSnap": "Завершить быстрый снэп",
+  "hud.quickSnapNoMovesConfirm": "Ни один игрок не перемещён: нажмите ещё раз, чтобы завершить быстрый снэп",
   "hud.refreshTheList": "Обновить список",
   "hud.refreshYourGames": "Обновить твои игры",
   "hud.rejoinGame": "Вернуться в игру",

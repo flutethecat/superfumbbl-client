@@ -1365,6 +1365,8 @@
   "hud.push": "Repousser",
   "hud.quickSnap": "Remise rapide !",
   "hud.quickSnapConfirmation": "Valider la remise rapide",
+  "hud.endQuickSnap": "Terminer la remise rapide",
+  "hud.quickSnapNoMovesConfirm": "Aucun joueur déplacé : cliquez à nouveau pour terminer la remise rapide",
   "hud.refreshTheList": "Actualiser la liste",
   "hud.refreshYourGames": "Actualiser tes parties",
   "hud.rejoinGame": "Rejoindre",

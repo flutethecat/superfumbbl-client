@@ -203,7 +203,7 @@ import { screenDirectionText } from '../game/logDirection';
 import { koLetteringUrl } from '../game/koLettering';
 import { kickoffCineHoldGuard } from '../game/kickElection';
 import { watchKickoffArcDecisionDwell } from '../game/kickoffArcDwell';
-import { quickSnapExhaustedText } from '../game/quickSnapController';
+import { quickSnapEndDecision, quickSnapExhaustedText } from '../game/quickSnapController';
 import { currentBlockChoosingTeamId, currentMultiBlockChoosingTeamId, isCurrentBlockChoiceDialog, isCurrentMultiBlockChoiceDialog, projectBlockChooser, type BlockChooserSide } from '../game/blockChooser';
 import { savedSetupPreview, templatePreview } from '../game/setupTemplatePreview';
 import { bullseyeSkillUseCardCopy, hmpScatterSkillUseCardCopy, modifyingSkillCardCopy, passSkillUseCardCopy, swoopBullseyeCardCopy } from '../game/skillUseCardPresentation';
@@ -244,10 +244,10 @@ const FOLLOW_TOAST_ABOVE_FRACTION = 0.6;
 /** The armour dice drawn over a below-dice injury pill (renderer: dice ~17 px tall, 18 px above the pill anchor at unit
  *  camera scale): the follow / stay toast keeps this much clear above such a pill. Scaled by the camera. */
 const ARMOUR_DICE_CLEARANCE_PX = 30;
-import { actingHasBlocked, blitzTargetOutcome, storedBlitzRouteDisposition, storedBlitzRouteOutlived, endActivationPromptKind, endRowClearsArmsBeforeEnding, movementSurfaceReselectsActing, isBlitzMovementState, requiresBlitzEndConfirmation, friendlyActivationSwitchDisposition, onSquareClick as o66SquareClick, passFamilyTileRoute, reactingMovePlanClick, swoopCoordinateSquares, blitzTerminalShouldTryHold, blitzAdjacentTerminalDecision, tileClickDuringChooserHold, playerClickDuringChooserHold, activationUntouched, blitzEndRefunds } from '../game/logic/order66Interaction';
+import { actingHasBlocked, blitzBlockRefused, blitzBlockTargetAllowed, blitzTargetOutcome, storedBlitzRouteDisposition, storedBlitzRouteOutlived, endActivationPromptKind, endRowClearsArmsBeforeEnding, movementSurfaceReselectsActing, isBlitzMovementState, requiresBlitzEndConfirmation, friendlyActivationSwitchDisposition, onSquareClick as o66SquareClick, passFamilyTileRoute, reactingMovePlanClick, swoopCoordinateSquares, blitzTerminalShouldTryHold, blitzAdjacentTerminalDecision, tileClickDuringChooserHold, playerClickDuringChooserHold, activationUntouched, blitzEndRefunds } from '../game/logic/order66Interaction';
 import { receivedTransitionClearsSelection, receivedTurnEndedForMySeat, selectionAfterTargetConfirm } from '../game/logic/selectionClearOnTransition';
 import { syncTtmPassRailSurface, useTtmPassRailBoundaries } from '../game/logic/ttmPassRailLifecycle';
-import { passRangeSquares, passTargetAllowed, handOffCatcherAllowed, PASS_CLICK_THROWS_AT_ANY_PLAYER_SQUARE, ttmRangeSquares, throwRollSurface, adjacentStandingEnemyIds, handOffReceiverIdsFrom, handOffCatchTargetAt, normSquare, highKickNomineeIds, serverMoveSquares, movesRandomly, BLOCK_KIND_LABEL, blockAlternativeOffers, blockAlternativeArmourTarget, blockAttackPreview, chompAvailable, chompAvailableAgainst, pickupTargetAtBall, foulArmourTargetAt, passDestinationRollPreview, canBeBlocked, jumpVerbForPlayer, boundingLeapOffer, kegTargetIds, skillTargetMarkIds, vomitLatchAfterSend, blastinPickLatched, vomitMarksHidden, vomitWatchSource, availableActions, BIG_GUY_ACTIVATE_RULE_ID, hasWideRailActivationRule, zoatBlitzGazeSendable, furiousOutburstCoordinatePrompt, allYouCanEatSecondBombPrompt, caughtBombThrowPrompt, type CoachAction, type BlockKind, type WideRailActivationOption } from '../game/logic/availableActions';
+import { passRangeSquares, passTargetAllowed, handOffCatcherAllowed, PASS_CLICK_THROWS_AT_ANY_PLAYER_SQUARE, ttmRangeSquares, throwRollSurface, adjacentStandingEnemyIds, handOffReceiverIdsFrom, handOffCatchTargetAt, normSquare, highKickNomineeIds, serverMoveSquares, movesRandomly, BLOCK_KIND_LABEL, blockAlternativeOffers, blockAlternativeArmourTarget, blockAttackPreview, chompAvailableAgainst, blitzBlockFlavorKinds, pickupTargetAtBall, foulArmourTargetAt, passDestinationRollPreview, canBeBlocked, jumpVerbForPlayer, boundingLeapOffer, kegTargetIds, skillTargetMarkIds, vomitLatchAfterSend, blastinPickLatched, vomitMarksHidden, vomitWatchSource, availableActions, BIG_GUY_ACTIVATE_RULE_ID, hasWideRailActivationRule, zoatBlitzGazeSendable, furiousOutburstCoordinatePrompt, allYouCanEatSecondBombPrompt, caughtBombThrowPrompt, type CoachAction, type BlockKind, type WideRailActivationOption } from '../game/logic/availableActions';
 import { wideRailPreActionRule, type WideRailPreActionRuleId } from '../game/logic/wideRailPreAction';
 import { leftClickBlitzContactRoute, plannedContactStep, routeEndsBeside, type PlannedContactStep } from '../game/logic/leftClickBlitzPlanner';
 import { createMoveClickGate } from '../game/logic/moveClickGate';
@@ -8222,6 +8222,26 @@ const quickSnapAllowance = computed(() => {
       }
     : null;
 });
+// Bug report 12-22 (Doomfox g1976570), owner option C: the Quick Snap end button ignores clicks right after the panel
+// opens and, with no player moved, needs a second click (see quickSnapEndDecision).
+let quickSnapPanelOpenedAt = 0;
+const quickSnapEndArmedAt = ref<number | null>(null);
+watch(() => !!quickSnapAllowance.value, (open) => {
+  quickSnapEndArmedAt.value = null;
+  if (open) quickSnapPanelOpenedAt = performance.now();
+}, { immediate: true });
+watch(() => quickSnapAllowance.value?.moved, () => { quickSnapEndArmedAt.value = null; });
+function endQuickSnapClick() {
+  const allowance = quickSnapAllowance.value;
+  if (!allowance) return;
+  const now = performance.now();
+  const decision = quickSnapEndDecision({
+    nowMs: now, openedAtMs: quickSnapPanelOpenedAt, moved: allowance.moved, armedAtMs: quickSnapEndArmedAt.value,
+    noOpenPlayers: allowance.exhausted?.limitReached === false,
+  });
+  if (decision === 'arm') quickSnapEndArmedAt.value = now;
+  else if (decision === 'end') { quickSnapEndArmedAt.value = null; gameStore.playerEndTurn(); }
+}
 // Suppress the turn-start splash during drive setup and kickoff mini-phases, including kickoff-event blitz.
 const KICKOFF_DRIVE_TURN_MODES = new Set(['setup', 'solidDefence', 'kickoff', 'kickoffReturn', 'highKick', 'quickSnap', 'swarming', 'passBlock', 'dumpOffPassBlock', 'blitz']);
 const inKickoffDrivePhase = computed(() => KICKOFF_DRIVE_TURN_MODES.has(gameStore.game.value?.turnMode ?? ''));
@@ -9285,7 +9305,16 @@ onBeforeUnmount(() => cancelAnimationFrame(multiBlockRaf));
 
 // Owner 09-07: Eye Gouge is a renderer chest marker now (addEyeGougeMarker, like the gaze eye); the DOM overlay is retired.
 // Clear any pending 2-click target when the activation ends (SELECT_PLAYER) so a cue never lingers into the next.
-watch(() => { const g = gameStore.game.value; return g && gameStore.isPlaying.value ? deriveClientState(g, o66Ctx()) : ''; },
+// Neon r1 #1 (bug #4788): a same-player change of declared action passes through a transient no-actor model (cancel ->
+// the server's clear -> the new declaration). While that switch is pending the staged Block / Blitz state is the coach's
+// request, not a finished activation: the watch reads 'SWITCHING' and keeps it. If the switch ends without its
+// declaration (refused, timed out, superseded) the value falls back to 'SELECT_PLAYER' and the cleanup runs then.
+watch(() => {
+  const g = gameStore.game.value;
+  if (!g || !gameStore.isPlaying.value) return '';
+  const st = deriveClientState(g, o66Ctx());
+  return st === 'SELECT_PLAYER' && gameStore.samePlayerSwitchPlayerId() ? 'SWITCHING' : st;
+},
   (st) => {
     if (st === 'SELECT_PLAYER' || st === '') { o66PendingPass.value = null; o66SubmittedPassDestination.value = null; o66PendingPunt.value = null; o66PendingHandOff.value = null; o66PendingFoul.value = null; o66PendingGaze.value = null; o66ThrownMate.value = null; o66PendingBlitzTarget.value = null; o66PendingLeftClickBlitzPlan.value = null; o66AggroStage.value = null; o66PendingBlockKind.value = null; o66PendingBlitzBlockKind.value = null; o66ExplicitBlockChoice.value = null; passTemplateForced.value = false; /* T-9 (#338): no menu-flavor mark survives the activation; #250: the forced pass template clears too */ endActConfirm.value = null; /* #12/#231: dismiss a stale end-activation confirm when the activation ends */ }
     // Auto-arm the range template for owned PASS/BOMB states; Bomb uses the same template and its own sender.
@@ -9294,11 +9323,19 @@ watch(() => { const g = gameStore.game.value; return g && gameStore.isPlaying.va
       if (actingId && gameStore.iControl(actingId)) o66ArmPassTemplate(actingId);
     }
   });
+// Neon r1 #1 (bug #4788): a same-player switch that ended without its declaration (refused, timed out, superseded)
+// leaves nothing staged for it: the Block / Blitz confirm state belonged to the declaration that never went out.
+watch(() => gameStore.samePlayerSwitchAbandoned(), () => {
+  o66AggroStage.value = null; o66PendingBlockKind.value = null; o66PendingBlitzBlockKind.value = null; o66ExplicitBlockChoice.value = null;
+  o66PendingBlitzTarget.value = null;
+  retireStoredBlitzRoute(); // Neon r2 #6: the stored quick-click route has one retirement (ref, preview and drawn path)
+});
 // g1950364 (mudarra93, Frenzy blitz): the activation's block is on the wire (hasBlocked) - any Block/Blitz confirm
 // stage armed before it is spent. Without this it outlived the block (and a Frenzy second block) into the
 // blitzMove rail: "Confirm Block" on the bar, Space sending a second clientBlock, and no Confirm Blitz for a dodge.
 watch(() => actingHasBlocked(gameStore.game.value), (blocked) => {
-  if (blocked) { o66AggroStage.value = null; o66PendingBlock.value = null; }
+  // Neon 12-19: a special block picked for this block goes with it.
+  if (blocked) { o66AggroStage.value = null; o66PendingBlock.value = null; o66PendingBlitzBlockKind.value = null; o66PendingBlockKind.value = null; o66ExplicitBlockChoice.value = null; }
 });
 // UAT 1.0.208 (JLeav, owner option A): until a block/blitz target is clicked the renderer draws the server's dice
 // decorations for my declared Block/Blitz as dots; a click hands over to the existing post-click presentation.
@@ -11273,9 +11310,8 @@ function assembleActingPlayerRows(target: ContextTarget, x: number, y: number): 
     const actingId = String((g.actingPlayer as { playerId?: string | null } | undefined)?.playerId ?? '');
     // Declared Blitz: flavor pick (Stab/Chainsaw/…) only arms the flagged CLIENT_BLOCK terminal; never a redeclare.
     if (target.playerId === actingId && deriveClientState(g, o66Ctx()) === 'BLITZ') {
-      const kinds: BlockKind[] = blockAlternativeOffers(g, actingId).map((offer) => offer.kind);
-      if (chompAvailable(g, actingId)) kinds.push('chomp');
-      for (const kind of [...new Set(kinds)].reverse()) {
+      // Owner 12-18: none once the Blitz's block is done (blitzBlockFlavorKinds).
+      for (const kind of blitzBlockFlavorKinds(g, actingId).reverse()) {
         items.unshift({
           ffb: ffbClientAction({ action: 'block', kind: 'declare', blockKind: kind }),
           label: `${o66PendingBlitzBlockKind.value === kind ? '✓ ' : ''}${BLOCK_KIND_LABEL[kind]}`,
@@ -11339,7 +11375,10 @@ function openO66Menu(target: ContextTarget, x: number, y: number) {
     const attackState = deriveClientState(g, o66Ctx());
     const targetIsAdjacentEnemy = !!target.playerId && !!actingNow && !gameStore.iControl(target.playerId)
       && adjacentStandingEnemyIds(g, actingNow).includes(target.playerId);
-    if ((attackState === 'BLOCK' || attackState === 'BLITZ') && targetIsAdjacentEnemy) {
+    // Owner 12-18: once the Blitz's block is done there is no attack menu on an opponent (upstream BlitzLogicModule
+    // opens the block extension only while !actingPlayer.hasBlocked()); the click falls through as for any opponent.
+    // Owner 12-19: nor on an opponent the Blitz did not declare (blitzBlockTargetAllowed).
+    if ((attackState === 'BLOCK' || (attackState === 'BLITZ' && blitzBlockTargetAllowed(g, target.playerId ?? ''))) && !actingHasBlocked(g) && targetIsAdjacentEnemy) {
       // P0 g1963245: upstream sends no Blitz block here. No square left: no attack rows, one disabled row says why. The
       // rush prompt (BlitzLogicModule.java:50-51): the acting player's menu opens instead, as on a target click.
       const blitzVerdict = attackState === 'BLITZ' ? blitzBlockMoveVerdict(g, actingNow) : 'notBlitz';
@@ -12380,6 +12419,14 @@ function confirmAggroStage(): boolean {
     // Owner 09-29 (S33): the click that confirmed the quick blitz selected the opposing target in the renderer; like
     // the `block` intent, hand the selection back so the target's reach never shows once the activation ends.
     swallowBlockTargetSelection(st.target);
+    // Neon 12-19: a stage his declared Blitz may not act on (its block is done, or this is not its target) is retired
+    // here. It never reaches the walk plan, the block commit or the fresh quick-click Blitz below.
+    if (deriveClientState(g, o66Ctx()) === 'BLITZ' && actingId && blitzBlockRefused(g, actingId, st.target)) {
+      o66AggroStage.value = null;
+      o66PendingBlitzBlockKind.value = null;
+      o66ExplicitBlockChoice.value = null;
+      return true;
+    }
     // Sol r1 (P2): a readiness stage whose activation is gone (a replacement snapshot) confirms nothing; it is retired.
     const armedReady = rootedBlitzReadyArmed.value;
     if (armedReady && armedReady.targetId === st.target && !rootedBlitzReadyLive()) {
@@ -12406,7 +12453,7 @@ function confirmAggroStage(): boolean {
     }
     // Once Blitz is authoritative and the target is adjacent, this is the second-click terminal. The menu-selected
     // flavor rides the existing CLIENT_BLOCK flags; no second Blitz declare or target-selection command is sent.
-    if (deriveClientState(g, o66Ctx()) === 'BLITZ' && actingId
+    if (deriveClientState(g, o66Ctx()) === 'BLITZ' && actingId && blitzBlockTargetAllowed(g, st.target)
         && adjacentStandingEnemyIds(g, actingId).includes(st.target)) {
       // P0 g1963245: upstream sends no Blitz block here - no chooser, no send. No square left (BlockLogicExtension.java:189):
       // say why. The rush prompt (BlitzLogicModule.java:50-51): the acting player's menu opens, the staged attack stays.
@@ -13171,6 +13218,10 @@ const touchCommitSenders: TouchCommitSenders = {
   blitzWalkThenBlock: (route, targetId) => {
     const actingId = currentActingId();
     if (!actingId || gameStore.isPlanActive()) return;
+    if (blitzBlockRefused(gameStore.game.value, actingId, targetId)) { // Neon 12-19: not the Blitz's target, or its block is done
+      o66AggroStage.value = null; o66PendingBlitzBlockKind.value = null; o66ExplicitBlockChoice.value = null; // r2: the stage is retired, as confirmAggroStage does
+      return;
+    }
     if (chompSpentOn(actingId, targetId)) return; // it said why; "not sent, try again" would hide that
     const blockKind = o66PendingBlitzBlockKind.value;
     if (!gameStore.startPlan({ playerId: actingId, actKind: 'blitz', route, targetPlayerId: targetId, blockKind: blockKind ?? null })) return false; // refused: the drawn walk stays
@@ -17682,6 +17733,9 @@ function endTurn() {
   // is wrong, with arrows on the offending players. Only the confirmation submits (setupSubmit: the validity guard +
   // the coordinate map a Solid Defence re-setup needs).
   if (setupPhase.value) { openSetupConfirm(); return; }
+  // Bug report 12-22 (Doomfox g1976570): End Turn (button, key, pad) ends Quick Snap through the same guard as the
+  // panel's End Quick Snap button: no click right after the panel opens, a second click when nobody has moved.
+  if (turnMode === 'quickSnap' && quickSnapAllowance.value) { endQuickSnapClick(); return; }
   if (endTurnButtonKind.value === 'confirmSetup' || PLACEMENT_TURN_MODES.has(turnMode)) { gameStore.playerEndTurn(); return; }
   // #8: idle players → raise the confirm modal; only its "End turn" proceeds.
   const idle = unactivatedOwnIds();
@@ -20269,9 +20323,10 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
               -->{{ quickSnapAllowance.available !== null ? $t('hud.availableOpen', { available: quickSnapAllowance.available }) : '' }}
             </span>
             <span v-if="quickSnapAllowance.exhausted" class="pick-count">{{ quickSnapExhaustedText(quickSnapAllowance.exhausted.limitReached) }}</span>
+            <span v-if="quickSnapEndArmedAt !== null" class="pick-count quicksnap-no-moves" role="alert">{{ $t('hud.quickSnapNoMovesConfirm') }}</span>
           </div>
           <template v-if="!touchModeActive" #actions>
-            <button v-if="quickSnapAllowance" class="pick-confirm" @click="gameStore.playerEndTurn()">{{ $t('hud.confirm') }}</button>
+            <button v-if="quickSnapAllowance" class="pick-confirm" data-testid="quick-snap-end" @click.stop="endQuickSnapClick()">{{ $t('hud.endQuickSnap') }}</button>
             <button v-else class="pick-confirm" :aria-disabled="highKickAnswerHeld" :data-held="highKickAnswerHeld"
               :title="highKickAnswerHeld ? $t('hud.highKickWaitingForLanding') : undefined" @click.stop="confirmHighKick()">{{ $t('hud.confirm') }}</button>
           </template>
@@ -24332,6 +24387,8 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
 /* Owner 10-26: the server's playerChoice descriptions, verbatim, under the pick prompt. */
 .pick-server-line { margin-top: 4px; color: var(--ui-muted); font-size: max(var(--ui-min-text-size, 12px), 0.8rem); line-height: 1.3; }
 .pick-server-line b { color: var(--ui-text); font-weight: 600; }
+/* Bug report 12-22: the zero-move warning must not read like the muted "Moved 0 / 6" count above it. */
+.pick-count.quicksnap-no-moves { color: var(--ui-accent); opacity: 1; font-weight: 700; }
 .quicksnap-confirm-stack {
   display: flex;
   flex-direction: column;

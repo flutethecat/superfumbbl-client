@@ -1365,6 +1365,8 @@
   "hud.push": "Odpych.",
   "hud.quickSnap": "Szybkie Zagranie!",
   "hud.quickSnapConfirmation": "Potwierdź Szybkie Zagranie",
+  "hud.endQuickSnap": "Zakończ Szybkie Zagranie",
+  "hud.quickSnapNoMovesConfirm": "Nie ruszono żadnego gracza: kliknij ponownie, aby zakończyć Szybkie Zagranie",
   "hud.refreshTheList": "Odśwież listę",
   "hud.refreshYourGames": "Odśwież swoje gry",
   "hud.rejoinGame": "Dołącz ponownie",

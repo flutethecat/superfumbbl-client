@@ -1365,6 +1365,8 @@
   "hud.push": "Отблъскване",
   "hud.quickSnap": "Бърз старт!",
   "hud.quickSnapConfirmation": "Потвърждение за бърз старт",
+  "hud.endQuickSnap": "Край на бързия старт",
+  "hud.quickSnapNoMovesConfirm": "Няма преместени играчи: щракнете отново, за да приключите бързия старт",
   "hud.refreshTheList": "Обнови списъка",
   "hud.refreshYourGames": "Обнови игрите ти",
   "hud.rejoinGame": "Влез пак в играта",

@@ -1,6 +1,6 @@
 [package]
 name = "fumbbl40k"
-version = "1.0.367"
+version = "1.0.370"
 description = "Super FUMBBL — cross-platform Blood Bowl client"
 edition = "2021"
 

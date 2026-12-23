@@ -133,7 +133,7 @@ import { friendlySpectateError, spectateServerStatusError } from './spectateErro
 import { deriveReaction } from './logic/order66Reactions';
 import { blastinStaleRerollDialog, blastinChooserIsMe, blastinChoosingText, blastinShotWideText, isBlastinSecondBeat, nextBlastinBeatFact, turnSideIsHome, type BlastinBeatFact } from './blastinSecondBeat';
 import { endActionConfirmText, actingTeamBlitzUsed } from './logic/blitzConsumedCopy';
-import { availableActions, actingHasActed, movesRandomly, playerPinned, adjacentDownEnemyIds, handOffCatcherAllowed, isBallCarrier, passTargetAllowed, passAnySquareAvailable, PASS_CLICK_THROWS_AT_ANY_PLAYER_SQUARE, throwMateCanPickUp, blitzBlockMoveAvailable, blitzBlockMoveVerdict, blitzBlockFitsAfterSteps, rushPromptBeforeAttack, BALL_AND_CHAIN_PREVENTED_DECLARES, moveSquareInfo, blockAlternativeOffers, BLOCK_KIND_LABEL, chompAvailableAgainst, canBeBlocked, catchOfTheDayAvailable, goredByTheBullAvailable, hasUnusedSkillNamed, highKickNomineeIds, incorporealAvailable, incorporealIsActive, onTheBallReactionAvailability, serverMoveSquares, sameSquare, normSquare, ttmRangeSquares, kickEmCommitAllowed, kickEmTargetIds, blastinTargetIds, hasWideRailActivationRuleForAction, wideRailActivationOptions, zoatBlitzTargetStageHeld, zoatBlitzTargetAcked, zoatBlitzGazeSendable, adjacentStandingEnemyIds, handOffReceiverIdsFrom, squigActingPlayerRefusal, squigOutboundCommandRefusal, hasSquigRage, squigRefusalText, squigBlockForced, squigChangeActionAvailable, squigRollRequired, squigActivationBlocks, squigAwaitingDeclaration, squigBlitzTargetSelfClickReturns, type SquigRefusal, type WideRailActivationOption } from './logic/availableActions';
+import { availableActions, actingHasActed, declaresAllowed, movesRandomly, playerPinned, adjacentDownEnemyIds, handOffCatcherAllowed, isBallCarrier, passTargetAllowed, passAnySquareAvailable, PASS_CLICK_THROWS_AT_ANY_PLAYER_SQUARE, throwMateCanPickUp, blitzBlockMoveAvailable, blitzBlockMoveVerdict, blitzBlockFitsAfterSteps, rushPromptBeforeAttack, BALL_AND_CHAIN_PREVENTED_DECLARES, moveSquareInfo, blockAlternativeOffers, BLOCK_KIND_LABEL, chompAvailableAgainst, canBeBlocked, catchOfTheDayAvailable, goredByTheBullAvailable, hasUnusedSkillNamed, highKickNomineeIds, incorporealAvailable, incorporealIsActive, onTheBallReactionAvailability, serverMoveSquares, sameSquare, normSquare, ttmRangeSquares, kickEmCommitAllowed, kickEmTargetIds, blastinTargetIds, hasWideRailActivationRuleForAction, wideRailActivationOptions, zoatBlitzTargetStageHeld, zoatBlitzTargetAcked, zoatBlitzGazeSendable, adjacentStandingEnemyIds, handOffReceiverIdsFrom, squigActingPlayerRefusal, squigOutboundCommandRefusal, hasSquigRage, squigRefusalText, squigBlockForced, squigChangeActionAvailable, squigRollRequired, squigActivationBlocks, squigAwaitingDeclaration, squigBlitzTargetSelfClickReturns, type SquigRefusal, type WideRailActivationOption } from './logic/availableActions';
 import { dialogInstanceKey } from './logic/dialogDispatch';
 import { RE_ROLL_FOR_TARGETS_PROPERTIES, buildOpponentBlockSelectionCommand, buildReRollForTargetsCommand, opponentBlockSelectionRows, opponentBlockSelectionTeamId, reRollForTargetsOptions, reRollForTargetsPropertiesOptions, reRollForTargetsTargets } from './multiBlockTargetDialogs';
 /** reRollForTargets and its current-server form reRollForTargetsProperties share one card, answer and decline. */
@@ -178,7 +178,7 @@ import {
   type ShadowFrameInput,
 } from './rails/shadowRunner';
 // #173: the action-surface lock's wire-boundary consult (Meero SR-95 — one gate at sendCommand, not N view sites).
-import { actionAllowed, canFreeSelectPass, passTargetInTemplate, canSwitchMoveActingPlayer, friendlyActivationSwitchDisposition, throwTeamMateTerminalReason, blitzBlockChoiceStale, blitzPlanGate, blitzTargetOutcome, actingHasBlocked, type ActionClass, type FriendlyActivationSwitchDisposition, type ThrowTeamMateTerminalReason } from './logic/order66Interaction';
+import { actionAllowed, canFreeSelectPass, passTargetInTemplate, canSwitchMoveActingPlayer, friendlyActivationSwitchDisposition, throwTeamMateTerminalReason, blitzBlockChoiceStale, blitzBlockRefused, blitzPlanGate, blitzTargetOutcome, actingHasBlocked, type ActionClass, type FriendlyActivationSwitchDisposition, type ThrowTeamMateTerminalReason } from './logic/order66Interaction';
 import {
   KickElectionController,
   projectAuthoritativeKick,
@@ -1075,6 +1075,11 @@ const legacyState = reactive({
   activePlayerId: null as string | null,
   /** Owner 07-04: ids that ALREADY acted this turn (renderer greys the ring); cleared per turn boundary. */
   actedPlayers: [] as string[],
+  /** Neon r1 #1 (bug #4788): a same-player change of declared action is waiting for the server's clear and its new
+   *  declaration's echo; the view keeps the coach's staged Block / Blitz state across the transient no-actor model. */
+  samePlayerSwitch: null as { playerId: string; action: string } | null,
+  /** Bumped when a same-player switch ends without its declaration answered (the view retires its staged state). */
+  samePlayerSwitchAbandoned: 0,
   /**
    * Owner 08-18 ("the active layer ROCKS BACK AND FORTH between the two of them"): the SETTLED playing side.
    * `game.homePlaying` is NOT stable across the server's turn flip — it oscillates inside the `betweenTurns`
@@ -15841,6 +15846,9 @@ function forceSnapshotTick() {
 const playbackResetRev = ref(0);
 function resetPlayback() {
   playbackResetRev.value += 1;
+  priorActivationEndSeq += 1; // Neon r1 #7: no declaration queued behind a cancel survives a reset / reconnect
+  endSamePlayerSwitch('reset');
+  srvActorProgressed = false; srvActorBloodlust = false; srvActorStandingUp = false;
   movementAwaitingEcho = null; // review fix (1a98974d8 P1): a sent square's echo latch never crosses a reset
   arrayCutShort = null; // move batching: a reconnect snapshot is authoritative; the cut / unknown-outcome guard ends
   // Owner 10-13 (Astra): the block reroll re-tumble state never crosses a reset (disconnect, reconnect, a fresh game or
@@ -16434,6 +16442,8 @@ let declarationAwaitingEchoAction: string | null = null;
  *  JLeav g1953483 had back-to-back cancel pairs: two at turn start with no activation at all, and one after the
  *  server had already echoed the activation's end. */
 let cancelInFlight = false;
+/** Neon r1 #3: the in-flight cancel left while the server had no actor and our declaration was unanswered. */
+let cancelTargetedUnansweredDeclaration = false;
 /** The server said there is no activation (null echo, team-turn boundary, snapshot without an actor) and nothing was
  *  declared since: a presentation-paced model still showing the old actor is not an activation to cancel. */
 let serverClearedActor = false;
@@ -16965,6 +16975,31 @@ function reconcileBigGuyActivateIntent(sawNonNullPlayerId: boolean) {
 let liveMovementOccurrence: ObservedMovementOccurrence | null = null;
 let liveMovementSequence = 0;
 
+/** Neon r1 #2 (bug #4788): progress / Bloodlust of the server's acting player read at RECEIVE time (the applied model can
+ *  trail it). Reset when the acting player changes; a snapshot re-seeds them from its own acting player. */
+let srvActorProgressed = false;
+let srvActorBloodlust = false;
+/** Neon r2 #2: the receive-time actingPlayer.standingUp (actingPlayerSetStandingUp), for actorProgressChange. */
+let srvActorStandingUp = false;
+function actorProgressChange(ch: { modelChangeId?: string; modelChangeValue?: unknown }): boolean {
+  switch (ch.modelChangeId) {
+    case 'actingPlayerSetHasMoved': case 'actingPlayerSetHasFouled': case 'actingPlayerSetHasBlocked':
+    case 'actingPlayerSetHasPassed': case 'actingPlayerSetHasFed': case 'actingPlayerSetHasJumped':
+    case 'actingPlayerSetForgone': case 'actingPlayerSetHasTriggeredEffect':
+      return !!ch.modelChangeValue;
+    case 'actingPlayerMarkSkillUsed': return true;
+    case 'actingPlayerSetCurrentMove': {
+      // Neon r2 #2: a prone player's Move / Blitz / Pass / Foul / Hand-off declaration stands it up with
+      // currentMove = min(3, MA) (bb2025 StepInitSelecting:571-575). Exactly 3 while standing up is
+      // ActingPlayer.hasOnlyStandingUpMove (the upstream clean-undo boundary, StepInitSelecting:200-212 refunds it; the
+      // menu's declaresAllowed agrees), so it is not progress. Below 3 (MA 1-2) upstream's own boundary does not hold
+      // and the menu offers nothing: that stays progress.
+      const move = Number(ch.modelChangeValue ?? 0);
+      return move > 0 && !(srvActorStandingUp && move === 3);
+    }
+    default: return false; // standing up alone is not progress (a prone declaration sets it; the menu gate agrees)
+  }
+}
 function trackActingPlayer(cmd: Record<string, unknown>) {
   bigGuyRollEndLatch = null; // Spec S15B: the first inbound server command after the roll-and-end send releases the latch
   const arr = (cmd.modelChangeList as { modelChangeArray?: { modelChangeId?: string; modelChangeValue?: unknown }[] } | undefined)?.modelChangeArray;
@@ -16974,6 +17009,23 @@ function trackActingPlayer(cmd: Record<string, unknown>) {
   let explicitPlayerAction = false;
   let explicitPlayerActionNonNull = false;
   let terminalBoundary = false;
+  // Neon r1/r2 #2: the receive-time actor facts. A new actor resets them first, whatever the order of the frame's
+  // changes; then the frame's standing-up state, then its progress (a stand-up's currentMove reads the frame's final
+  // standingUp).
+  {
+    let actor = srvActingId;
+    for (const ch of arr) {
+      if (ch.modelChangeId !== 'actingPlayerSetPlayerId') continue;
+      const next = (ch.modelChangeValue as string | null) ?? null;
+      if (next !== actor) { srvActorProgressed = false; srvActorBloodlust = false; srvActorStandingUp = false; }
+      actor = next;
+    }
+    for (const ch of arr) if (ch.modelChangeId === 'actingPlayerSetStandingUp') srvActorStandingUp = !!ch.modelChangeValue;
+    for (const ch of arr) {
+      if (actorProgressChange(ch)) srvActorProgressed = true;
+      if (ch.modelChangeId === 'actingPlayerSetSufferingBloodLust') srvActorBloodlust = !!ch.modelChangeValue;
+    }
+  }
   for (const ch of arr) {
     if (ch.modelChangeId === 'gameSetTurnMode') srvTurnMode = ch.modelChangeValue == null ? null : String(ch.modelChangeValue); // owner 10-16: receive-time turn mode
     if (ch.modelChangeId === 'actingPlayerSetPlayerId') {
@@ -17053,7 +17105,10 @@ function trackActingPlayer(cmd: Record<string, unknown>) {
   if (!explicitPlayerId) {
     const now = Date.now();
     if (declarationAwaitingEcho && now - declarationSentAt >= LATCH_FRAME_GRACE_MS) releaseStaleLatches('a later server frame');
-    if (cancelInFlight && (srvActingId == null || now - cancelSentAt >= LATCH_FRAME_GRACE_MS)) releaseStaleLatches('a later server frame');
+    // Neon r1 #3: a cancel aimed at a declaration the server had not answered yet (no actor when it left) waits for the
+    // grace like any other: an unrelated frame may still precede that echo and the clear.
+    if (cancelInFlight && ((srvActingId == null && !cancelTargetedUnansweredDeclaration)
+        || now - cancelSentAt >= LATCH_FRAME_GRACE_MS)) releaseStaleLatches('a later server frame');
   }
   restoreLateDeclarationEcho(explicitPlayerId, explicitPlayerAction, terminalBoundary); // Sol r2 P1: before reconciling
   // A foreign activation can legitimately CLEAR before whenPriorActivationEnded sends and arms the requested
@@ -17075,7 +17130,11 @@ function seedActingPlayer(g: GameJson | null | undefined) {
   srvActingAction = ap?.playerAction ?? null;
   srvTurnMode = typeof g?.turnMode === 'string' ? g.turnMode : null; // owner 10-16: a snapshot seeds the turn-mode mirror too
   declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; noteDeclarationLatchChange(); // a snapshot is the server's whole answer (owner 10-15)
-  declarationIntent = null; // Sol r5: a snapshot answers any requested declaration too
+  declarationIntent = null; endSamePlayerSwitch('a snapshot'); // Sol r5: a snapshot answers any requested declaration too
+  priorActivationEndSeq += 1; // Neon r1 #7: a snapshot / reconnect abandons any declaration still queued behind a cancel
+  srvActorProgressed = g && srvActingId ? actingHasActed(g, srvActingId) : false; // Neon r1 #2: re-seed the receive-time facts
+  srvActorBloodlust = (g?.actingPlayer as { sufferingBloodlust?: boolean } | undefined)?.sufferingBloodlust === true;
+  srvActorStandingUp = (g?.actingPlayer as { standingUp?: boolean } | undefined)?.standingUp === true;
   setCancelInFlight(false); serverClearedActor = !srvActingId; // P0 #2
   if (!srvActingId) wakeActorClearWaiters();
   bigGuyActivateIntent = null; bigGuyRollEndLatch = null; // never rebuilt from a snapshot (first action / reconnect)
@@ -17150,21 +17209,32 @@ function watchActivationTook(playerId: string, label: string) {
 }
 // End the prior moving activation before a plain block; StepInitMoving accepts CLIENT_BLOCK only for Blitz.
 let priorActivationEndSeq = 0;
-function whenPriorActivationEnded(attackerId: string, cb: () => void, maxWaitMs = 2500) {
+function whenPriorActivationEnded(attackerId: string, cb: () => void, maxWaitMs = 2500,
+    opts: { samePlayerSwitch?: boolean; onGiveUp?: () => void } = {}): 'now' | 'waiting' | 'refused' {
   // The activation to end: the server's actor, else a declaration of ours still in flight (Astra r2 F1).
   const prior = srvActingId ?? (declarationAwaitingEcho ? declarationAwaitingEchoFor : null);
+  // Bug #4788: a change of declared action on the SAME untouched player (samePlayerActionSwitch) ends that activation
+  // first, exactly like a switch to another player. Every other same-player call is a continuation and goes now.
+  const endSamePlayer = opts.samePlayerSwitch === true && prior === attackerId;
   // Clean state (no live activation, no cancel awaiting its answer) or re-declaring on the SAME player → go now.
-  if ((!prior || prior === attackerId) && !cancelInFlight) { priorActivationEndSeq += 1; cb(); return; }
+  if ((!prior || (prior === attackerId && !endSamePlayer)) && !cancelInFlight) { priorActivationEndSeq += 1; cb(); return 'now'; }
   // Owner 10-15 P0 #3 / Astra r2 F3: ONE pending switch. A newer request supersedes an older one still waiting, so a
   // repeated pick never declares twice after the one cancel.
   const seq = ++priorActivationEndSeq;
   endConfirmRequest = null; // this acting-null is not the coach's confirmed End: a Yes given for an earlier one is never spent on it
   // Owner 10-15 P0 #2 / #3: upstream's switch is declare A -> cancel -> declare B. ONE cancel: when one is already in
   // flight this waits for the server's answer instead of sending a second.
-  if (prior && prior !== attackerId && cancelPermitted()) sendCommand({ netCommandId: NetCommandId.CLIENT_ACTING_PLAYER, playerId: null, playerAction: null, leaping: isJumping() });
+  const cancelSent = prior && (prior !== attackerId || endSamePlayer) && cancelPermitted()
+    ? sendCommand({ netCommandId: NetCommandId.CLIENT_ACTING_PLAYER, playerId: null, playerAction: null, leaping: isJumping() })
+    : false;
+  // Neon r1 #5: a same-player switch whose cancel did not go out (and none is in flight) has nothing to wait for: it is
+  // refused at once, never polled.
+  if (endSamePlayer && !cancelSent && !cancelInFlight) { priorActivationEndSeq += 1; return 'refused'; }
   const start = Date.now();
+  const gameId = currentGameId(); // Neon r1 #7: a wait never crosses into another game (resetPlayback / seed bump the seq too)
   const tick = () => {
     if (seq !== priorActivationEndSeq) return; // superseded
+    if (currentGameId() !== gameId) { opts.onGiveUp?.(); return; }
     // Astra r2 F2: declare only once the server has CLEARED the actor (no cancel or declaration still unanswered).
     if (srvActingId == null && !declarationAwaitingEcho && !cancelInFlight) { cb(); return; }
     // P0 #3: the bounded fallback REFUSES (never declares over a live activation).
@@ -17172,11 +17242,70 @@ function whenPriorActivationEnded(attackerId: string, cb: () => void, maxWaitMs 
       const text = $t('store.tick.notDeclaredThePrevious');
       log('system', `⚠ ${text}`);
       state.actionNotice = { text, seq: (state.actionNotice?.seq ?? 0) + 1 };
+      opts.onGiveUp?.();
       return;
     }
     scheduleGameTimeout(tick, 20);
   };
   tick();
+  return 'waiting';
+}
+/** Bug #4788: the declared actions a coach may switch AWAY from on the same untouched player (the acting-player menu's
+ *  pristineActivationTypeTransitions rows: Move and Block, a Chainsaw attack counting as Block). A declared Blitz never
+ *  offers a switch (owner 11-30), and every other declared action only ever continues itself. */
+const SAME_PLAYER_SWITCH_FROM: ReadonlySet<string> = new Set(['move', 'block', 'chainsaw']);
+/** Bug #4788: in-action continuation forms. Upstream sends these on the same acting player from inside the action's
+ *  own module (MoveLogicModule: HAND_OVER, PASS, THROW_TEAM_MATE, KICK_TEAM_MATE, GAZE; PassLogicModule: HAIL_MARY_PASS;
+ *  PuntLogicModule: PUNT); the server, too, sets blitz / blitzSelect / gazeSelect / foul itself. Never a switch. */
+const SAME_PLAYER_CONTINUATION_TARGETS: ReadonlySet<string> = new Set([
+  'pass', 'hailMaryPass', 'handOver', 'throwTeamMate', 'kickTeamMate', 'gaze', 'gazeSelect', 'foul', 'blitz', 'blitzSelect',
+  'punt', 'hailMaryBomb', 'squigRage',
+]);
+/** Bug #4788 (owner option A): true when this declaration CHANGES the declared top-level action of the player the server
+ *  already has acting (or that our in-flight declaration names), and that activation is untouched. Upstream's client
+ *  never sends that as one CLIENT_ACTING_PLAYER: the coach deselects (acting player null) and declares again. A bare
+ *  same-player re-declare is a silent rename on the server (UtilServerGame.changeActingPlayer reports the action only
+ *  for a changed player or an undeclared prior action; UtilActingPlayer clears the block dice only when the player
+ *  changes). The caller then sends cancel -> waits for the clear -> declares (whenPriorActivationEnded).
+ *  NOT a switch (sent as before, no cancel): the same action again (a wide-rail re-arm, a jump toggle); a Bloodlust
+ *  Move (upstream BlockLogicModule / FoulLogicModule send it on the same player); Squig Rage (Change action, the forced
+ *  Block, a declaration after the roll); continuation forms (SAME_PLAYER_CONTINUATION_TARGETS); any action that is not
+ *  Move / Block / Chainsaw now; and a player who has acted in any way (a deselect would END that activation, not hand it
+ *  back: UtilActingPlayer.changeActingPlayer deactivates a player whose hasActed() is true). */
+function samePlayerActionSwitch(g: GameJson, playerId: string, playerAction: string): 'none' | 'switch' | 'refuse' {
+  if (SAME_PLAYER_CONTINUATION_TARGETS.has(playerAction) || !playerActionDescriptor(playerAction)) return 'none';
+  // Neon r1 #4: while our own switch for this player still waits for the server's clear, a new pick (the original
+  // action included: Block -> Move -> Block) re-targets that switch; it never queues a bare declaration behind it.
+  const pending = samePlayerSwitchPending;
+  if (pending && pending.playerId === playerId && !pending.declared && cancelInFlight) return 'switch';
+  // Neon r1 #3: our first declaration is not answered yet (no actor on the server). A cancel aimed at it could be
+  // released by an unrelated frame before the echo and the clear arrive; refuse instead of racing it.
+  const inFlight = srvActingId == null && declarationAwaitingEcho && declarationAwaitingEchoFor === playerId;
+  if (srvActingId !== playerId && !inFlight) return 'none';
+  const current = inFlight ? String(declarationAwaitingEchoAction ?? '') : String(srvActingAction ?? '');
+  if (!current || current === playerAction || !SAME_PLAYER_SWITCH_FROM.has(current)) return 'none';
+  const acting = g.actingPlayer as { playerId?: string | null; sufferingBloodlust?: boolean } | undefined;
+  if (acting?.sufferingBloodlust === true || srvActorBloodlust) return 'none';
+  if (squigBlockForced(g) || squigAwaitingDeclaration(g)) return 'none';
+  // The menu's own untouched gate (declaresAllowed) plus forgone, and the same facts read at RECEIVE time (Neon r1 #2:
+  // the applied model can lag): a player who has acted is never deselected (that would END the activation).
+  if (srvActorProgressed) return 'none';
+  if (String(acting?.playerId ?? '') === playerId && (!declaresAllowed(g) || actingHasActed(g, playerId))) return 'none';
+  if (inFlight) return 'refuse';
+  // Neon r1 #2: anything of ours for this activation still unanswered (a step, a block, a skill use) may already have
+  // used the activation: refuse rather than risk ending it. Neon r2 #1: every entry here releases on its own within a
+  // bounded time (latches fail open), so a command the server silently ignores costs the coach seconds, never the switch:
+  //  - blockSendPendingNow(): any gameplay send without an applied frame since, for BLOCK_SEND_PENDING_MS (3 s);
+  //  - a sent movement for this player not echoed yet, for MOVEMENT_LATCH_FAILOPEN_MS (8 s) from its send;
+  //  - the block watch (its own 1.5 s timer);
+  //  - this player's plan past its declaration (the plan's abort watchdog and its movement latch retire it).
+  // Frames received but not applied are covered by the receive-time facts above (srvActorProgressed / Bloodlust), so
+  // the playback queue is not a reason to refuse.
+  const movement = unechoedMovement(playerId);
+  if (blockSendPendingNow() || (movement && Date.now() - movement.sentAt < MOVEMENT_LATCH_FAILOPEN_MS)
+      || blockWatchOccurrence?.attackerId === playerId
+      || (plannerPlan?.playerId === playerId && plannerPlan.phase !== 'declaring')) return 'refuse';
+  return 'switch';
 }
 
 /** Astra r7 F2: continuations waiting for the server to clear the acting player. Woken by the clear itself (the null
@@ -17639,6 +17768,7 @@ function blitzBlockRefusedNoMove(attackerId: string): boolean {
 function holdBlitzBlockChoice(blitzerId: string, targetId: string, requestEveryAlternative = false): boolean {
   const g = game.value;
   if (!g || state.blitzBlockChoice) return false;
+  if (blitzBlockRefused(g, blitzerId, targetId)) return false; // Neon 12-19: no chooser for a block that may not go
   // Review r4 1a: no attack chooser while the blitzer's array is outstanding (the coach clicks again once it resolves,
   // as a planned block waits for it).
   if (plannerArrayBarsTerminal(blitzerId)) { log('system', 'play: the planned run is still being walked - choose the attack once it ends'); return false; }
@@ -17703,7 +17833,11 @@ function blockChoiceOnModelApplied(c: NonNullable<typeof state.blitzBlockChoice>
     const attackerActing = actingPlayerId === c.blitzerId;
     if (attackerActing && currentAction === c.awaitingAction) {
       c.awaitingAction = undefined; c.priorAction = undefined; c.ackDeadline = undefined; c.ackToken = undefined;
-    } else if (attackerActing ? currentAction === c.priorAction : (c.priorAction === null && actingPlayerId == null)) {
+    } else if (attackerActing
+      ? currentAction === c.priorAction
+      // Bug #4788: during our same-player switch the server clears the actor before the Block is declared; that
+      // transient no-actor model is still the prior state for a card armed in that window.
+      : ((c.priorAction === null || samePlayerSwitchPendingFor(c.blitzerId, c.awaitingAction, g)) && actingPlayerId == null)) {
       actingPlayerId = c.blitzerId; currentAction = c.armedAction ?? null; // still the prior state: judge the rest only
     }
   }
@@ -17725,12 +17859,99 @@ function blockChoiceOnModelApplied(c: NonNullable<typeof state.blitzBlockChoice>
 /** Owner 11-03 (Sol r5): the last declaration we sent (player, action, wall-clock time, turn), set where the
  *  CLIENT_ACTING_PLAYER goes out and never cleared by the send latch's watchdog. */
 let declarationIntent: { playerId: string; action: string; at: number; turnKey: string } | null = null;
+/** Bug #4788: a same-player change of declared action (samePlayerActionSwitch) waiting for the server's clear and the new
+ *  declaration's echo. A standalone Block card armed in that window treats the transient no-actor model as the prior
+ *  state, not as a lost activation. Latches fail open: released when the applied model shows the player acting under
+ *  another action (consumeDeclarationIntent) or by a snapshot, and ignored once older than BLOCK_CHOICE_ACK_MS (the
+ *  card's own deadline) or in another turn. It never gates a send. */
+type SamePlayerSwitch = {
+  playerId: string; action: string; from: string; at: number; turnKey: string;
+  /** The new declaration has been handed to declareAction after the server's clear. */
+  declared: boolean;
+  /** The applied model has shown no actor since the switch started (the clear reached the screen). */
+  sawClear: boolean;
+  timer: ReturnType<typeof setTimeout> | null;
+  /** Neon r2 #3: how it ended (a walk waiting on it reads this; superseded counts as ended). */
+  outcome: 'pending' | 'answered' | 'ended';
+};
+let samePlayerSwitchPending: SamePlayerSwitch | null = null;
+/** Neon r2 #3: playerMove's walk behind a same-player switch; bumped by each such walk confirm and when it walks. */
+let playerMoveSwitchSeq = 0;
+function samePlayerSwitchPendingFor(playerId: string, action: string | undefined, g: GameJson): boolean {
+  const s = samePlayerSwitchPending;
+  return !!s && s.playerId === playerId && s.action === action && s.turnKey === currentTurnKey(g)
+    && Date.now() - s.at < BLOCK_CHOICE_ACK_MS;
+}
+/** Neon r1 #1/#4/#5: start (or re-target) the one same-player switch. state.samePlayerSwitch is its reactive mirror: the
+ *  view keeps the coach's staged Block / Blitz state across the transient no-actor model while it is set. */
+function beginSamePlayerSwitch(playerId: string, action: string, from: string, g: GameJson): void {
+  const prior = samePlayerSwitchPending;
+  if (prior?.timer) cancelGameTimeout(prior.timer);
+  if (prior) prior.outcome = 'ended'; // superseded by this one
+  const at = Date.now();
+  const turnKey = currentTurnKey(g);
+  const next: SamePlayerSwitch = {
+    playerId, action, from: prior?.playerId === playerId ? prior.from : from, at, turnKey,
+    declared: false, sawClear: prior?.playerId === playerId ? prior.sawClear : false, timer: null, outcome: 'pending',
+  };
+  // Latches fail open: the switch is over by the card's own deadline whatever happens.
+  next.timer = scheduleGameTimeout(() => { if (samePlayerSwitchPending === next) endSamePlayerSwitch('not answered in time', false, true); }, BLOCK_CHOICE_ACK_MS);
+  samePlayerSwitchPending = next;
+  // The cancel just sent answered the old declaration intent; the coach's request is this one (a Block card armed
+  // before the server answers waits for it: expectedAttackAction / blockChoiceOnModelApplied).
+  declarationIntent = { playerId, action, at, turnKey };
+  state.samePlayerSwitch = { playerId, action };
+}
+/** A switch that failed (refused, gave up, nothing sent): the view retires its staged Block / Blitz state
+ *  (samePlayerSwitchAbandoned), and a plan that was waiting on the switch's declaration retires now instead of sitting
+ *  in 'declaring' until its 8 s abort watchdog (Neon r2 #5). */
+function noteSamePlayerSwitchFailed(playerId: string): void {
+  state.samePlayerSwitchAbandoned += 1;
+  if (plannerPlan?.playerId === playerId && plannerPlan.phase === 'declaring') {
+    plannerRetireQuietly('the switch to another action was not made');
+  }
+  // Neon r3: a Gaze declared through the switch that was never made is no longer being declared.
+  if (state.gazeIntent?.actingPlayerId === playerId && state.gazeIntent.phase === 'declaring') state.gazeIntent = null;
+}
+/** Neon r1 #5: the switch ended without its declaration being answered (refused, timed out, abandoned, superseded, a
+ *  reset) or was answered (`answered`). An unanswered end turns the declaration intent it set into an EXPIRED one
+ *  (expectedAttackAction: nothing may be armed or sent on it), so no Block card waits for a declaration that never went
+ *  out and no plain Block leaves for the old action; the coach's next declaration replaces it. The view retires its
+ *  staged Block / Blitz state on state.samePlayerSwitchAbandoned. */
+function endSamePlayerSwitch(reason: string, answered = false, failed = false): void {
+  const s = samePlayerSwitchPending;
+  if (!s) return;
+  if (s.timer) cancelGameTimeout(s.timer);
+  samePlayerSwitchPending = null;
+  state.samePlayerSwitch = null;
+  s.outcome = answered ? 'answered' : 'ended';
+  if (answered) return;
+  if (declarationIntent?.playerId === s.playerId && declarationIntent.action === s.action) {
+    declarationIntent = { ...declarationIntent, at: Date.now() - BLOCK_CHOICE_ACK_MS - 1 };
+  }
+  // Only a failure retires the view's staged state; a supersession or End already owns it (a new declaration's staging
+  // is set before declareAction runs and must survive).
+  if (failed) noteSamePlayerSwitchFailed(s.playerId);
+  log('system', `play: switch to ${s.action} ended (${reason})`);
+}
 /** Sol r5: the requested declaration is answered once the APPLIED model shows it (not at receive time: a received
  *  but still queued echo must keep the request alive for a confirm in between); a later action change then never
  *  revives it. */
 function consumeDeclarationIntent(): void {
   const intent = declarationIntent;
   const acting = game.value?.actingPlayer as { playerId?: string | null; playerAction?: string | null } | undefined;
+  // Bug #4788: the switch is answered once the applied model shows its player acting under anything but the action
+  // being switched away from (normally the requested one, after the clear).
+  const pendingSwitch = samePlayerSwitchPending;
+  const appliedActor = String(acting?.playerId ?? '');
+  if (pendingSwitch) {
+    if (!appliedActor) pendingSwitch.sawClear = true;
+    else if (appliedActor !== pendingSwitch.playerId) endSamePlayerSwitch('another player is acting');
+    else if (pendingSwitch.declared && (pendingSwitch.sawClear
+        || (String(acting?.playerAction ?? '') === pendingSwitch.action && pendingSwitch.action !== pendingSwitch.from))) {
+      endSamePlayerSwitch('answered', true);
+    }
+  }
   if (intent && String(acting?.playerId ?? '') === intent.playerId && String(acting?.playerAction ?? '') === intent.action) declarationIntent = null;
   // Neon r1 (FFB 3.5.0 StepSquigRage): a failed roll with no reroll moves the Squig straight to a forced Block, so
   // 'squigRage' never shows as applied there; any server-set action for the Squig answers the roll request.
@@ -18808,8 +19029,11 @@ function plannerStart(input: {
   log('system', `plan: ${actKind.toUpperCase()} ${playerName(game.value, playerId)} — ${route.length} sq walk${squareResolutions.some((s) => s.size) ? ` (${squareResolutions.filter((s) => s.size).length} roll-sq)` : ''} → act (server-sequenced)`);
   const alreadyDeclared = plannerActingId() === playerId && plannerActingAction() === declare;
   // S42: a foul plan's own (re)declare must not lose the coach's Foul / Chainsaw row: re-bind it to that declare.
+  const startedPlan = plannerPlan;
   if (!alreadyDeclared) gameStore.declareAction(playerId, declare, undefined, carriedFoulChoice === undefined ? {} : { foulChainsaw: carriedFoulChoice });
   else if (carriedFoulChoice !== undefined) armFoulChoice(game.value, playerId, carriedFoulChoice, declare);
+  // Neon r2 #5: a refused same-player switch retired the plan inside declareAction (noteSamePlayerSwitchFailed).
+  if (plannerPlan !== startedPlan) return false;
   if (!alreadyDeclared) sendPipelinedFirstStep();
   plannerAdvance();
   return true;
@@ -19031,6 +19255,10 @@ function plannerFireAct() {
       return;
     }
     if (attackGate === 'refuse') { plannerSet(null); plannerClearAbort(); state.blitzBlockChoice = null; return; }
+    // Neon 12-19 (r2): a block his Blitz may not throw (already blocked, or not its declared target) retires the plan
+    // before anything is sent. Gored's use-skill alone would commit the block on the server, and sendBlock's own
+    // refusal comes after it.
+    if (blitzBlockRefused(game.value, p.playerId, p.targetPlayerId)) { plannerSet(null); plannerClearAbort(); state.blitzBlockChoice = null; return; }
     // Owner 11-03 (option A, replaces the 10-12 stop-at-contact menu and the plan-owned chooser hold): when there is
     // anything to choose (a block alternative against this target, or a server-decorated Gored by the Bull offer), every
     // Blitz plan RETIRES at contact and arms the SAME chooser as a hand-walked Blitz, as a no-plan hold. One lifecycle
@@ -19369,7 +19597,7 @@ export function installProFailureSplashTestHarness(
   const priorSplash = state.rerollSplash;
   const priorSkillUsed = state.skillUsed;
   clearCinematics(true);
-  game.value = structuredClone(fixture); declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = structuredClone(fixture); declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   game.value.half = Math.max(1, Number(game.value.half ?? 0));
   game.value.turnMode = 'regular';
   game.value.dialogParameter = null;
@@ -19502,7 +19730,7 @@ export function installMovePlannerTestHarness(
   lastAppliedCommandNr = -1;
   declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear();
   declarationWatcherAskedGames.clear(); state.switchWatcherCard = null;
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   play.active = true;
   play.coach = String((fixture.teamHome as { coach?: string }).coach ?? 'home-coach');
   interactiveSetup = true;
@@ -19734,7 +19962,7 @@ export function installFoulAppearanceBlockWatchTestHarness(
   const priorNotice = state.actionNotice;
   const logStart = state.log.length;
   clearBlockWatch();
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   play.active = true;
   play.coach = String((fixture.teamHome as { coach?: string }).coach ?? 'home-coach');
   interactiveSetup = true;
@@ -19814,7 +20042,7 @@ export function installBlitzTargetLockTestHarness(
   blockInFlight = false;
   blitzDriving = false;
   blitzAttackerId = null;
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   play.active = seat !== 'spectator';
   play.coach = seat === 'owner'
     ? String((fixture.teamHome as { coach?: string }).coach ?? 'home-coach')
@@ -19822,7 +20050,7 @@ export function installBlitzTargetLockTestHarness(
       ? String((fixture.teamAway as { coach?: string }).coach ?? 'away-coach')
       : 'spectator';
   interactiveSetup = true;
-  srvActingId = String(fixture.actingPlayer?.playerId ?? '') || null; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  srvActingId = String(fixture.actingPlayer?.playerId ?? '') || null; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   srvActingAction = String(fixture.actingPlayer?.playerAction ?? '') || null;
   session = {
     send(command: Record<string, unknown>) {
@@ -19846,7 +20074,7 @@ export function installBlitzTargetLockTestHarness(
       interactiveSetup = priorInteractiveSetup;
       lastAppliedCommandNr = priorCommandNr;
       sentBlitzTargetOccurrence = priorSentOccurrence;
-      srvActingId = priorSrvId; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+      srvActingId = priorSrvId; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
       srvActingAction = priorSrvAction;
       blockInFlight = priorBlockInFlight;
       blitzDriving = priorBlitzDriving;
@@ -19893,7 +20121,7 @@ export function installSquigRageTestHarness(
   const priorChainsawSent = chainsawBlockSent;
   const reset = () => {
     declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false;
-    actorClearWaiters.clear(); declarationIntent = null; blockInFlight = false; chainsawBlockSent = null;
+    actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); blockInFlight = false; chainsawBlockSent = null;
     endConfirmRequest = null; endActivationConfirmedByCoach = false;
   };
   const adopt = (next: GameJson) => {
@@ -19994,7 +20222,7 @@ export function installGazeIntentTestHarness(
   const priorMoveOfferRevision = moveOfferRevision;
   plannerClearAbort();
   plannerSet(null);
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   play.active = true;
   play.coach = String((fixture.teamHome as { coach?: string }).coach ?? 'home-coach');
   settings.uiMode = options.uiMode ?? 'fumbbl40k';
@@ -20163,7 +20391,7 @@ export function installApothecaryTestHarness(
   visibleInjuryOutcomeProjection = createInjuryOutcomeProjection();
   apothecaryAutoReturnSeen.clear(); pastriesSplashSeen.clear(); gettingEvenSplashSeen.clear(); hitAndRunSplashSeen.clear(); clearPastriesRollEvidence();
   playback.catchingUp = false;
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   game.value.turnMode = 'regular';
   play.active = true;
   play.coach = String((fixture.teamHome as { coach?: string }).coach ?? 'home-coach');
@@ -20323,7 +20551,7 @@ export function installSelectSkillTestHarness(
   state.selectSkill = null;
   selectPositionHandledInstanceKey = null;
   state.selectPosition = null;
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   game.value.turnMode = 'regular';
   play.active = true;
   play.coach = String((fixture.teamHome as { coach?: string }).coach ?? 'home-coach');
@@ -20409,7 +20637,7 @@ export function installUseInducementTestHarness(
   useInducementReshownKeys.clear(); useInducementAnsweredContent.clear(); consumedUseInducementDialogs = new WeakSet<object>();
   useInducementStallReshownKeys.clear(); cancelUseInducementStall(); useInducementNoticeDialog = null;
   for (const k of [...followupHandled]) if (k.startsWith('useInducement:')) followupHandled.delete(k);
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   play.active = seat !== 'spectator';
   play.coach = seat === 'spectator' ? 'spectator' : seat === 'away'
     ? String((fixture.teamAway as { coach?: string }).coach ?? 'away-coach')
@@ -20500,7 +20728,7 @@ export function installPrayerPresentationTestHarness(
   state.playerPick = null;
   state.rockThrow = null;
   prayerDialogDrainArms.clear(); prayerChoiceCaughtUp = null; prayerChoiceOverdue = null; coinRevealShown = false;
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   game.value.turnMode = 'regular';
   play.active = seat !== 'spectator';
   play.coach = seat === 'home' || seat === 'classicHome'
@@ -20611,7 +20839,7 @@ export function installWizardTargetConfirmationTestHarness(
   const teamId = fixture.teamHome.teamId;
   fixture.turnMode = 'wizard';
   fixture.dialogParameter = { dialogId: 'wizardSpell', teamId };
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   play.active = seat !== 'spectator';
   play.coach = seat === 'spectator' ? 'spectator' : String(fixture.teamHome.coach ?? 'home-coach');
   lastAppliedCommandNr = commandNr;
@@ -20743,7 +20971,7 @@ export function installSkillUseClearTestHarness(
   state.opponentChoicePending = null; state.opponentChoicePendingPlayerId = null;
   visibleSkillDecisionProjection = createSkillDecisionProjection();
   visibleSkillDialog = null;
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   game.value.turnMode = 'regular';
   play.active = true;
   play.coach = String((fixture.teamHome as { coach?: string }).coach ?? 'home-coach');
@@ -20834,7 +21062,7 @@ export function installWatchOutToastTestHarness(
   const priorCommandNr = lastAppliedCommandNr;
   const priorAnnouncements = new Set(watchOutAnnouncedPlayers);
 
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   game.value.turnMode = 'regular';
   play.active = seat === 'home' || seat === 'away';
   play.coach = seat === 'home'
@@ -20903,7 +21131,7 @@ export function installBlitzTokenReplayTestHarness(fixture: GameJson): {
   clearCinematics(true);
   visibleSkillDecisionProjection = createSkillDecisionProjection(); // frames carrying reports start from a clean skill trail
   state.hmpScatterMarks = null;
-  game.value = structuredClone(fixture); declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = structuredClone(fixture); declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   replay.active = true;
   playback.catchingUp = true;
   let commandNr = 0;
@@ -20961,7 +21189,7 @@ export function installConfirmedMovementDrainTestHarness(
   const priorCommandNr = lastAppliedCommandNr;
 
   resetPresentation();
-  game.value = structuredClone(fixture); declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = structuredClone(fixture); declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   game.value.half = Math.max(1, Number(game.value.half ?? 0));
   game.value.turnMode = 'regular';
   game.value.dialogParameter = null;
@@ -21050,7 +21278,7 @@ export function installTouchdownPacingTestHarness(
   const priorInteractive = interactiveReRolls;
   resetPresentation();
   resetPlayback();
-  game.value = structuredClone(fixture); declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = structuredClone(fixture); declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   if (options.uiMode) settings.uiMode = options.uiMode;
   if (options.interactive !== undefined) interactiveReRolls = options.interactive;
   play.active = mode === 'play';
@@ -21133,7 +21361,7 @@ export function installBlockPartialTestHarness(
   followupHandled.clear();
   state.blockPartial = null;
   state.multiBlockResolution = null;
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   game.value.turnMode = 'regular';
   play.active = true;
   play.coach = String((fixture.teamHome as { coach?: string }).coach ?? 'home-coach');
@@ -21248,7 +21476,7 @@ export function installMultiBlockTargetDialogTestHarness(
   clearAnsweredDialogInstance();
   clearMultiBlockTargetDialogs();
   clearUnknownCall(); unknownDialogInstance = 0;
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   play.active = seat !== 'spectator';
   play.coach = seat === 'home' ? String((fixture.teamHome as { coach?: string }).coach ?? '')
     : seat === 'away' ? String((fixture.teamAway as { coach?: string }).coach ?? '') : 'multi-target-spectator';
@@ -21335,7 +21563,7 @@ export function installInterceptionTestHarness(
   liveInterceptionDialog = null;
   liveInterceptionCommandNr = 0;
   interceptionSkillElection = null;
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   game.value.turnMode = 'regular';
   play.active = seat !== 'spectator';
   // spectator = a coach on NEITHER roster (myPlayTeam's strict non-participant result, play.active false).
@@ -21496,7 +21724,7 @@ export function installPlayerChoiceTestHarness(
   clearAnsweredDialogInstance();
   state.playerPick = null;
   state.bloodlust = null;
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   game.value.turnMode = 'regular';
   game.value.dialogParameter = null;
   play.active = seat !== 'spectator';
@@ -21672,7 +21900,7 @@ export function installGoredBlitzTestHarness(
   followupHandled.clear();
   state.blitzBlockChoice = null;
   blockInFlight = false;
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   game.value.turnMode = 'regular';
   game.value.dialogParameter = null;
   (game.value as { homePlaying?: boolean }).homePlaying = true;
@@ -21795,14 +22023,17 @@ export function installChainsawDeclareTestHarness(
   state.blitzBlockChoice = null;
   state.actionNotice = null;
   blockInFlight = false;
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  // Bug #4788: the switch guard reads these; an earlier test's unanswered block watch must not refuse this one's switch.
+  if (blockWatchTimer) cancelGameTimeout(blockWatchTimer);
+  blockWatchTimer = null; blockWatchOccurrence = null; movementAwaitingEcho = null; state.movementIntent = null;
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   game.value.turnMode = 'regular';
   game.value.dialogParameter = null;
   play.active = true;
   play.coach = seat === 'opponent'
     ? String((fixture.teamAway as { coach?: string }).coach ?? 'away-coach')
     : String((fixture.teamHome as { coach?: string }).coach ?? 'home-coach');
-  srvActingId = null; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  srvActingId = null; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   srvActingAction = null;
   session = { send } as unknown as GameSession;
   // The first frame of a game id is a fresh-game boundary (resetPlayback); take it now, so the test's frames are mid-game.
@@ -21812,6 +22043,7 @@ export function installChainsawDeclareTestHarness(
     actingIs(playerId, playerAction) {
       fixture.actingPlayer = { ...(fixture.actingPlayer ?? {}), playerId, playerAction, currentMove: 0 } as GameJson['actingPlayer'];
       srvActingId = playerId; srvActingAction = playerAction;
+      gameplaySendUnanswered = false; // the model is written as an applied frame would (applyFrameContents clears it)
     },
     pick(defenderId, blockKind) { gameStore.sendStandaloneBlockOrChoose(acting(), defenderId, blockKind); },
     commit(kind) { gameStore.commitBlitzBlock(kind); },
@@ -21843,7 +22075,7 @@ export function installChainsawDeclareTestHarness(
       state.maximumCarnageTargeting = false;
       blockInFlight = priorBlockInFlight;
       lastAppliedCommandNr = priorCommandNr;
-      srvActingId = priorSrvId; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+      srvActingId = priorSrvId; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
       srvActingAction = priorSrvAction;
       session = priorSession;
       game.value = priorGame;
@@ -21863,7 +22095,7 @@ export function installStarUseSkillTestHarness(
   const priorGame = game.value;
   const priorSession = session;
   const priorPlay = { ...play };
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   play.active = seat === 'player' || seat === 'opponent';
   const actingId = String(fixture.actingPlayer?.playerId ?? '');
   const actingTeam = fixture.teamHome.playerArray.some((player) => player.playerId === actingId)
@@ -21937,14 +22169,14 @@ export function installWideRailActivationTestHarness(
   const priorPendingRailCommands = new Map(pendingRailCommands);
   const priorCommandNr = lastAppliedCommandNr;
   lastAppliedCommandNr = 0;
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   play.active = seat !== 'spectator';
   play.coach = seat === 'player'
     ? String((fixture.teamHome as { coach?: string }).coach ?? 'home-coach')
     : seat === 'opponent'
       ? String((fixture.teamAway as { coach?: string }).coach ?? 'away-coach')
       : 'watcher-not-on-either-roster';
-  srvActingId = null; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  srvActingId = null; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   srvActingAction = null;
   pendingWideRailDeclare = null;
   acknowledgedWideRailDeclare = null;
@@ -21978,6 +22210,7 @@ export function installWideRailActivationTestHarness(
           { modelChangeId: 'actingPlayerSetPlayerAction', modelChangeValue: playerAction },
         ] },
       });
+      gameplaySendUnanswered = false; // the model is written as an applied frame would (applyFrameContents clears it)
       advanceDeferredStandUpWideRail();
     },
     ackActionOnly(playerAction) {
@@ -22059,7 +22292,7 @@ export function installWideRailActivationTestHarness(
       game.value = priorGame;
       play.active = priorPlay.active;
       play.coach = priorPlay.coach;
-      srvActingId = priorSrvId; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+      srvActingId = priorSrvId; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
       srvActingAction = priorSrvAction;
       pendingWideRailDeclare = priorPendingWideRailDeclare;
       acknowledgedWideRailDeclare = priorAcknowledgedWideRailDeclare;
@@ -22118,7 +22351,7 @@ export function installStarDeclareTestHarness(
   const priorPendingShotToNothingDeclare = pendingShotToNothingDeclare;
   const priorAcknowledgedShotToNothingDeclare = acknowledgedShotToNothingDeclare;
   const priorSkillChoice = state.skillChoice;
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   play.active = seat === 'player';
   play.coach = seat === 'player'
     ? String((fixture.teamHome as { coach?: string }).coach ?? 'home-coach')
@@ -22165,7 +22398,7 @@ export function installStarDeclareTestHarness(
     wideUse(ruleId) { gameStore.useWideRailActivationRule(ruleId); },
     setInteractive(on) { interactiveReRolls = on; },
     dispose() {
-      srvActingId = priorSrvId; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+      srvActingId = priorSrvId; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
       srvActingAction = priorSrvAction;
       pendingWideRailDeclare = priorPendingWideRailDeclare;
       acknowledgedWideRailDeclare = priorAcknowledgedWideRailDeclare;
@@ -22230,7 +22463,7 @@ export function installStarTerminalTrioTestHarness(
   const priorMoveOfferOccurrences = new Map(moveOfferOccurrences);
   const priorEndTurnInFlight = endTurnInFlight;
   const priorEndTurnInFlightTurnKey = endTurnInFlightTurnKey;
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   let currentSeat = seat;
   const applySeat = () => {
     const home = currentSeat === 'player' || currentSeat === 'home';
@@ -22246,7 +22479,7 @@ export function installStarTerminalTrioTestHarness(
     interactiveSetup = play.active;
   };
   applySeat();
-  srvActingId = null; // clean slate: declares fire immediately (whenPriorActivationEnded fast path) declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  srvActingId = null; // clean slate: declares fire immediately (whenPriorActivationEnded fast path) declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   clearPlayerPick();
   clearYesNo();
   kickEmBlitzTargetHandledOccurrence = null;
@@ -22283,7 +22516,7 @@ export function installStarTerminalTrioTestHarness(
       game.value = priorGame;
       play.active = priorPlay.active;
       play.coach = priorPlay.coach;
-      srvActingId = priorSrvActingId; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+      srvActingId = priorSrvActingId; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
       interactiveSetup = priorInteractiveSetup;
       state.demoMode = priorDemoMode;
       replay.active = priorReplayActive;
@@ -22348,7 +22581,7 @@ export function installReRollOfferTestHarness(fixture: GameJson, send: (command:
   resetModifierChoiceOccurrences();
   clearAnsweredDialogInstance();
   rerollRailFloorUntil = 0; // owner 10-26: the toast rail's floor is per epoch
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   game.value.turnMode = 'regular';
   play.active = true;
   play.coach = String((fixture.teamAway as { coach?: string }).coach ?? 'away-coach');
@@ -22417,7 +22650,7 @@ export function installConcedeConfirmTestHarness(
   const priorAppliedFrameSeq = state.appliedFrameSeq;
   const priorYesNo = state.yesNo;
   const priorYesNoResolver = yesNoResolver;
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   play.active = true;
   play.coach = String((fixture.teamHome as { coach?: string }).coach ?? 'home-coach');
   interactiveReRolls = true;
@@ -22500,7 +22733,7 @@ export function installPassPickupReRollPlannerTestHarness(
   state.reRollPrompt = null;
   liveReRollDialog = null;
   liveReRollOfferEpoch = 0;
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   game.value.turnMode = 'regular';
   play.active = true;
   play.coach = String((fixture.teamHome as { coach?: string }).coach ?? 'home-coach');
@@ -22587,7 +22820,7 @@ export function installServerAddPlayerTestHarness(
   const priorSetup = state.setupPhase;
   const priorPuff = state.addPlayerPuff;
 
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   play.active = mode === 'player';
   play.coach = mode === 'player' ? String((fixture.teamHome as { coach?: string }).coach ?? '') : '';
   play.autoPregame = true;
@@ -22691,14 +22924,14 @@ export function installSetupErrorRecoveryTestHarness(
   const priorSrvActing = { id: srvActingId, action: srvActingAction };
   const priorBigGuyActivate = { intent: bigGuyActivateIntent, latch: bigGuyRollEndLatch };
   bigGuyActivateIntent = null; bigGuyRollEndLatch = null;
-  declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   const logStart = state.log.length;
 
   loggedTimeoutCommands.clear();
   pregameHandled.clear();
   clearAnsweredDialogInstance();
   lastAppliedCommandNr = 0;
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   play.active = seat !== 'spectator';
   play.coach = seat === 'home'
     ? String((fixture.teamHome as { coach?: string }).coach ?? '')
@@ -22772,7 +23005,7 @@ export function installSetupErrorRecoveryTestHarness(
       clearAnsweredDialogInstance();
       if (priorAnsweredKey) latchAnsweredDialogInstance(priorAnsweredKey, priorAnsweredRef);
       lastAppliedCommandNr = priorCommandNr;
-      srvActingId = priorSrvActing.id; srvActingAction = priorSrvActing.action; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+      srvActingId = priorSrvActing.id; srvActingAction = priorSrvActing.action; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
       bigGuyActivateIntent = priorBigGuyActivate.intent; bigGuyRollEndLatch = priorBigGuyActivate.latch;
       session = priorSession;
       game.value = priorGame;
@@ -22819,7 +23052,7 @@ export function installIllCarryYouTestHarness(
   pregameHandled.clear();
   state.playerPick = null;
   state.squarePick = null;
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   play.active = seat !== 'spectator';
   play.autoPregame = true;
   play.coach = seat === 'player'
@@ -22899,7 +23132,7 @@ export function installTurnPresentationTestHarness(fixture: GameJson): {
   const priorTurnToastKey = turnToastKey;
   const priorTurnoverArmed = turnoverArmed;
   const priorTurnoverArmedAfterInjury = turnoverArmedAfterInjury;
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   state.turnStart = null;
   state.turnToast = null;
   state.turnover = null;
@@ -23089,7 +23322,7 @@ export function installSwoopCommandTestHarness(
   const priorChoice = state.skillChoice;
   const priorPendingRailCommands = new Map(pendingRailCommands);
   pendingRailCommands.clear();
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   play.active = seat !== 'spectator';
   const actingId = String(fixture.actingPlayer?.playerId ?? '');
   const actingIsHome = fixture.teamHome.playerArray.some((player) => player.playerId === actingId);
@@ -23164,7 +23397,7 @@ export function installFireballAnimationTestHarness(fixture: GameJson, options?:
   injuryQueue.length = 0;
   injuryPlaying = false; injuryPresentingSet.clear();
   pendingFireballBeats = 0;
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   play.active = !options?.spectator;
   play.coach = options?.spectator ? 'spectator' : String((fixture.teamHome as { coach?: string }).coach ?? 'home-coach');
   const priorCatchingUp = playback.catchingUp;
@@ -23255,7 +23488,7 @@ export function installPassPacingTestHarness(fixture: GameJson): {
 
   clearPassPacing(true);
   const next = structuredClone(fixture);
-  game.value = next; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = next; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   const throwerId = String(next.teamHome.playerArray[0]?.playerId ?? '');
   const interceptorId = String(next.teamAway.playerArray[0]?.playerId ?? '');
   const place = (playerId: string, coordinate: [number, number]) => {
@@ -23388,7 +23621,7 @@ export function installCoinPresentationTestHarness(
   };
 
   resetCoinQueue(false);
-  game.value = structuredClone(fixture); declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = structuredClone(fixture); declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   settings.clickDismissCinematics = clickDismiss;
   settings.debugLog = true;
   playback.catchingUp = false;
@@ -23506,7 +23739,7 @@ export function installSwarmingSplashTestHarness(
   };
   resetSwarming();
   playback.catchingUp = false;
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   play.active = options.seat !== 'spectator';
   play.coach = options.seat === 'home' ? String(fixture.teamHome.coach ?? 'home-coach')
     : options.seat === 'away' ? String(fixture.teamAway.coach ?? 'away-coach') : 'spectator-not-seated';
@@ -23620,7 +23853,7 @@ export function installHighKickAnswerGateTestHarness(
   };
   reset();
   pregameHandled.clear();
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   play.active = true;
   play.coach = String((seat === 'home' ? fixture.teamHome : fixture.teamAway).coach ?? `${seat}-coach`);
   settings.clickDismissCinematics = options.clickDismiss ?? false;
@@ -23746,7 +23979,7 @@ export function installKickoffPresentationTestHarness(
   // This keeps the local-aim assertion on the real resolveKickPlacement/send lock.
   if (seat === 'home') fixture.homePlaying = true;
   else if (seat === 'away') fixture.homePlaying = false;
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   play.active = seat !== 'spectator';
   play.coach = seat === 'home'
     ? String((fixture.teamHome as { coach?: string }).coach ?? 'home-coach')
@@ -23865,7 +24098,7 @@ export function installFollowupArmourTestHarness(fixture: GameJson): {
   pendingFollowup = null; pushFollowWatch = null; followupResolvedWhileOpen = null; noDialogStayKey = null;
   armourAfterFollow = null; passiveFollowPillAfter = 0; passiveFollowIndicatorLanded = false; // owner 10-20: no indicator deadline of an earlier case
   lastPushFrom.clear();
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   play.active = false; // spectator/passive seat — the toast path
   state.armorDice = null;
   state.followupIndicator = null;
@@ -23921,7 +24154,7 @@ export function installSppPacingTestHarness(fixture: GameJson): {
   const priorInjury = state.injurySplash;
   clearCinematics(true);
   clearAllGameTimeouts();
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   play.active = false;
   playback.catchingUp = false;
   return {
@@ -23993,7 +24226,7 @@ export function installSendOffTestHarness(
   const priorSendOffKey = sendOffKey;
   const priorSendOffAnsweredKey = sendOffAnsweredKey;
 
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   game.value.turnMode = 'regular';
   game.value.dialogParameter = null;
   play.active = seat === 'home' || seat === 'away';
@@ -24645,7 +24878,7 @@ export function installPuntToCrowdTestHarness(
   yesNoResolver = null;
   clearUnknownCall(); unknownDialogInstance = 0;
   endTurnInFlight = false; endTurnInFlightTurnKey = null; endTurnInFlightMode = null;
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   const actingId = askedPlayerId ?? String(fixture.actingPlayer?.playerId ?? '');
   const actorHome = fixture.teamHome.playerArray.some((player) => player.playerId === actingId);
   const ownerTeam = actorHome ? fixture.teamHome : fixture.teamAway;
@@ -24725,13 +24958,13 @@ export function installUnknownDialogFrameTestHarness(
   endTurnInFlight = false; endTurnInFlightTurnKey = null; endTurnInFlightMode = null;
   interactiveSetup = true;
   lastAppliedCommandNr = 0;
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   game.value.turnMode = 'regular';
   const actorHome = fixture.teamHome.playerArray.some((p) => p.playerId === String(fixture.actingPlayer?.playerId ?? ''));
   const ownerTeam = actorHome ? fixture.teamHome : fixture.teamAway;
   play.active = true;
   play.coach = String((ownerTeam as { coach?: string }).coach ?? '');
-  srvActingId = null; srvActingAction = null; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  srvActingId = null; srvActingAction = null; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   session = { send(command: Record<string, unknown>) { if (send(command) === false) throw new Error('test transport refusal'); } } as unknown as GameSession;
   let nr = 0;
   const sync = (changes: Record<string, unknown>[]) => applyFrame({
@@ -24750,7 +24983,7 @@ export function installUnknownDialogFrameTestHarness(
       endTurnInFlight = false; endTurnInFlightTurnKey = null; endTurnInFlightMode = null;
       interactiveSetup = priorInteractive;
       lastAppliedCommandNr = priorCommandNr;
-      srvActingId = priorSrvId; srvActingAction = priorSrvAction; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+      srvActingId = priorSrvId; srvActingAction = priorSrvAction; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
       session = priorSession;
       game.value = priorGame;
       play.active = priorPlay.active; play.coach = priorPlay.coach;
@@ -24796,7 +25029,7 @@ export function installFoulChoiceTestHarness(
   const priorSrv = { id: srvActingId, action: srvActingAction };
   pendingRailCommands.clear();
   state.log = [];
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   play.active = true;
   play.coach = String((fixture.homePlaying ? fixture.teamHome : fixture.teamAway as { coach?: string }).coach ?? '');
   session = {
@@ -24854,7 +25087,7 @@ export function installFoulChoiceTestHarness(
       pendingRailCommands.clear();
       for (const [rail, pending] of priorPending) pendingRailCommands.set(rail, pending);
       state.log = priorLog;
-      srvActingId = priorSrv.id; srvActingAction = priorSrv.action; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+      srvActingId = priorSrv.id; srvActingAction = priorSrv.action; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
       session = priorSession;
       game.value = priorGame;
       play.active = priorPlay.active;
@@ -24881,7 +25114,7 @@ export function installFoulTargetTestHarness(
   const priorLog = [...state.log];
   pendingRailCommands.clear();
   state.log = [];
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   play.active = true;
   play.coach = String((fixture.homePlaying ? fixture.teamHome : fixture.teamAway as { coach?: string }).coach ?? '');
   session = {
@@ -25263,6 +25496,8 @@ function sendCommand(cmd: Record<string, unknown>): boolean {
     // Owner 10-15: a declaration is in flight until its acting-player echo; an accepted null cancel answers it and
     // latches (P0 #2: one cancel per activation); a new declaration re-opens it.
     if (cmd.netCommandId === NetCommandId.CLIENT_ACTING_PLAYER) {
+      // Neon r1 #3: remember whether this cancel aims at a declaration the server has not answered (no actor yet).
+      cancelTargetedUnansweredDeclaration = cmd.playerId == null && srvActingId == null && declarationAwaitingEcho;
       declarationAwaitingEcho = cmd.playerId != null; noteDeclarationLatchChange();
       declarationAwaitingEchoFor = cmd.playerId != null ? String(cmd.playerId) : null;
       declarationAwaitingEchoAction = cmd.playerId != null ? String(cmd.playerAction ?? '') : null;
@@ -30352,7 +30587,7 @@ export function installOnTheBallWaitingTestHarness(
   const sent: Record<string, unknown>[] = [];
   const priorSession = session;
   session = { send: (command: Record<string, unknown>) => sent.push(structuredClone(command)) } as unknown as GameSession;
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   const syncSeat = () => {
     play.active = currentSeat === 'home' || currentSeat === 'away';
     play.coach = currentSeat === 'home' ? String(fixture.teamHome.coach ?? '')
@@ -30405,7 +30640,7 @@ export function installOnTheBallActionTestHarness(
   let currentTransport = transport;
   const sent: Record<string, unknown>[] = [];
 
-  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; // owner 10-15 latches never leak across tests
+  game.value = fixture; declarationAwaitingEcho = false; declarationAwaitingEchoFor = null; cancelInFlight = false; serverClearedActor = false; actorClearWaiters.clear(); declarationIntent = null; endSamePlayerSwitch('reset'); // owner 10-15 latches never leak across tests
   playback.catchingUp = false;
   onTheBallAppliedPhaseIdentity = Math.max(1, onTheBallAppliedPhaseIdentity + 1);
   onTheBallAppliedModelRevision = Math.max(1, onTheBallAppliedModelRevision + 1);
@@ -35139,7 +35374,42 @@ export const gameStore = {
       log('system', `play: ${declaredAction === 'move' ? 'MOVE' : `${declaredAction} walk`} ${playerName(game.value, playerId)} — ${path.length} ${path.length === 1 ? 'square' : 'squares'} (server resolves)`);
       return;
     }
-    sendCommand({ netCommandId: NetCommandId.CLIENT_ACTING_PLAYER, playerId, playerAction: 'move', leaping: isJumping() });
+    // Neon r1 #10 (bug #4788): the same player acting under an untouched Block / Chainsaw: a bare Move re-declare would
+    // be the silent rename. Go through declareAction's switch (cancel -> clear -> declare, or its refusal) and walk only
+    // once the model shows the Move; otherwise the walk is dropped and said so (the coach confirms it again).
+    const switchKind = samePlayerActionSwitch(game.value, playerId, 'move');
+    if (switchKind !== 'none') {
+      const token = ++playerMoveSwitchSeq; // Neon r2 #3: a later walk confirm supersedes this one
+      gameStore.declareAction(playerId, 'move');
+      // Neon r2 #3: walk only behind the switch this call armed; refused or not armed, nothing is queued.
+      const sw = samePlayerSwitchPending;
+      if (switchKind === 'refuse' || !sw || sw.playerId !== playerId || sw.action !== 'move') return;
+      const gameId = currentGameId();
+      const start = Date.now();
+      const awaitMove = () => {
+        // Dropped when superseded (another walk confirm, another pick re-targeting the switch), when the switch ended
+        // unanswered (refused, timed out, End Activation, cancelPlan, a reset), on a game change, or after the deadline.
+        if (token !== playerMoveSwitchSeq || currentGameId() !== gameId || sw.outcome === 'ended' || sw.action !== 'move') return;
+        const ap = (game.value?.actingPlayer ?? {}) as { playerId?: string | null; playerAction?: string | null };
+        if (sw.outcome === 'answered' && ap.playerId === playerId && ap.playerAction === 'move' && srvActingId === playerId) {
+          playerMoveSwitchSeq += 1;
+          gameStore.o66Move(playerId, path);
+          return;
+        }
+        if (Date.now() - start >= BLOCK_CHOICE_ACK_MS) { log('system', '⚠ move walk dropped - the switch to Move was not answered in time'); return; }
+        scheduleGameTimeout(awaitMove, 20);
+      };
+      scheduleGameTimeout(awaitMove, 20);
+      return;
+    }
+    // Neon r3: a second walk confirm while the switch's own Move declaration is out replaces the first walk and rides
+    // that declaration; it does not declare Move a second time or walk twice.
+    const riding = samePlayerSwitchPending;
+    const ridesSwitch = !!riding && riding.playerId === playerId && riding.action === 'move' && riding.outcome !== 'ended';
+    if (ridesSwitch) playerMoveSwitchSeq += 1;
+    if (!(ridesSwitch && riding!.declared && riding!.outcome !== 'answered')) {
+      sendCommand({ netCommandId: NetCommandId.CLIENT_ACTING_PLAYER, playerId, playerAction: 'move', leaping: isJumping() });
+    }
     // Review batch (Fives): ack-gate the move like the other actions. Proven g334-inert (CLIENT_MOVE is
     // handled in both InitSelecting and InitMoving for the acting player) but it's the same same-tick shape
     // as the g315 block race, so gate it for consistency — hold clientMove until the activation is confirmed.
@@ -35275,6 +35545,7 @@ export const gameStore = {
     }
     // Star S7: owner 08-21 moved the Pass variant to an explicit standard-card election after the ordinary
     // passMove echo. The bomb variant retains upstream's paired declaration pending a separate owner ruling.
+    const requestedPlayerAction = playerAction; // bug #4788: a same-player switch re-enters with the coach's own pick
     const s7Wire: Record<string, string | undefined> = { shotToNothingBomb: 'throwBomb' };
     const stnWire = s7Wire[playerAction];
     const stnElected = stnWire !== undefined;
@@ -35284,6 +35555,63 @@ export const gameStore = {
     const liveAction = String((game.value.actingPlayer as { playerAction?: string | null } | undefined)?.playerAction ?? '');
     if (liveAction && maybeDiagnoseUnknownPlayerAction(game.value)) return;
     if (!resolvePlayerActionSelection(playerAction, railDiagnostic).selectable) return;
+    // Bug #4788 (owner option A): a change of declared action on the SAME untouched player goes out as upstream's flow
+    // sends it: acting player null, the server's clear, then this declaration. The declaration re-enters here once the
+    // actor is cleared, so every gate above and below runs again on the fresh state. One cancel only (cancelPermitted /
+    // cancelInFlight), a repeated pick supersedes the waiting one, and the bounded wait refuses rather than declaring
+    // over a live activation. Nothing is sent or armed for the new action before the clear.
+    const switchKind = samePlayerActionSwitch(game.value, playerId, playerAction);
+    if (switchKind === 'refuse') {
+      // Neon r1 #2/#3: refusing costs one click; a cancel behind an unanswered command could end the activation.
+      const text = $t('store.gameStore.switchWaitsForServer', { p0: playerName(game.value, playerId) });
+      log('system', `⚠ ${text}`);
+      state.actionNotice = { text, seq: (state.actionNotice?.seq ?? 0) + 1 };
+      noteSamePlayerSwitchFailed(playerId); // the view's staging and any plan for this pick retire (nothing was sent for it)
+      return;
+    }
+    if (switchKind === 'switch') {
+      const pendingFrom = samePlayerSwitchPending?.playerId === playerId ? samePlayerSwitchPending.from : null;
+      const from = pendingFrom ?? String((srvActingId === playerId ? srvActingAction : declarationAwaitingEchoAction) ?? '');
+      log('system', `play: ${playerName(game.value, playerId)} switches to ${playerAction} - ending the untouched ${from} first`);
+      const g0 = game.value;
+      const outcome = whenPriorActivationEnded(playerId, () => {
+        const live = samePlayerSwitchPending;
+        if (live?.playerId === playerId) live.declared = true;
+        gameStore.declareAction(playerId, requestedPlayerAction, leapingOverride, options);
+        // The re-entered declaration may itself be refused by a gate: then the switch is over, nothing went out.
+        if (samePlayerSwitchPending === live && live && !(declarationAwaitingEcho && declarationAwaitingEchoFor === playerId)) {
+          endSamePlayerSwitch('the new declaration was not sent', false, true);
+        }
+      }, 2500, { samePlayerSwitch: true, onGiveUp: () => endSamePlayerSwitch('the previous activation did not end in time', false, true) });
+      if (outcome === 'refused') {
+        if (samePlayerSwitchPending) endSamePlayerSwitch('the cancel could not be sent', false, true);
+        else noteSamePlayerSwitchFailed(playerId);
+        const text = $t('store.gameStore.switchWaitsForServer', { p0: playerName(g0, playerId) });
+        state.actionNotice = { text, seq: (state.actionNotice?.seq ?? 0) + 1 };
+        return;
+      }
+      if (outcome === 'waiting') {
+        // Neon r1 #6 / r2 #4: once the cancel is on the wire (never before: a refused cancel leaves the old activation
+        // and its elections standing), nothing armed for the old declaration may act behind it (a late echo would
+        // otherwise raise its special-action card or Shot to Nothing election and send its skill use).
+        releasedDeclaration = null;
+        pendingWideRailDeclare = null;
+        acknowledgedWideRailDeclare = null;
+        completedWideRailDeclare = null;
+        deferredStandUpWideRail = null;
+        clearShotToNothingElection();
+        bigGuyActivateIntent = null;
+        foulChoice = null;
+        beginSamePlayerSwitch(playerId, playerAction, from, g0);
+      }
+      return;
+    }
+    // Neon r1 #4: a declaration going out for the switching player answers that switch's re-target; for anyone else it
+    // supersedes it.
+    if (samePlayerSwitchPending) {
+      if (samePlayerSwitchPending.playerId === playerId) { samePlayerSwitchPending.action = playerAction; samePlayerSwitchPending.declared = true; }
+      else endSamePlayerSwitch('another player was declared');
+    }
     // Require explicit End Activation before switching away from committed progress/action; fresh unused Move may switch.
     const acting0 = game.value.actingPlayer as { playerId?: string | null; playerAction?: string | null; currentMove?: number } | undefined;
     const actingId0 = String(acting0?.playerId ?? '');
@@ -35421,6 +35749,9 @@ export const gameStore = {
   gameplaySendUnanswered(): boolean { return gameplaySendUnanswered; },
   /** Owner 11-29: a gameplay send is out, unanswered, and recent (BLOCK_SEND_PENDING_MS) - the friendly Block switch. */
   blockSendPending(): boolean { return blockSendPendingNow(); },
+  /** Neon r1 #1 (bug #4788): the player whose same-player change of declared action is waiting for the server (reactive). */
+  samePlayerSwitchPlayerId(): string | null { return state.samePlayerSwitch?.playerId ?? null; },
+  samePlayerSwitchAbandoned(): number { return state.samePlayerSwitchAbandoned; },
   gameplaySendCount(): number { return gameplaySendCount; },
   /** Owner 11-25 (Sol r3 #1): the installed server dialog's occurrence (currentDialogOccurrence); reactive through game. */
   dialogOccurrence(): number { return currentDialogOccurrence(); },
@@ -35792,6 +36123,7 @@ export const gameStore = {
       return;
     }
     priorActivationEndSeq += 1; // Astra r3 F2: an End / deselect abandons a declaration queued behind a cancel
+    endSamePlayerSwitch('End Activation'); // Neon r1 #5: and the same-player switch it belonged to
     const coachConfirmedEnd = options.gazeEndConfirmed === true || endActivationConfirmedByCoach;
     endActivationConfirmedByCoach = false;
     if (!play.active || !game.value) { endConfirmRequest = null; return; }
@@ -36288,7 +36620,7 @@ export const gameStore = {
     // P0 g1963245: a Blitz card whose block can no longer be made retires with no wire (Gored's use-skill included).
     const attackGate = c.origin === 'blitz' ? blitzAttackGate(c.blitzerId) : null;
     if (attackGate === 'wait' || attackGate === 'waitForeign') return; // the card stays: confirm again once the square lands
-    if (attackGate === 'refuse') {
+    if (attackGate === 'refuse' || (c.origin === 'blitz' && blitzBlockRefused(game.value, c.blitzerId, c.targetId))) { // Neon 12-19 (r2): before Gored's use-skill
       state.blitzBlockChoice = null;
       if (plannerPlan) { plannerSet(null); plannerClearAbort(); }
       return;
@@ -36610,6 +36942,12 @@ export const gameStore = {
     if (flags && squigForcedAttacker(game.value, attackerId) && Object.values(flags).some(Boolean)) {
       log('system', 'Squig Rage forced block: sending a plain Block (no special attack on a forced block)');
       flags = blockFlagsFromKind(null);
+    }
+    // Neon 12-19: the wire backstop for the Blitz rules the server does not check (the declared target) or drops
+    // silently (a second block). Every path that sends a block passes here.
+    if (blitzBlockRefused(game.value, attackerId, defenderId)) {
+      log('system', 'block not sent: a Blitz blocks only its declared target, once');
+      return false;
     }
     // P0 g1963245: a Blitz block (any flavor) needs a square left to spend on it, or a pinned blitzer.
     if (blitzAttackGate(attackerId)) return false;
@@ -37330,7 +37668,7 @@ export const gameStore = {
   /** Owner 10-16: the receive-time turn mode the End Turn wire field carries (tests). */
   serverTurnMode(): string | null { return srvTurnMode; },
   /** Astra r4 F2: a back-out gesture (Escape's deselect) abandons a declaration queued behind a cancel. */
-  abandonQueuedDeclaration(): void { priorActivationEndSeq += 1; },
+  abandonQueuedDeclaration(): void { priorActivationEndSeq += 1; endSamePlayerSwitch('abandoned'); },
   /** Owner 10-15 declaration watcher: occurrences detected this session (dev-visible counter). */
   declarationWatcherCount(): number { return declarationWatcherOccurrences; },
   /** The coach answered the watcher card ("Report" or "Not now"): it closes; it is not asked again in this game. */
@@ -37352,7 +37690,7 @@ export const gameStore = {
   emittedCommandCount(): number { return emittedCommandCount; },
   isPlanWalking(playerId: string): boolean { return plannerPlan != null && plannerPlan.phase === 'moving' && plannerPlan.playerId === playerId; },
   /** ORDER 66 (#6.4): cancel the in-flight plan (e.g. user Esc / right-click clear). */
-  cancelPlan() { priorActivationEndSeq += 1; if (plannerDeferCancel(lt('store.text.planCanceledByYou'), false)) return; plannerFlush(lt('store.text.planCanceledByYou')); }, // Astra r3 F2: and any queued declaration; review r3 C: deferred while an array is outstanding
+  cancelPlan() { priorActivationEndSeq += 1; endSamePlayerSwitch('plan cancelled'); if (plannerDeferCancel(lt('store.text.planCanceledByYou'), false)) return; plannerFlush(lt('store.text.planCanceledByYou')); }, // Astra r3 F2: and any queued declaration; review r3 C: deferred while an array is outstanding
   /** The coach confirmed End Activation / End Turn: the plan goes with it. Expected, so no "Plan cancelled" notice. */
   retirePlanForConfirmedEnd() { if (plannerDeferCancel('the coach confirmed the end', true)) return; plannerRetireQuietly('the coach confirmed the end'); },
   /** Astra 10-10 (P2): the view reports its End prompts (End Activation / End Turn warning). Open = the planner sends

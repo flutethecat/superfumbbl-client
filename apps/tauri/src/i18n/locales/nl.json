@@ -1365,6 +1365,8 @@
   "hud.push": "Duw",
   "hud.quickSnap": "Snelle Snap!",
   "hud.quickSnapConfirmation": "Bevestiging Snelle Snap",
+  "hud.endQuickSnap": "Snelle Snap beëindigen",
+  "hud.quickSnapNoMovesConfirm": "Geen spelers bewogen: klik nogmaals om de Snelle Snap te beëindigen",
   "hud.refreshTheList": "Lijst vernieuwen",
   "hud.refreshYourGames": "Je spellen vernieuwen",
   "hud.rejoinGame": "Opnieuw deelnemen",

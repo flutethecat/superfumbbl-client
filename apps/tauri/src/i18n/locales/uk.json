@@ -1365,6 +1365,8 @@
   "hud.push": "Відштовх.",
   "hud.quickSnap": "Швидкий снеп!",
   "hud.quickSnapConfirmation": "Підтвердження «Швидкого снепу»",
+  "hud.endQuickSnap": "Завершити швидкий снеп",
+  "hud.quickSnapNoMovesConfirm": "Жоден гравець не рухався: натисніть ще раз, щоб завершити швидкий снеп",
   "hud.refreshTheList": "Оновити список",
   "hud.refreshYourGames": "Оновити твої ігри",
   "hud.rejoinGame": "Повернутися в гру",

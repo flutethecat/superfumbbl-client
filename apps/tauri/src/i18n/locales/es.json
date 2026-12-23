@@ -1365,6 +1365,8 @@
   "hud.push": "Empujón",
   "hud.quickSnap": "¡Saque Rápido!",
   "hud.quickSnapConfirmation": "Confirmación de Saque Rápido",
+  "hud.endQuickSnap": "Terminar Saque Rápido",
+  "hud.quickSnapNoMovesConfirm": "Ningún jugador movido: vuelve a hacer clic para terminar el Saque Rápido",
   "hud.refreshTheList": "Actualizar la lista",
   "hud.refreshYourGames": "Actualizar tus partidas",
   "hud.rejoinGame": "Retomar partida",

@@ -2035,6 +2035,37 @@ function turfNoise(x: number, y: number): number {
 }
 
 // Owner-tunable aura hatch opacity.
+/** Bug reports 12-21 (JLeav, g1975934 + g1975948): long stray lines shot across the pitch from the aura hatch and
+ *  the setup-zone outlines, both drawn as many STROKED sub-paths in one Graphics. Stroke tessellation (joins, caps)
+ *  is the only part of those shapes that can emit a vertex far from its square, so these overlays now draw every
+ *  line as a FILLED thin quad: four points, each within width/2 of the segment, nothing for the GPU to extrude.
+ *  Adds the quad to the current path only; the caller fills once (one fill instruction per square, not per line).
+ *  Returns false (adds nothing) for a zero-length, non-finite or non-positive-width segment. */
+export function segmentQuad(g: Graphics, x0: number, y0: number, x1: number, y1: number, width: number): boolean {
+  const dx = x1 - x0, dy = y1 - y0;
+  const len = Math.hypot(dx, dy);
+  if (!(len > 0.01) || !Number.isFinite(len) || !(width > 0) || !Number.isFinite(width)) return false;
+  const nx = (-dy / len) * (width / 2), ny = (dx / len) * (width / 2);
+  g.poly([x0 + nx, y0 + ny, x1 + nx, y1 + ny, x1 - nx, y1 - ny, x0 - nx, y0 - ny]);
+  return true;
+}
+
+/** The outline of a projected square as four filled edge strips lying INSIDE the square (each corner pulled toward
+ *  the centroid by `width`), so an outline never covers a neighbouring square. Adds to the current path only. */
+export function squareOutlineQuads(g: Graphics, pts: [number, number][], width: number): void {
+  if (pts.length < 3 || !(width > 0) || !Number.isFinite(width) || !pts.every(([x, y]) => Number.isFinite(x) && Number.isFinite(y))) return;
+  const cx = pts.reduce((a, p) => a + p[0], 0) / pts.length, cy = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+  const inner = pts.map(([x, y]): [number, number] => {
+    const d = Math.hypot(cx - x, cy - y);
+    const k = d > 0 ? Math.min(0.5, (width * Math.SQRT2) / d) : 0;
+    return [x + (cx - x) * k, y + (cy - y) * k];
+  });
+  for (let i = 0; i < pts.length; i++) {
+    const j = (i + 1) % pts.length;
+    g.poly([pts[i]![0], pts[i]![1], pts[j]![0], pts[j]![1], inner[j]![0], inner[j]![1], inner[i]![0], inner[i]![1]]);
+  }
+}
+
 const AURA_HATCH_OPACITY = 0.28;
 // Owner ruling 08-17: DP aura opacity no longer scales with overlap count. Every DP-covered
 // square (1, 2, 3+ overlapping auras) renders flat at the STAGE-2 look — the compounded alpha
@@ -11387,7 +11418,7 @@ export class PitchRenderer {
    *  projected-quad-aware (bilinear over the trapezoid corners so the hatch follows the perspective). Deterministic
    *  (no per-frame jitter). Owner ruling 08-17: called at most once per (square, colour) — see drawAuras — so
    *  opacity no longer densifies with overlap count; every covered square renders at the flat STAGE-2 look.
-   *  Strokes flushed per-call so each square keeps its own colour. */
+   *  Filled thin quads (segmentQuad), one fill per call so each square keeps its own colour. */
   private drawAuraScratch(g: Graphics, pts: [number, number][], color: number): void {
     // bilinear corner interp: u = left→right (0..1) along the bottom/top edges, v = bottom→top (0..1)
     const at = (u: number, v: number): [number, number] => {
@@ -11404,9 +11435,9 @@ export class PitchRenderer {
       const v = (i + 0.5) / N;
       const [x0, y0] = at(clamp(0.1 + wobble(i, 0)), clamp(v - AURA_HATCH_SLANT / 2 + wobble(i, 2)));
       const [x1, y1] = at(clamp(0.9 + wobble(i, 1)), clamp(v + AURA_HATCH_SLANT / 2 + wobble(i, 3)));
-      g.moveTo(x0, y0).lineTo(x1, y1);
+      segmentQuad(g, x0, y0, x1, y1, 1.1);
     }
-    g.stroke({ color, width: 1.1, alpha: AURA_HATCH_STAGE2_OPACITY, cap: 'round' });
+    g.fill({ color, alpha: AURA_HATCH_STAGE2_OPACITY });
   }
 
   private playExplosionGif(centre: Square, sound?: string, yOffset = 0): boolean {
@@ -12511,7 +12542,6 @@ export class PitchRenderer {
     this.dugoutGroundLayer.sortableChildren = true;
     this.dugoutHits = []; // owner 2026-07-08: rebuilt below for the direct dugout click hit-test
     this.drawnRaisedEdge = this.sidelineRaisedEdge();
-    this.drawnPlainDugoutFloor = this.plainDugoutFloor();
     // A redraw outside refresh() may put the boxes on other columns: no player keeps the square he left.
     for (const key of this.dugoutSquareKeys) this.playersBySquare.delete(key);
     this.dugoutSquareKeys = [];
@@ -12612,11 +12642,8 @@ export class PitchRenderer {
         for (let x = X0; x <= X1; x++) {
           for (const y of columns) {
             const quad = squareQuad(x, y);
-            if (this.drawnPlainDugoutFloor) {
-              // Owner 12-14: in the 3D stadium the cobble floor blended into the cobbled walkway around it; a plain dark
-              // floor inside the team trim reads as its own place and lets the players stand out.
-              ground.poly(quad.points.flat()).fill({ color: 0x14171c });
-            } else if (this.stoneTexture) {
+            // Owner 12-16: the 3D stadium's plain dark dugout floor (12-14) is gone; every stand style keeps the cobble.
+            if (this.stoneTexture) {
               const matrix = this.tileTexMatrix(x, y, this.stoneTexture.width, this.stoneTexture.height);
               ground.poly(quad.points.flat()).fill({ texture: this.stoneTexture, matrix });
               ground.poly(quad.points.flat()).fill({ color: 0x0a0c10, alpha: 0.22 });
@@ -13714,6 +13741,9 @@ export class PitchRenderer {
     this.lastSetupZones = active ? zones : null;
     if (!active) this.setupSelectedPlayerId = null;
     for (const c of this.setupZoneLayer.removeChildren()) c.destroy();
+    // Bug report 12-21 (JLeav g1975948): a wide-zone shade was still on screen while the OPPONENT set up. The layer
+    // is hidden whenever setup is not active, so nothing left in it can draw outside setup.
+    this.setupZoneLayer.visible = active;
     if (!active) {
       if (this.app) this.refresh();
       return;
@@ -13723,15 +13753,11 @@ export class PitchRenderer {
       const g = new Graphics();
       g.label = `setup-zone:${zone}:${ok ? 'ok' : 'bad'}`; // tests and the dev tools read the zone + verdict
       const color = ok ? 0x22c04a : 0xd83a3a;
-      for (const [x, y] of squares) {
-        const q = squareQuad(x, y);
-        g.poly(q.points.flat()).fill({ color, alpha: 0.2 });
-      }
-      // outline the zone edge for definition
-      for (const [x, y] of squares) {
-        const q = squareQuad(x, y);
-        g.poly(q.points.flat()).stroke({ color, width: 1, alpha: 0.5 });
-      }
+      for (const [x, y] of squares) g.poly(squareQuad(x, y).points.flat());
+      g.fill({ color, alpha: 0.2 });
+      // outline the zone edge for definition: filled strips inside each square, not strokes (see segmentQuad)
+      for (const [x, y] of squares) squareOutlineQuads(g, squareQuad(x, y).points as [number, number][], 1);
+      g.fill({ color, alpha: 0.5 });
       this.setupZoneLayer.addChild(g);
     };
     const ownX: number[] = [];
@@ -20267,7 +20293,7 @@ export class PitchRenderer {
     this.stadiumDrawKey = this.stadiumInputKey();
     this.ensureStadiumBake();
     // Owner 12-14: the dugouts and trackers move with the surround they stand in (a stand style or stadium change).
-    if (this.drawnRaisedEdge !== this.sidelineRaisedEdge() || this.drawnPlainDugoutFloor !== this.plainDugoutFloor()) {
+    if (this.drawnRaisedEdge !== this.sidelineRaisedEdge()) {
       this.redrawDugoutsWithArrows();
       this.drawTurnTrack();
       // The markers that point at a dugout player follow him.
@@ -20276,12 +20302,6 @@ export class PitchRenderer {
         this.drawCrosshair(typeof performance !== 'undefined' ? performance.now() : Date.now());
       }
     }
-  }
-  /** Whether the dugouts were last drawn with the plain floor (see plainDugoutFloor). */
-  private drawnPlainDugoutFloor = false;
-  /** Owner 12-14: the '3D stadium' (either orientation) gives the dugouts a plain dark floor instead of the cobble. */
-  private plainDugoutFloor(): boolean {
-    return this.standStyle === 'stadium3d' && this.stadiumEnabled && !this.stadiumModel && !this.stadiumBakeFailed;
   }
   /** The playersBySquare keys the last drawDugouts() wrote. */
   private dugoutSquareKeys: string[] = [];
