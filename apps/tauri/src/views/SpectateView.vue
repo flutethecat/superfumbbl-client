@@ -203,7 +203,7 @@ import { screenDirectionText } from '../game/logDirection';
 import { koLetteringUrl } from '../game/koLettering';
 import { kickoffCineHoldGuard } from '../game/kickElection';
 import { watchKickoffArcDecisionDwell } from '../game/kickoffArcDwell';
-import { quickSnapExhaustedText } from '../game/quickSnapController';
+import { quickSnapEndDecision, quickSnapExhaustedText } from '../game/quickSnapController';
 import { currentBlockChoosingTeamId, currentMultiBlockChoosingTeamId, isCurrentBlockChoiceDialog, isCurrentMultiBlockChoiceDialog, projectBlockChooser, type BlockChooserSide } from '../game/blockChooser';
 import { savedSetupPreview, templatePreview } from '../game/setupTemplatePreview';
 import { bullseyeSkillUseCardCopy, hmpScatterSkillUseCardCopy, modifyingSkillCardCopy, passSkillUseCardCopy, swoopBullseyeCardCopy } from '../game/skillUseCardPresentation';
@@ -8222,6 +8222,26 @@ const quickSnapAllowance = computed(() => {
       }
     : null;
 });
+// Bug report 12-22 (Doomfox g1976570), owner option C: the Quick Snap end button ignores clicks right after the panel
+// opens and, with no player moved, needs a second click (see quickSnapEndDecision).
+let quickSnapPanelOpenedAt = 0;
+const quickSnapEndArmedAt = ref<number | null>(null);
+watch(() => !!quickSnapAllowance.value, (open) => {
+  quickSnapEndArmedAt.value = null;
+  if (open) quickSnapPanelOpenedAt = performance.now();
+}, { immediate: true });
+watch(() => quickSnapAllowance.value?.moved, () => { quickSnapEndArmedAt.value = null; });
+function endQuickSnapClick() {
+  const allowance = quickSnapAllowance.value;
+  if (!allowance) return;
+  const now = performance.now();
+  const decision = quickSnapEndDecision({
+    nowMs: now, openedAtMs: quickSnapPanelOpenedAt, moved: allowance.moved, armedAtMs: quickSnapEndArmedAt.value,
+    noOpenPlayers: allowance.exhausted?.limitReached === false,
+  });
+  if (decision === 'arm') quickSnapEndArmedAt.value = now;
+  else if (decision === 'end') { quickSnapEndArmedAt.value = null; gameStore.playerEndTurn(); }
+}
 // Suppress the turn-start splash during drive setup and kickoff mini-phases, including kickoff-event blitz.
 const KICKOFF_DRIVE_TURN_MODES = new Set(['setup', 'solidDefence', 'kickoff', 'kickoffReturn', 'highKick', 'quickSnap', 'swarming', 'passBlock', 'dumpOffPassBlock', 'blitz']);
 const inKickoffDrivePhase = computed(() => KICKOFF_DRIVE_TURN_MODES.has(gameStore.game.value?.turnMode ?? ''));
@@ -17713,6 +17733,9 @@ function endTurn() {
   // is wrong, with arrows on the offending players. Only the confirmation submits (setupSubmit: the validity guard +
   // the coordinate map a Solid Defence re-setup needs).
   if (setupPhase.value) { openSetupConfirm(); return; }
+  // Bug report 12-22 (Doomfox g1976570): End Turn (button, key, pad) ends Quick Snap through the same guard as the
+  // panel's End Quick Snap button: no click right after the panel opens, a second click when nobody has moved.
+  if (turnMode === 'quickSnap' && quickSnapAllowance.value) { endQuickSnapClick(); return; }
   if (endTurnButtonKind.value === 'confirmSetup' || PLACEMENT_TURN_MODES.has(turnMode)) { gameStore.playerEndTurn(); return; }
   // #8: idle players → raise the confirm modal; only its "End turn" proceeds.
   const idle = unactivatedOwnIds();
@@ -20300,9 +20323,10 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
               -->{{ quickSnapAllowance.available !== null ? $t('hud.availableOpen', { available: quickSnapAllowance.available }) : '' }}
             </span>
             <span v-if="quickSnapAllowance.exhausted" class="pick-count">{{ quickSnapExhaustedText(quickSnapAllowance.exhausted.limitReached) }}</span>
+            <span v-if="quickSnapEndArmedAt !== null" class="pick-count quicksnap-no-moves" role="alert">{{ $t('hud.quickSnapNoMovesConfirm') }}</span>
           </div>
           <template v-if="!touchModeActive" #actions>
-            <button v-if="quickSnapAllowance" class="pick-confirm" @click="gameStore.playerEndTurn()">{{ $t('hud.confirm') }}</button>
+            <button v-if="quickSnapAllowance" class="pick-confirm" data-testid="quick-snap-end" @click.stop="endQuickSnapClick()">{{ $t('hud.endQuickSnap') }}</button>
             <button v-else class="pick-confirm" :aria-disabled="highKickAnswerHeld" :data-held="highKickAnswerHeld"
               :title="highKickAnswerHeld ? $t('hud.highKickWaitingForLanding') : undefined" @click.stop="confirmHighKick()">{{ $t('hud.confirm') }}</button>
           </template>
@@ -24363,6 +24387,8 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
 /* Owner 10-26: the server's playerChoice descriptions, verbatim, under the pick prompt. */
 .pick-server-line { margin-top: 4px; color: var(--ui-muted); font-size: max(var(--ui-min-text-size, 12px), 0.8rem); line-height: 1.3; }
 .pick-server-line b { color: var(--ui-text); font-weight: 600; }
+/* Bug report 12-22: the zero-move warning must not read like the muted "Moved 0 / 6" count above it. */
+.pick-count.quicksnap-no-moves { color: var(--ui-accent); opacity: 1; font-weight: 700; }
 .quicksnap-confirm-stack {
   display: flex;
   flex-direction: column;

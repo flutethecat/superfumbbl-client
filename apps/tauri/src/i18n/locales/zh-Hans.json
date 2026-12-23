@@ -1464,6 +1464,8 @@
   "hud.push": "推离",
   "hud.quickSnap": "快攻！",
   "hud.quickSnapConfirmation": "快攻确认",
+  "hud.endQuickSnap": "结束快攻",
+  "hud.quickSnapNoMovesConfirm": "尚未移动任何球员：再次点击以结束快攻",
   "hud.refreshTheList": "刷新列表",
   "hud.refreshYourGames": "刷新你的比赛",
   "hud.rejoinGame": "重新加入比赛",

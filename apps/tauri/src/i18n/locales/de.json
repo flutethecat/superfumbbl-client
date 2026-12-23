@@ -1365,6 +1365,8 @@
   "hud.push": "Push",
   "hud.quickSnap": "Schneller Snap!",
   "hud.quickSnapConfirmation": "Bestätigung Schneller Snap",
+  "hud.endQuickSnap": "Schnellen Snap beenden",
+  "hud.quickSnapNoMovesConfirm": "Keine Spieler bewegt: zum Beenden des Schnellen Snaps erneut klicken",
   "hud.refreshTheList": "Liste aktualisieren",
   "hud.refreshYourGames": "Spiele aktualisieren",
   "hud.rejoinGame": "Wieder beitreten",

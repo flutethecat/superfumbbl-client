@@ -161,3 +161,33 @@ export function quickSnapCountText(available: number, used: number, limit: numbe
 export function quickSnapExhaustedText(limitReached: boolean): string {
   return limitReached ? 'Moved allowed number of players.' : 'No more open players available.';
 }
+
+/** Bug report 12-22 (Doomfox, g1976570): the Quick Snap panel opened and its Confirm was clicked 1.6 s later with no
+ *  player moved, ending Quick Snap unused (the setup confirm, on the same panel component, had been clicked seconds
+ *  before). Owner 12-22, option C: the button reads "End Quick Snap", ignores clicks for a moment after the panel
+ *  opens, and with no player moved asks for a second click. Rules and wire are unchanged: the final click still sends
+ *  the one CLIENT_END_TURN the server waits for. */
+export const QUICK_SNAP_END_OPEN_GUARD_MS = 500;
+/** A second click this soon after arming is the same double-click, not a decision. */
+export const QUICK_SNAP_END_REARM_GUARD_MS = 300;
+
+export type QuickSnapEndDecision = 'ignore' | 'arm' | 'end';
+
+export interface QuickSnapEndInput {
+  nowMs: number;
+  /** When the Quick Snap panel opened (ms, same clock as nowMs). */
+  openedAtMs: number;
+  /** Players moved so far (the server's absolute tally). */
+  moved: number;
+  /** When the zero-move warning was armed by a first click, or null. */
+  armedAtMs: number | null;
+  /** The server said no open player is left to move (kickoffSequenceActivationsExhausted limitReached=false). */
+  noOpenPlayers?: boolean;
+}
+
+export function quickSnapEndDecision(input: QuickSnapEndInput): QuickSnapEndDecision {
+  if (input.nowMs - input.openedAtMs < QUICK_SNAP_END_OPEN_GUARD_MS) return 'ignore';
+  if (input.moved > 0 || input.noOpenPlayers) return 'end'; // nothing could be moved: no second click to ask for
+  if (input.armedAtMs === null) return 'arm';
+  return input.nowMs - input.armedAtMs < QUICK_SNAP_END_REARM_GUARD_MS ? 'ignore' : 'end';
+}

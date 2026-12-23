@@ -1365,6 +1365,8 @@
   "hud.push": "Putadh",
   "hud.quickSnap": "Grad-ghluasad!",
   "hud.quickSnapConfirmation": "Daingneachadh grad-ghluasaid",
+  "hud.endQuickSnap": "Cuir crìoch air a' ghrad-ghluasad",
+  "hud.quickSnapNoMovesConfirm": "Cha deach cluicheadair sam bith a ghluasad: briog a-rithist gus crìoch a chur air a' ghrad-ghluasad",
   "hud.refreshTheList": "Ùraich an liosta",
   "hud.refreshYourGames": "Ùraich do chluichean",
   "hud.rejoinGame": "Till don chluiche",

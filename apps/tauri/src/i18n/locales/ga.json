@@ -1365,6 +1365,8 @@
   "hud.push": "Brú",
   "hud.quickSnap": "Pas Tapa!",
   "hud.quickSnapConfirmation": "Deimhniú Pas Tapa",
+  "hud.endQuickSnap": "Críochnaigh an Pas Tapa",
+  "hud.quickSnapNoMovesConfirm": "Níor bogadh aon imreoir: cliceáil arís chun an Pas Tapa a chríochnú",
   "hud.refreshTheList": "Athnuaigh an liosta",
   "hud.refreshYourGames": "Athnuaigh do chluichí",
   "hud.rejoinGame": "Isteach arís",

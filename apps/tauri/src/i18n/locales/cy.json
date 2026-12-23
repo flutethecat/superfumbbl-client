@@ -1365,6 +1365,8 @@
   "hud.push": "Gwthio",
   "hud.quickSnap": "Dechrau Sydyn!",
   "hud.quickSnapConfirmation": "Cadarnhau Dechrau Sydyn",
+  "hud.endQuickSnap": "Gorffen Dechrau Sydyn",
+  "hud.quickSnapNoMovesConfirm": "Dim chwaraewyr wedi symud: cliciwch eto i orffen Dechrau Sydyn",
   "hud.refreshTheList": "Adnewyddu’r rhestr",
   "hud.refreshYourGames": "Adnewyddu dy gemau",
   "hud.rejoinGame": "Ailymuno â’r gêm",

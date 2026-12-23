@@ -1365,6 +1365,8 @@
   "hud.push": "Guranje",
   "hud.quickSnap": "Brzi start!",
   "hud.quickSnapConfirmation": "Potvrda brzog starta",
+  "hud.endQuickSnap": "Završi brzi start",
+  "hud.quickSnapNoMovesConfirm": "Nijedan igrač nije pomeren: kliknite ponovo da završite brzi start",
   "hud.refreshTheList": "Osveži listu",
   "hud.refreshYourGames": "Osveži svoje igre",
   "hud.rejoinGame": "Ponovo uđi u igru",

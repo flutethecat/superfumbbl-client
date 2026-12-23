@@ -1464,6 +1464,8 @@
   "hud.push": "Push",
   "hud.quickSnap": "Quick Snap!",
   "hud.quickSnapConfirmation": "Quick Snap confirmation",
+  "hud.endQuickSnap": "End Quick Snap",
+  "hud.quickSnapNoMovesConfirm": "No players moved: click again to end Quick Snap",
   "hud.refreshTheList": "Refresh the list",
   "hud.refreshYourGames": "Refresh your games",
   "hud.rejoinGame": "Rejoin game",

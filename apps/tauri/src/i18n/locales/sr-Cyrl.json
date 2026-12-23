@@ -1365,6 +1365,8 @@
   "hud.push": "Гурање",
   "hud.quickSnap": "Брзи старт!",
   "hud.quickSnapConfirmation": "Потврда брзог старта",
+  "hud.endQuickSnap": "Заврши брзи старт",
+  "hud.quickSnapNoMovesConfirm": "Ниједан играч није померен: кликните поново да завршите брзи старт",
   "hud.refreshTheList": "Освежи листу",
   "hud.refreshYourGames": "Освежи своје игре",
   "hud.rejoinGame": "Поново уђи у игру",
