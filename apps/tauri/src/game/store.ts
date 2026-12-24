@@ -2109,6 +2109,10 @@ let coinRevealShown = false;                        // reveal presented on the r
 let coinRevealResult: 'heads' | 'tails' | null = null; // derived result, cross-checked vs the report (⚖ backstop)
 // #103: gameId at which the coin window armed — clearCinematics preserves the coin cluster while it matches the live game (clears only on a genuine game change; a spurious mid-window flush can't double the reveal / drop the offer).
 let coinArmedGameId: string | number | null = null;
+/** Bug report 12-24 (Brileto g1976472): which toss (game + half) the coin-family latches belong to. Overtime tosses
+ *  again in the same game, so the first toss's answered keys ('coin', 'receive', 'receiveGateArm') and its reveal
+ *  must not carry over - a carried 'coin' key silently dropped the overtime call. */
+let coinTossKey: string | null = null;
 let pendingCoinResultLog: string | null = null;
 
 function coinResultLogText(result: 'heads' | 'tails', coach: string, won: boolean, called: 'heads' | 'tails'): string {
@@ -4807,6 +4811,7 @@ function detectPregameCinematics(reports: Record<string, unknown>[], g: GameJson
     );
   }
   // #71: reveal already presented on the choice round-trip ⇒ SUPPRESS this late report cine; ⚖ backstop asserts the report agrees with the reconstruction (mismatch logged, never re-shown).
+  if (coin) beginCoinToss(g); // a seat that sees the result before (or without) the coin dialog still starts a fresh toss
   if (!suppressPresentation && coin && coinRevealShown) {
     if (coin.result !== coinRevealResult) logMatch('system', `⚠ #71 coin mismatch: report ${coin.result} vs derived ${coinRevealResult} (kept derived)`);
   } else if (!suppressPresentation && coin) {
@@ -16030,6 +16035,7 @@ function clearCinematics(hardGameBoundary = false) {
   if (!midCoinWindow) {
     finishCoinToss(false); state.coinChoicePrompt = null; state.receiveChoicePrompt = null;
     lastCoinCall = null; coinRevealShown = false; coinRevealResult = null; coinArmedGameId = null; // #71 fresh-game reset
+    coinTossKey = null; // the toss key goes with the latches it guards (kept, like them, through a same-game coin window)
     // Preserve a held pregame wait across same-game coin resync; clear it only on genuine game change.
     pendingPregameWait = null;
     if (pendingPregameWaitWatchdog) { cancelGameTimeout(pendingPregameWaitWatchdog); pendingPregameWaitWatchdog = null; }
@@ -30967,6 +30973,27 @@ function mySeatKicksOff(g: GameJson): boolean {
   return !!g.homePlaying === iAmHome;
 }
 
+/** Bug report 12-24 (Brileto g1976472): the server dialogs that are LIVE while turnMode is still setup-shaped. In
+ *  overtime the server is already in setup when it asks for the coin call and the kick/receive choice; a card played
+ *  on a player in the pre-setup inducement phase asks "which player" there too. Everything else seen in setup mode
+ *  is a leftover (the answered Solid Defence playerChoice) and stays skipped. */
+const SETUP_MODE_LIVE_DIALOGS = new Set(['coinChoice', 'coinThrow', 'receiveChoice', 'kickReceive']);
+export function isLiveSetupModeDialog(turnMode: string | null | undefined, dialog: { dialogId?: string; playerChoiceMode?: string } | null | undefined): boolean {
+  if (turnMode !== 'setup' || !dialog?.dialogId) return false; // never Solid Defence: only its answered leftover lives there
+  if (SETUP_MODE_LIVE_DIALOGS.has(dialog.dialogId)) return true;
+  return dialog.dialogId === 'playerChoice' && dialog.playerChoiceMode === 'card';
+}
+/** A new toss (game + half) starts with clean coin-family latches; a resync or rejoin inside the same toss keeps them.
+ *  The key is cleared with those latches by clearCinematics' fresh-game reset, and kept with them through a same-game
+ *  coin window, so a same-toss rejoin never replays the reveal. Called from the coin dialogs and from the coinThrow
+ *  report, whichever this seat sees first. */
+function beginCoinToss(g: GameJson) {
+  const key = `${String((g as { gameId?: string | number }).gameId ?? '')}:${String((g as { half?: number }).half ?? '')}`;
+  if (coinTossKey === key) return;
+  coinTossKey = key;
+  lastCoinCall = null; coinRevealShown = false; coinRevealResult = null;
+  pregameHandled.delete('coin'); pregameHandled.delete('receive'); pregameHandled.delete('receiveGateArm');
+}
 function drivePregameStep() {
   // Owner 10-13 / Astra kickconfirm-1 P1: a held kick-off square retires the moment it is no longer answerable
   // (ownership, a dialog, the ball in play, a phase change, the setting off), ABOVE every early-return branch below.
@@ -31036,9 +31063,13 @@ function drivePregameStep() {
   // return early (e.g. an opponent-addressed playerChoice), which would otherwise strand the card.
   if (state.yesNo?.key.startsWith('puntToCrowd:') && dlg !== 'puntToCrowd') clearYesNo();
   if (state.yesNo?.key.startsWith('pickUpChoice:') && dlg !== 'pickUpChoice') clearYesNo();
-  // When turnMode is setup-shaped, ignore the stale playerChoice dialog and enter setup handling.
+  // When turnMode is setup-shaped, ignore the stale playerChoice dialog and enter setup handling - except the dialogs
+  // that are live in setup mode (overtime coin toss / kick-receive, a card's player pick): those are answered first,
+  // with the setup surface held off until they resolve.
+  const liveSetupModeDialog = isLiveSetupModeDialog(g.turnMode, dialogParam as { dialogId?: string; playerChoiceMode?: string } | undefined);
+  if (liveSetupModeDialog) { clearSetupLoop(); if (state.setupPhase) state.setupPhase = null; }
   if ((!SETUP_TURN_MODES.has(g.turnMode ?? '') && g.turnMode !== DWARFEN_WISDOM_TURN_MODE)
-      || (wisdomPreMode && dlg === 'playerChoice'))
+      || (wisdomPreMode && dlg === 'playerChoice') || liveSetupModeDialog)
   switch (dlg) {
     case 'startGame':
       if (once('startGame')) sendCommand({ netCommandId: NetCommandId.CLIENT_START_GAME });
@@ -31129,6 +31160,7 @@ function drivePregameStep() {
       return;
     case 'coinChoice':
     case 'coinThrow': {
+      beginCoinToss(g);
       // coinChoice has no teamId; only the currently playing/calling coach may answer.
       const coinMySide = myTeamId === (g.teamHome as { teamId?: string }).teamId ? 'home' : 'away';
       const myCall = !!(g as { homePlaying?: boolean }).homePlaying === (coinMySide === 'home');
@@ -31155,6 +31187,7 @@ function drivePregameStep() {
     }
     case 'receiveChoice':
     case 'kickReceive': {
+      beginCoinToss(g); // a seat that missed this toss's coinChoice frame still drops the previous toss's latches
       // Owner 2026-07-04d: the toss WINNER picks kick/receive. INTERACTIVE (live UI + my team): surface the Kick/Receive card; headless auto-receives.
       const choosing = (dialogParam as { choosingTeamId?: string })?.choosingTeamId;
       // If we made the coin call, derive the immediate reveal from our call and winner; otherwise await the report.
