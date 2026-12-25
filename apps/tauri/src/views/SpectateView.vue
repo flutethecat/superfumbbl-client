@@ -58,7 +58,7 @@ import type { PlayerJson, GameJson } from '@fumbbl40k/ffb-protocol';
 import { fetch as tauriFetch } from '@tauri-apps/plugin-http';
 import { effectiveArmour, effectiveMovement, playerSkillDisplayNames, playerSkillNames, statsMechanicFor } from '@fumbbl40k/ffb-protocol';
 import { cardStatLine, positionStatLine } from '../game/statDisplay';
-import { gameStore, notePillPresentationSquare, reRollPromptScreenPosition, bindBallAnimating, bindPlayersAnimating, bindArmourDiceShowing, movementStepsPending } from '../game/store';
+import { gameStore, isLiveSetupModeDialog, notePillPresentationSquare, reRollPromptScreenPosition, bindBallAnimating, bindPlayersAnimating, bindArmourDiceShowing, movementStepsPending } from '../game/store';
 import { isRightStuffReRolledAction } from '../game/logic/ttmLandingPromptHold';
 import { prayerForWireValue } from '../game/prayerCatalog';
 import { playSound } from '../game/sounds';
@@ -5820,7 +5820,11 @@ watch(
 // Owner 2026-07-04: INTERACTIVE team setup — drive the zone shading + click-to-place.
 const selectedSetupPlayerId = ref<string | null>(null);
 const setupPhase = computed(() => gameStore.state.setupPhase);
-const opponentSetupNotice = computed(() => shouldShowOpponentSetupNotice({
+// Bug report 12-24 (Brileto g1976472): in overtime the server is in setup mode while it asks for the coin call and the
+// kick/receive choice. Nobody is setting up yet: no "Opponent is setting up" tag, and Confirm Setup is held.
+const liveSetupModeDialog = computed(() => isLiveSetupModeDialog(gameStore.game.value?.turnMode,
+  gameStore.game.value?.dialogParameter as { dialogId?: string; playerChoiceMode?: string } | null | undefined));
+const opponentSetupNotice = computed(() => !liveSetupModeDialog.value && shouldShowOpponentSetupNotice({
   mode: props.mode,
   isPlaying: gameStore.isPlaying.value,
   turnMode: gameStore.game.value?.turnMode,
@@ -17717,6 +17721,9 @@ function endTurn() {
   // real clientEndTurn for the CURRENT turnMode (also closes kick-off mini-phases).
   if (!gameStore.isPlaying.value) { gameStore.demoEndTurn(); return; }
   if (guardConfirmCard()) return; // owner 10-15: the open confirmation card is answered first
+  // Bug report 12-24: the overtime coin toss / kick-receive (or a card's player pick) is open in setup mode; Confirm
+  // Setup (button, key, pad) waits for it - the server is not accepting setup yet.
+  if (liveSetupModeDialog.value) return;
   // Sol r1 P1 (g1960010): in Hit and Run, End Turn is the same Cancel Hit and Run (CLIENT_END_TURN{hitAndRun} only
   // cancels the move-away) - never an idle-player warning, a plan clean-up or the End Turn latch. One shared latch.
   if (String(gameStore.game.value?.turnMode ?? '') === 'hitAndRun') { gameStore.cancelHitAndRun(); return; }
@@ -18639,7 +18646,7 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
           <span class="sb-cell sb-turn slot-left" :class="sbSlots.left" :data-active="sbLeftPanel?.playing ?? false"
             :title="$t('hud.uiPanel.p0TurnP1', { p0: sbLeftPanel?.coach ?? (sbSlots.left === 'home' ? $t('hud.uiPanel.home') : $t('hud.uiPanel.away')), p1: sbLeftPanel?.turnNr ?? 0 })">{{ $t('hud.uiPanel.turnP0', { p0: sbLeftPanel?.turnNr ?? 0 }) }}</span>
           <button v-if="gameStore.isPlaying.value && !touchModeActive" class="sb-cell end-turn"
-            :disabled="!gameStore.myTurn.value || endTurnUnavailableDuringReaction || !!squigForcedBlockInstruction"
+            :disabled="!gameStore.myTurn.value || endTurnUnavailableDuringReaction || !!squigForcedBlockInstruction || liveSetupModeDialog"
             :aria-disabled="highKickAnswerHeld || undefined"
             :data-held="highKickAnswerHeld"
             :data-opponent="!gameStore.myTurn.value"
@@ -18972,7 +18979,7 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
         <!-- Touch mode (spec-touch-mode-2026-11-12 section 4): the action center replaces the floating menu and the Confirm bars. -->
         <ActionCenter v-if="actionCenterModeNow !== 'hidden' || (touchModeActive && !!touchOverrideRows)" :mode="actionCenterModeNow === 'hidden' ? 'inspect' : actionCenterModeNow" :rows="actionCenterRows" :show-back="!!touchMenuRows"
           :override="touchOverrideRows" :confirm-label="touchConfirmLabel" :can-cancel="touchCanCancel || (actionCenterModeNow === 'respond' && !!touchStage)"
-          :end-turn-label="$t(touchEndControlNow.labelKey)" :end-turn-enabled="gameStore.myTurn.value && !endTurnUnavailableDuringReaction && !squigForcedBlockInstruction" :end-turn-held="highKickAnswerHeld"
+          :end-turn-label="$t(touchEndControlNow.labelKey)" :end-turn-enabled="gameStore.myTurn.value && !endTurnUnavailableDuringReaction && !squigForcedBlockInstruction && !liveSetupModeDialog" :end-turn-held="highKickAnswerHeld"
           :hold-ms="settings.touchEndTurnHoldMs" :button-px="settings.touchButtonSize"
           :turn-key="touchTurnKey" @run="runActionCenterRow" @confirm="touchConfirm()" @cancel="touchCancel()" @end-turn="touchEndTurn" @back="actionCenterBack()"
           @formations="setupPanelSection = 'templates'" @saved-setups="setupPanelSection = 'saved'; savedSetupsCollapsed = false" />
