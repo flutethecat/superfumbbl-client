@@ -57,6 +57,11 @@ function discriminatorFor(id: string, dp: Record<string, unknown>, ctx: DialogKe
       // sources). Its immutable payload is therefore the instance identity (upstream e7f9858a1
       // DialogReRollModifierChoiceParameter.toJsonValue keys).
       return reRollModifierChoiceSignature(dp);
+    case 'injuryModificationChoice':
+      // FFB 3.7.0: one decision can follow another with no null dialog between them (armour, then injury; the same group
+      // offered again after a pick). The payload is immutable, so it is the identity; an identical re-raise is told apart
+      // by its dialog object (dialogAlreadyAnswered).
+      return JSON.stringify([dp.defenderId ?? null, dp.title ?? null, dp.message ?? null, dp.modifierOptions ?? null]);
     case 'skillUse':
       return `${String(dp.playerId ?? '')}:${String(dp.skill ?? '')}`;
     case 'interception':

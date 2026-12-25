@@ -38,6 +38,8 @@ import { sharedReplayFileImporter } from '../../game/replay/replayFileImport';
 import PostGamePanel from '../../components/PostGamePanel.vue';
 import { loadPostGameSnapshot, postGameSnapshotKeys } from '../../game/postGameCache';
 import { postGameKey, type PostGameSnapshot } from '../../game/postGameProjection';
+import FumbblServerNotice from '../../components/FumbblServerNotice.vue';
+import { checkFumbblServer, fumbblPlayStopped } from '../../game/fumbblServerCheck';
 import CreateGameModal from './play/CreateGameModal.vue';
 import CoachCard from './play/CoachCard.vue';
 import { fetchFumbblCoachProfile, pruneStoredCoachProfiles, type FumbblCoachProfile } from '../../game/fumbblCoachProfile';
@@ -112,6 +114,7 @@ const activeCount = computed(() => activeGames.value.length + listedGames.value.
 // FFB server's own game list. Its rows render below the live ones with a Join.
 function openLobby(): void {
   if (!canResume.value) return;
+  if (fumbblPlayStopped()) return; // Refresh still reads the public lists; the notice says why no lobby opens
   const open = fumbblLobby.value;
   // already open for this coach: relist. A closed one, or one for a name changed since, is opened again.
   if (open?.ownLogin && open.coach.toLowerCase() === coach.value.toLowerCase() && fumbblLobbyState.value !== 'closed') { fumbblListGames(); return; }
@@ -152,7 +155,7 @@ watch(fumbblLobbyState, (state) => {
   if (!game) return;
   if (state === 'ready' && fumbblLobby.value?.ownLogin) {
     pendingResume.value = null;
-    fumbblJoinLoaded(game.id, toBrowserMatch(game));
+    fumbblJoinLoaded(game.id, toBrowserMatch(game), { rejoin: true });
   } else if (state === 'idle' || state === 'closed') pendingResume.value = null;
 });
 
@@ -231,7 +234,7 @@ void EXAMPLE_GAME_ID;
 function onDetailsKey(event: KeyboardEvent): void { if (event.key === 'Escape') closeDetails(); }
 
 // Owner 09-25: no auto-refresh — the Refresh button re-queries on demand.
-onMounted(() => { void followLogin(); void refreshActive(); void refreshRecent(); void refreshDetailsKeys(); void refreshCoachProfile(); });
+onMounted(() => { void checkFumbblServer(); void followLogin(); void refreshActive(); void refreshRecent(); void refreshDetailsKeys(); void refreshCoachProfile(); });
 watch(coach, () => { void refreshActive(); void refreshRecent(); void refreshCoachProfile(); });
 
 // ---- Loaded JNLP card ----
@@ -360,7 +363,7 @@ function launchListed(entry: GameListEntry): void {
       { side: ownSide(entry) ?? 'home', name: ownTeam.value?.name ?? '', coach: ownTeam.value?.coach ?? '', race: ownTeam.value?.race ?? '', score: 0, teamId: fumbblLobby.value?.teamId },
       { side: ownSide(entry) === 'away' ? 'home' : 'away', name: opponent.name, coach: opponent.coach ?? '', race: '', score: 0, teamId: opponent.teamId },
     ],
-  });
+  }, { rejoin: entryStarted(entry) });
 }
 
 // Owner 08-18: an explicit logoUrl resolves as before; a race-only team gets its in-game race crest (teamLogos.ts)
@@ -500,6 +503,7 @@ function crestFailed(url: string | null): void {
           </div>
         </header>
         <div class="lm-body lm-scroll">
+          <FumbblServerNotice />
           <p v-if="!coach" class="lm-empty">{{ $t('play.listCard.setYourFumbblCoach') }}</p>
 
           <template v-if="fumbblLobby">
@@ -666,6 +670,7 @@ function crestFailed(url: string | null): void {
         <button class="bevel" type="button" @click="fileInput?.click()"><DisplayCaps :text="$t('play.openJnlp')" /></button>
       </div>
     </header>
+    <FumbblServerNotice />
     <p v-if="loadError" class="load-error" role="alert">{{ loadError }}</p>
 
     <div class="play-body">

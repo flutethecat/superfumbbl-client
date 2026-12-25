@@ -186,7 +186,7 @@ function decision(model: GameJson, cursor: SpectatorCursor, previous: SpectatorD
   if (!raw?.dialogId) return null;
   const playerId = raw.playerId == null ? null : String(raw.playerId);
   const team = [model.teamHome, model.teamAway].find((team) =>
-    team.teamId === raw.teamId || (playerId && team.playerArray.some((p) => p.playerId === playerId)));
+    (raw.teamId != null && String(team.teamId) === String(raw.teamId)) || (playerId && team.playerArray.some((p) => p.playerId === playerId)));
   const payload = structuredClone(raw);
   const unchanged = previous && JSON.stringify(previous.payload) === JSON.stringify(payload);
   return {

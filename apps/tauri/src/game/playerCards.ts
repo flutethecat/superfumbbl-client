@@ -179,6 +179,7 @@ export interface DecisionCardStoreState {
   inducementUse?: Maybe<object>;
   wizardTargetConfirm?: Maybe<object>;
   sendOff?: Maybe<object>;
+  injuryModificationChoice?: Maybe<object>;
   playerPick?: Maybe<{ key: string; declinable: boolean }>;
 }
 /** A decision card owns input: a reroll / skill / block-dice / follow-up / apothecary / yes-no / list / inducement
@@ -194,7 +195,7 @@ export function decisionCardOpen(st: DecisionCardStoreState): boolean {
     || !!st.coinChoicePrompt || !!st.receiveChoicePrompt
     || !!st.apothecaryChoice?.mine || !!st.apothecaryD16?.mine || !!st.injuryInteraction?.mine
     || !!st.kickSkill || !!st.cardChoice || !!st.cardBuy || !!st.inducementBuy || !!st.inducementUse
-    || !!st.wizardTargetConfirm || !!st.sendOff;
+    || !!st.wizardTargetConfirm || !!st.sendOff || !!st.injuryModificationChoice;
 }
 
 export interface PlayerCardsInputOwnership {

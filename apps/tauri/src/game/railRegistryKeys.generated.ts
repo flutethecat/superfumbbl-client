@@ -92,6 +92,7 @@ export const DIALOG_IDS = [
   "reRollModifierChoice",
   "reRollFallback",
   "skillSettings",
+  "injuryModificationChoice",
 ] as const;
 
 export type DialogId = (typeof DIALOG_IDS)[number];

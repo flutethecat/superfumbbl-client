@@ -1,5 +1,6 @@
 import { createGameSession } from './gameSessionFactory';
 import { forkFeaturesEnabled } from './forkAccess';
+import { fumbblUnapprovedVersion, refuseFumbblPlay } from './fumbblServerCheck';
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   GameSession,
@@ -708,13 +709,20 @@ export function fumbblJoinByName(): void {
   const lobby = fumbblLobby.value;
   const gameName = fumbblLobbyGameName.value;
   if (!lobby || !gameName.trim()) return;
+  if (refuseFumbblPlay(lobby.coach)) return;
   connectFumbblPlayer(lobby, { gameName });
 }
 
 /** The Play blade spends the loaded token through the same implementation as both lobby paths. */
-export function fumbblJoinLoaded(gameId?: number, match?: BrowserMatch): void {
+export function fumbblJoinLoaded(
+  gameId?: number,
+  match?: BrowserMatch,
+  /** the game is already in progress: only the join gate may refuse it */
+  options: { rejoin?: boolean } = {},
+): void {
   const lobby = fumbblLobby.value;
   if (!lobby || (gameId !== undefined && (!Number.isInteger(gameId) || gameId <= 0))) return;
+  if (!options.rejoin && refuseFumbblPlay(lobby.coach)) return;
   const ownTeam = match?.teams.find((team) => lobby.teamId && String(team.teamId ?? '') === lobby.teamId)
     ?? match?.teams.find((team) => team.coach?.toLowerCase() === lobby.coach.toLowerCase());
   // Owner 09-24: an own-login lobby has no team until the coach picks a listed game — take it from the entry.
@@ -754,7 +762,7 @@ watch(fumbblLobbyState, (state) => {
 });
 
 export type JnlpRouteResult =
-  | 'blocked' // owner 10-17: refused by the launch gate (a required update is pending)
+  | 'blocked' // refused before any connection: a required update is pending (owner 10-17), or FUMBBL's server version is not approved
   | 'fork-player'
   | 'fumbbl-player'
   | 'fumbbl-staged'
@@ -877,6 +885,13 @@ export function routeJnlpRequest(
       liveSet(jnlpEntryError, 'value', () => t('jnlp.text.thisBuildIsSpectator'));
       logJnlp(lt('jnlp.text.thisBuildIsSpectator')); // the log keeps English (Astra r2)
       return 'invalid';
+    }
+    // The file's one-time token is not spent, so the coach can still open it with the main FUMBBL client.
+    if (refuseFumbblPlay(request.coach ?? null)) {
+      const serverVersion = fumbblUnapprovedVersion.value ?? '?';
+      liveSet(jnlpEntryError, 'value', () => t('play.fumbblServerNotice', { serverVersion }));
+      logJnlp(lt('play.fumbblServerNotice', { serverVersion })); // the log keeps English
+      return 'blocked';
     }
     // P1 10-06: say which join fields the file carried (values only for the non-secret ids; never the token)
     logJnlp(`jnlp: FUMBBL player request: gameId ${request.gameId ?? 'none'}, teamId ${request.teamId || 'none'}, teamName ${request.teamName ? 'present' : 'none'}, coach ${request.coach ? 'present' : 'none'}, auth token present`);

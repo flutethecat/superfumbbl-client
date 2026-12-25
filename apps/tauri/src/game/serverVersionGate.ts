@@ -34,14 +34,19 @@ import type { ClientMode, ServerCommandVersion } from '@fumbbl40k/ffb-protocol';
  *  the Bullseye rework reuses skillUse dialogs the client already answers; the pass, Steady Footing, Team Captain,
  *  Crushing Blow and Grab/Sidestep changes need nothing. Bretonnian Pastries does not match upstream's merged wire yet:
  *  a 3.6.0 game that enables it refused the coach seat (pastriesSeatRefusal) in 1.0.353 only; the next patch answers
- *  upstream's merged Pastries wire and lifts that stop. */
-export const APPROVED_FFB_SERVER_VERSIONS: readonly string[] = ['3.3.1', '3.4.0', '3.5.0', '3.6.0'];
+ *  upstream's merged Pastries wire and lifts that stop.
+ *
+ *  2026-12-25: 3.7.0 = FUMBBL's live game server from 2026-12-24/25 (the serverVersion of a coach's bug report; upstream
+ *  ade5f8a5e). Its new BB2025 armour / injury modification dialog (injuryModificationChoice ->
+ *  clientInjuryModificationChoice) is answered by this client. */
+export const APPROVED_FFB_SERVER_VERSIONS: readonly string[] = ['3.3.1', '3.4.0', '3.5.0', '3.6.0', '3.7.0'];
 
 /** The FFB protocol versions this client speaks (the join identification reports the newest). Separate from the
  *  coach-seat approval list above: suspending a server version must not change what the client says it speaks.
  *  2026-12-03: 3.5.0 added with its approval (clientIdentity: approving a server version moves our protocol forward).
+ *  2026-12-25: 3.7.0 added with its approval.
  *  The join's protocolVersion is logged by the server only (ServerCommandHandlerJoin), never checked. */
-export const SPOKEN_FFB_PROTOCOL_VERSIONS: readonly string[] = ['3.3.1', '3.4.0', '3.5.0', '3.6.0'];
+export const SPOKEN_FFB_PROTOCOL_VERSIONS: readonly string[] = ['3.3.1', '3.4.0', '3.5.0', '3.6.0', '3.7.0'];
 
 export interface ServerVersionBlock {
   /** The server's announced version. */

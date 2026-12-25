@@ -135,6 +135,7 @@ import { blastinStaleRerollDialog, blastinChooserIsMe, blastinChoosingText, blas
 import { endActionConfirmText, actingTeamBlitzUsed } from './logic/blitzConsumedCopy';
 import { availableActions, actingHasActed, declaresAllowed, movesRandomly, playerPinned, adjacentDownEnemyIds, handOffCatcherAllowed, isBallCarrier, passTargetAllowed, passAnySquareAvailable, PASS_CLICK_THROWS_AT_ANY_PLAYER_SQUARE, throwMateCanPickUp, blitzBlockMoveAvailable, blitzBlockMoveVerdict, blitzBlockFitsAfterSteps, rushPromptBeforeAttack, BALL_AND_CHAIN_PREVENTED_DECLARES, moveSquareInfo, blockAlternativeOffers, BLOCK_KIND_LABEL, chompAvailableAgainst, canBeBlocked, catchOfTheDayAvailable, goredByTheBullAvailable, hasUnusedSkillNamed, highKickNomineeIds, incorporealAvailable, incorporealIsActive, onTheBallReactionAvailability, serverMoveSquares, sameSquare, normSquare, ttmRangeSquares, kickEmCommitAllowed, kickEmTargetIds, blastinTargetIds, hasWideRailActivationRuleForAction, wideRailActivationOptions, zoatBlitzTargetStageHeld, zoatBlitzTargetAcked, zoatBlitzGazeSendable, adjacentStandingEnemyIds, handOffReceiverIdsFrom, squigActingPlayerRefusal, squigOutboundCommandRefusal, hasSquigRage, squigRefusalText, squigBlockForced, squigChangeActionAvailable, squigRollRequired, squigActivationBlocks, squigAwaitingDeclaration, squigBlitzTargetSelfClickReturns, type SquigRefusal, type WideRailActivationOption } from './logic/availableActions';
 import { dialogInstanceKey } from './logic/dialogDispatch';
+import { INJURY_MODIFICATION_DIALOG, buildInjuryModificationCommand, injuryModificationOffer, injuryModificationWaitingFromGame, type InjuryModificationOffer } from './injuryModificationChoice';
 import { RE_ROLL_FOR_TARGETS_PROPERTIES, buildOpponentBlockSelectionCommand, buildReRollForTargetsCommand, opponentBlockSelectionRows, opponentBlockSelectionTeamId, reRollForTargetsOptions, reRollForTargetsPropertiesOptions, reRollForTargetsTargets } from './multiBlockTargetDialogs';
 /** reRollForTargets and its current-server form reRollForTargetsProperties share one card, answer and decline. */
 const isReRollForTargetsDialog = (id: unknown): boolean => id === 'reRollForTargets' || id === RE_ROLL_FOR_TARGETS_PROPERTIES;
@@ -884,6 +885,10 @@ const legacyState = reactive({
     seq: number;
     instanceKey: string | null;
   } | null,
+  /** FFB 3.7.0 `injuryModificationChoice`: the server asks MY team (dialog `teamId`) which optional armour / injury
+   *  modification to use, or none. Armed once per dialog OBJECT (the next decision can follow at once, even with the same
+   *  content); options stay in the server's order. Never armed for another seat (injuryModificationWaiting). */
+  injuryModificationChoice: null as (InjuryModificationOffer & { seq: number; instanceKey: string | null }) | null,
   /** #39 (Meero SR-59): SERVER game clock — RAW mirror of the 1000ms SERVER_GAME_TIME tick (no modelChanges). Display smooths gameTime but RAW-SNAPS turnTime (server stops it during dialogs, no running flag on wire — GC-1). ⚖ GC-2: timeout/WHISTLE are the SERVER's via syncGameModel, NEVER derived from this clock. Presentation-only. */
   gameClock: null as { gameTime: number; turnTime: number; syncAt: number; frozen?: boolean } | null,
   /** `skillUse` dialog: zoom + tooltip; `mine` = acting coach (real YES/NO), spectators see it informationally; minimumRoll<=0 = no roll needed. */
@@ -1504,6 +1509,8 @@ const legacyState = reactive({
   /** Owner 10-05: "Waiting for <Coach> to choose a push direction" for every seat but the choosing coach. */
   pushWaiting: null as { message: string } | null,
   reRollWaiting: null as { message: string } | null, // owner 10-07: the other coach's pass/catch reroll decision
+  /** FFB 3.7.0: the other seats' notice while a coach answers `injuryModificationChoice`. Re-derived every frame. */
+  injuryModificationWaiting: null as { title: string; message: string } | null,
   /** Pastries lane 10-23: the other seats' notice while a coach answers a player-aimed `useInducement` (Bretonnian Pastries / Igor). */
   useInducementWaiting: null as { title: string; message: string } | null,
   /** Owner 07-03: TURNOVER splash (failed action only — not TD/voluntary/drive change), raised after a real non-TD turnEnd and other anims settle. */
@@ -1638,6 +1645,8 @@ function spectatorHud(position: SpectatorPublishedPosition): Partial<typeof lega
     pickMeUpWaiting: passive.pickMeUpWaiting,
     pushWaiting: passive.pushWaiting,
     reRollWaiting: passive.reRollWaiting,
+    injuryModificationWaiting: passive.injuryModificationWaiting,
+    injuryModificationChoice: null,
     useInducementWaiting: passive.useInducementWaiting,
     followupChoice: null,
     skillChoice: passive.skillChoice ? { ...passive.skillChoice, mine: false, seq } : null,
@@ -1695,11 +1704,12 @@ const state = new Proxy(legacyState, {
   get(target, key, receiver) {
     const position = spectatorPublication.position.value;
     if (position) {
-      if ((key === 'chargeWaiting' || key === 'touchbackWaiting' || key === 'kickoffWaiting' || key === 'keywordWaiting' || key === 'solidDefenceWaiting' || key === 'swarmingWaiting' || key === 'quickSnapWaiting' || key === 'pickMeUpWaiting' || key === 'pushWaiting' || key === 'reRollWaiting' || key === 'onTheBallWaiting' || key === 'useInducementWaiting') && spectatorNoticesRetiredFor.value === position) return null;
+      if ((key === 'chargeWaiting' || key === 'touchbackWaiting' || key === 'kickoffWaiting' || key === 'keywordWaiting' || key === 'solidDefenceWaiting' || key === 'swarmingWaiting' || key === 'quickSnapWaiting' || key === 'pickMeUpWaiting' || key === 'pushWaiting' || key === 'reRollWaiting' || key === 'onTheBallWaiting' || key === 'useInducementWaiting' || key === 'injuryModificationWaiting') && spectatorNoticesRetiredFor.value === position) return null;
       if (key === 'prayerChoiceWait' && publishedPrayerWaitHeld.value) return null;
       if (key === 'keywordWaiting' && !offerTransportAlive) return null; // Sol r1: a position drained after the socket closed never re-raises it
       if (key === 'swarmingWaiting' && !offerTransportAlive) return null; // Sol r2 P2-2: likewise
       if (key === 'quickSnapWaiting' && !offerTransportAlive) return null; // owner 11-01: likewise
+      if (key === 'injuryModificationWaiting' && (!offerTransportAlive || target.gameShutdown)) return null; // likewise, and after a shutdown
       if (key === 'log') return composeLogLanes<LogEntry>({
         connection: visibleLogLanes.connection, chat: visibleLogLanes.chat,
         match: position.checkpoint.durableProjection.log.map((row) => ({ order: row.ingressOrder, receivedWallAt: row.receivedWallAt,
@@ -9752,8 +9762,9 @@ export function installOfferTransportTestHarness(): { lose(): void; alive(): boo
  *  test seam, so a test drives the real path). Frames still draining afterwards see offerTransportAlive false. */
 function teardownPassiveSurfacesOnTransportClose(): void {
   retireOfferHoldsOnTransportLoss(); // Astra r3: a dropped socket never echoes the offer's end (auto-reconnect too)
+  clearInjuryModificationChoice(); // cannot be answered on this socket; the next snapshot raises it again
   state.waitingForMatch = null; // connection ended — drop the waiting modal
-  state.onTheBallWaiting = null; state.chargeWaiting = null; state.touchbackWaiting = null; state.kickoffWaiting = null; state.keywordWaiting = null; state.solidDefenceWaiting = null; state.swarmingWaiting = null; state.quickSnapWaiting = null; state.pickMeUpWaiting = null; state.pushWaiting = null; state.reRollWaiting = null; state.useInducementWaiting = null;
+  state.onTheBallWaiting = null; state.chargeWaiting = null; state.touchbackWaiting = null; state.kickoffWaiting = null; state.keywordWaiting = null; state.solidDefenceWaiting = null; state.swarmingWaiting = null; state.quickSnapWaiting = null; state.pickMeUpWaiting = null; state.pushWaiting = null; state.reRollWaiting = null; state.injuryModificationWaiting = null; state.useInducementWaiting = null;
   clearSendOffWaiting();
   clearGettingEvenSplash(); clearHitAndRunSplash(); clearSwarmingSplash(); // Sol r1: no toast timer / queued splash outlives the socket
   swarmingAmountByTeam.clear(); clearPlayerCountLatches(); // Sol r1 P2-2: a latched Swarming amount (or pick count) never outlives the socket
@@ -10620,6 +10631,7 @@ let liveRegenerationOffer: RegenerationElectionOffer | null = null;
  *  sendAnsweredDialogCommand). A re-raise is a new object and re-arms. */
 let liveOpponentBlockDialog: object | null = null;
 let liveReRollForTargetsDialog: object | null = null;
+let liveInjuryModificationDialog: object | null = null;
 /** Headless only: dialog objects already answered by the bot default (one answer per server raise). */
 const headlessMultiTargetAnswered = new WeakSet<object>();
 let liveRegenerationChoices = new Map<string, RegenerationElectionChoice>();
@@ -15969,6 +15981,7 @@ function resetPlayback() {
   state.blitzBlockChoice = null; // #111: drop a held block-choice on fresh game / disconnect (fail-safe)
   state.multiBlockSel = null; // #58: no stale multi-block target selection across games / reconnects (ML-7 hygiene)
   state.multiBlockResolution = null; // #58: no stale multi-block resolution surface across games / reconnects
+  clearInjuryModificationChoice();
   clearMultiBlockTargetDialogs(); // no stale opponent-block / reroll-for-targets surface across games / reconnects
   state.gameClock = null; // #39: fresh game / disconnect — drop the server clock mirror (re-syncs on the next tick)
   state.kickoffVictimSplash = null; // #131: no stale kickoff victim-splash across games / reconnects
@@ -16026,6 +16039,7 @@ function clearCinematics(hardGameBoundary = false) {
   dropDeferredPassiveSkillCard(); // owner 11-01: game change / resync - a held passive skill card never shows
   clearPassiveSkillCardLinger();
   dropPublishedSkillCardPresentation();
+  clearInjuryModificationChoice(); // a dialog still live arms its card again on the next frame
   dodgySnackGen += 1;
   state.blockTargetCue = null; state.foulTargetCue = null; state.pushArrows = null;
   // Preserve the active coin-reveal cluster across same-game resync; clear it only outside that window.
@@ -16100,7 +16114,7 @@ function clearCinematics(hardGameBoundary = false) {
   clearPlayerPick(); clearYesNo(); clearInjuryInteraction(); // Phase 3c: drop a stale injury gate
   state.followupChoice = null; state.followupIndicator = null; state.followupFlash = null;
   state.onTheBallMover = null;
-  state.onTheBallWaiting = null; state.chargeWaiting = null; state.touchbackWaiting = null; state.kickoffWaiting = null; state.keywordWaiting = null; state.solidDefenceWaiting = null; state.swarmingWaiting = null; state.quickSnapWaiting = null; state.pickMeUpWaiting = null; state.pushWaiting = null; state.reRollWaiting = null; state.useInducementWaiting = null;
+  state.onTheBallWaiting = null; state.chargeWaiting = null; state.touchbackWaiting = null; state.kickoffWaiting = null; state.keywordWaiting = null; state.solidDefenceWaiting = null; state.swarmingWaiting = null; state.quickSnapWaiting = null; state.pickMeUpWaiting = null; state.pushWaiting = null; state.reRollWaiting = null; state.injuryModificationWaiting = null; state.useInducementWaiting = null;
   pendingFollowup = null; lastPushFrom.clear(); armourAfterFollow = null; // 08-19: drop withheld armour dice
   pushFollowWatch = null; followupResolvedWhileOpen = null; noDialogStayKey = null; armourRevealScheduled = 0; armourRevealGeneration++; // owner 10-13
   armourPublishPending = 0; armourPublishGeneration++; armourPublishedWakes.clear(); // owner 10-20
@@ -16253,7 +16267,7 @@ function clearLeaveGameResidualState(): void {
   state.rollModal = null;
   state.opponentReviewingDice = false;
   state.opponentChoicePending = null; state.opponentChoicePendingPlayerId = null; state.blastinBeat = null; state.blastinBeatKey = null; blastinNoticeKey = null;
-  state.onTheBallWaiting = null; state.chargeWaiting = null; state.touchbackWaiting = null; state.kickoffWaiting = null; state.keywordWaiting = null; state.solidDefenceWaiting = null; state.swarmingWaiting = null; state.quickSnapWaiting = null; state.pickMeUpWaiting = null; state.pushWaiting = null; state.reRollWaiting = null; state.useInducementWaiting = null;
+  state.onTheBallWaiting = null; state.chargeWaiting = null; state.touchbackWaiting = null; state.kickoffWaiting = null; state.keywordWaiting = null; state.solidDefenceWaiting = null; state.swarmingWaiting = null; state.quickSnapWaiting = null; state.pickMeUpWaiting = null; state.pushWaiting = null; state.reRollWaiting = null; state.injuryModificationWaiting = null; state.useInducementWaiting = null;
   state.stallerDetected = null;
   state.bncScatter = null;
   state.armorDice = null;
@@ -18819,7 +18833,7 @@ function plannerPromptPending(opts: { ignoreKickEmPicker?: boolean } = {}): bool
   const pick = opts.ignoreKickEmPicker && state.playerPick?.key.startsWith('kickEmTarget:') ? null : state.playerPick;
   return !!(state.reRollPrompt || (state.skillChoice && !state.skillChoice.lingering) || state.followupChoice || pick
     || state.pushChoice || state.blockPartial || state.multiBlockResolution || state.opponentBlockSelection || state.reRollForTargets
-    || state.injuryInteraction || state.yesNo
+    || state.injuryModificationChoice || state.injuryInteraction || state.yesNo
     || state.blitzBlockChoice || state.foulChoiceHold); // S42 + #111: a held blitz block-commit flavor choice pauses the queue + exempts the watchdog
 }
 /** Owner 10-21 (game-load rank panel, Astra r1-r2): a decision card ADDRESSED TO THE LOCAL COACH is up. Each card
@@ -18830,7 +18844,7 @@ function plannerPromptPending(opts: { ignoreKickEmPicker?: boolean } = {}): bool
  *     Bribe; the opponent sees sendOffWaiting), opponentBlockSelection (my defensive multi-block choice), inducementBuy
  *     (I hold the live buy dialog - the view's induceCanAct), the setup rejection (setupPhase.setupErrors), the coin
  *     call / kick-or-receive cards, the kick placement and the kick-skill election, yesNo, selectSkill / Weather /
- *     Position, inducementUse, playerPick, followupChoice, pushChoice, reRollForTargets, blitzBlockChoice and the
+ *     Position, inducementUse, playerPick, followupChoice, pushChoice, reRollForTargets, injuryModificationChoice, blitzBlockChoice and the
  *     foul choice hold.
  *  The block / multi-block cards carry a live chooser projection only the view has (blockDialogMine /
  *  multiBlockDialogMine): rankPanelInputPending (game/gameLoadRankPanel.ts) adds them. Model-level holds
@@ -18845,7 +18859,7 @@ function localDecisionCardOpen(opts: { besidesInducementBuy?: boolean } = {}): b
     || state.sendOff || state.opponentBlockSelection || (!opts.besidesInducementBuy && state.inducementBuy) || (state.setupPhase?.setupErrors.length ?? 0) > 0
     || state.coinChoicePrompt || state.receiveChoicePrompt || state.kickPlacement || state.kickSkill
     || state.yesNo || state.selectSkill || state.selectWeather || state.selectPosition || state.inducementUse
-    || state.playerPick || state.followupChoice || state.pushChoice || state.reRollForTargets
+    || state.playerPick || state.followupChoice || state.pushChoice || state.reRollForTargets || state.injuryModificationChoice
     || state.blitzBlockChoice || state.foulChoiceHold);
 }
 /** Start a declare→move→act plan. `route` excludes the start square (may be empty = 0-waypoint declare→act). */
@@ -20926,6 +20940,10 @@ export function installSkillUseClearTestHarness(
   freezeInjuryPresentation(): void;
   /** Owner 11-01 (Sol r1 P2): the socket drops under the client (retireOfferHoldsOnTransportLoss). */
   transportLoss(): void;
+  /** The socket closes (the seated close handler's teardown). */
+  socketClose(): void;
+  /** The server ends the match (handleGameShutdown; the board stays). */
+  shutdown(): void;
   card(): typeof state.skillChoice;
   /** Owner 08-19: the used/declined skill TOAST arm (a declined Stand Firm must ride this, never a card). */
   skillUsed(): typeof state.skillUsed;
@@ -20960,6 +20978,7 @@ export function installSkillUseClearTestHarness(
   const priorSkillDecisionProjection = visibleSkillDecisionProjection;
   const priorSkillDialog = visibleSkillDialog;
   const priorSkillOccurrence = visibleSkillOccurrence;
+  const priorShutdown = state.gameShutdown;
 
   const priorPendingRailCommands = new Map(pendingRailCommands);
   // Owner 11-01: no injury slot / pill / held passive card of an earlier case leaks into this one.
@@ -21010,6 +21029,8 @@ export function installSkillUseClearTestHarness(
     passiveCardDeferred: () => deferredPassiveSkillCard !== null,
     freezeInjuryPresentation: () => clearAllGameTimeouts(),
     transportLoss: () => retireOfferHoldsOnTransportLoss(),
+    socketClose: () => teardownPassiveSurfacesOnTransportClose(),
+    shutdown: () => handleGameShutdown(1000),
     card: () => state.skillChoice,
     skillUsed: () => state.skillUsed,
     armorDice: () => state.armorDice,
@@ -21030,6 +21051,7 @@ export function installSkillUseClearTestHarness(
       play.active = priorPlay.active;
       play.coach = priorPlay.coach;
       play.autoPregame = priorPlay.autoPregame;
+      state.gameShutdown = priorShutdown;
       state.skillChoice = priorChoice;
       state.skillUsed = priorSkillUsed;
       state.opponentChoicePending = priorOpponentPending;
@@ -24734,6 +24756,8 @@ const OWN_DIALOG_ANSWER_COMMANDS = new Set<string>([
   NetCommandId.CLIENT_PUNT_TO_CROWD,
   // S36: the modifier pick of an owned `reRollModifierChoice` dialog.
   NetCommandId.CLIENT_RE_ROLL_MODIFIER_CHOICE,
+  // FFB 3.7.0: the armour / injury modification pick of an owned `injuryModificationChoice` dialog.
+  NetCommandId.CLIENT_INJURY_MODIFICATION_CHOICE,
   NetCommandId.CLIENT_PICK_UP_CHOICE,
   NetCommandId.CLIENT_USE_CHAINSAW,
   // BB2025 Multiple Block per-target answers (reRollBlockForTargetsProperties / opponentBlockSelectionProperties /
@@ -27354,6 +27378,36 @@ function surfaceMultiBlockResolution(dp: Record<string, unknown>, reports: reado
   });
   state.multiBlockResolution = { blockerId, rolls, seq: (state.multiBlockResolution?.seq ?? 0) + 1 };
 }
+function clearInjuryModificationChoice(): void {
+  if (state.injuryModificationChoice) state.injuryModificationChoice = null;
+  liveInjuryModificationDialog = null;
+}
+/** FFB 3.7.0: arm the asked coach's armour / injury modification card. Caller has checked the dialog is MY team's. */
+function surfaceInjuryModificationChoice(g: GameJson, dp: object): void {
+  if (!offerTransportAlive || state.gameShutdown) return; // a frame drained after a close or a shutdown never raises it again
+  if (dialogAlreadyAnswered()) { state.injuryModificationChoice = null; return; } // answered; the server's next raise is a new object
+  if (state.injuryModificationChoice && liveInjuryModificationDialog === dp) return; // already armed for this exact raise
+  const offer = injuryModificationOffer(dp);
+  if (!offer) { clearInjuryModificationChoice(); return; }
+  liveInjuryModificationDialog = dp;
+  state.injuryModificationChoice = { ...offer, seq: ++injuryModificationSeq, instanceKey: dialogInstanceKey(g) };
+}
+/** Monotonic, so a card armed after an answered one (state null in between) is still a new `seq` for the view. */
+let injuryModificationSeq = 0;
+/** Latches fail open: how long an accepted answer may leave its exact dialog standing before the coach may answer again. */
+const INJURY_MODIFICATION_RECOVERY_MS = 8000;
+/** The server ignores an answer it does not accept and keeps its dialog; the card then comes back. Sends nothing. */
+function armInjuryModificationRecovery(instanceRef: object, instanceKey: string | null): void {
+  const gameId = String(game.value?.gameId ?? '');
+  scheduleGameTimeout(() => {
+    const g = game.value;
+    if (!g || !play.active || String(g.gameId ?? '') !== gameId) return;
+    if (g.dialogParameter !== instanceRef || !dialogInstanceLive(instanceKey)) return; // the server moved on
+    if (answeredDialogInstanceRef === instanceRef) clearAnsweredDialogInstance();
+    resolvePlayFollowups(); // the frame path decides again whether this seat gets the card (my team, a human surface)
+    if (state.injuryModificationChoice) log('system', 'play: injury modification answer not taken by the server - choose again');
+  }, INJURY_MODIFICATION_RECOVERY_MS);
+}
 function clearMultiBlockTargetDialogs(): void {
   state.opponentBlockSelection = null;
   state.reRollForTargets = null;
@@ -28368,6 +28422,7 @@ function resolvePlayFollowups(reports: readonly Record<string, unknown>[] = []) 
   if (initialDialogId !== 'reRollRegenerationMultiple') clearRegenerationElection();
   if (initialDialogId !== 'opponentBlockSelectionProperties') { state.opponentBlockSelection = null; liveOpponentBlockDialog = null; }
   if (!isReRollForTargetsDialog(initialDialogId)) { state.reRollForTargets = null; liveReRollForTargetsDialog = null; }
+  if (liveInjuryModificationDialog && g.dialogParameter !== liveInjuryModificationDialog) clearInjuryModificationChoice();
   // C8: the server's concedeGame CONFIRM dialog (the reply to our request) can arrive
   // in ANY turn mode — mid-drive from the Game Menu, turnMode 'setup' from the setup
   // panel's Concede, or a kickoff mini-turn — so handle it BEFORE the regular-mode
@@ -28951,6 +29006,12 @@ function resolvePlayFollowups(reports: readonly Record<string, unknown>[] = []) 
     if (next && dp && !headlessMultiTargetAnswered.has(dp) && sendCommand(buildOpponentBlockSelectionCommand(next.targetId, 0))) {
       headlessMultiTargetAnswered.add(dp);
     }
+    return;
+  }
+  // FFB 3.7.0: the dialog's `teamId` names the asked coach (either side's turn). A seat with no human surface leaves it
+  // standing: the client never answers a server dialog on its own.
+  if (dlg === INJURY_MODIFICATION_DIALOG) {
+    if (String(dp?.teamId ?? '') === String(myTeamId ?? '') && myTeamId && humanReRollSurface()) surfaceInjuryModificationChoice(g, dp as object);
     return;
   }
   // BB2025 Foul Appearance in a Multiple Block: the ATTACKING coach (dialog playerId = acting player) picks a failed
@@ -29791,6 +29852,21 @@ function forceAdvanceCurrentState(
       state.reRollForTargets = null;
       return finish('declined the reroll');
     }
+    // FFB 3.7.0: an empty skillArray is the server's own decline (the dialog's None). Mine only, once per occurrence.
+    case INJURY_MODIFICATION_DIALOG: {
+      const live = g.dialogParameter as object | null | undefined;
+      const askedTeam = String((dp as { teamId?: unknown } | undefined)?.teamId ?? '');
+      if (!askedTeam || askedTeam !== String((myPlayTeam(g) as { teamId?: string } | undefined)?.teamId ?? '')) return finish('the injury modification belongs to the other seat');
+      if (!live || game.value?.dialogParameter !== live || dialogAlreadyAnswered()) return finish('the injury modification was already answered');
+      const instanceKey = dialogInstanceKey(g);
+      const accepted = sendAnsweredDialogCommand(buildInjuryModificationCommand(null), instanceKey, live);
+      sent = accepted || sent;
+      refused = !accepted || refused;
+      if (!accepted) return finish('the injury modification decline was refused');
+      clearInjuryModificationChoice();
+      armInjuryModificationRecovery(live, instanceKey);
+      return finish('declined the injury modification');
+    }
     // opponentBlockSelectionProperties has NO server-safe decline: StepBlockRollMultiple only accepts a die index per
     // target (handleCommand:157-171) and re-raises until every uphill target is picked. Choosing a die for the coach
     // would be an auto-answer, so /stuck sends nothing for it and falls through to the phase advance below.
@@ -30568,6 +30644,7 @@ function syncOnTheBallWaiting(g: GameJson): void {
   state.pickMeUpWaiting = playback.catchingUp ? null : pickMeUpWaitingFromGame(g, myTeamId);
   state.pushWaiting = playback.catchingUp ? null : pushWaitingFromGame(g, myTeamId);
   state.reRollWaiting = playback.catchingUp ? null : reRollWaitingFromGame(g, myTeamId);
+  state.injuryModificationWaiting = playback.catchingUp || !offerTransportAlive || state.gameShutdown ? null : injuryModificationWaitingFromGame(g, myTeamId);
   state.useInducementWaiting = playback.catchingUp || useInducementNoticeConsumed(g) ? null : useInducementWaitingFromGame(g, myTeamId);
   state.onTheBallWaiting = playback.catchingUp ? null : projectOnTheBallWaiting({
     audience: frame.audience,
@@ -30609,7 +30686,7 @@ export function installOnTheBallWaitingTestHarness(
     setSeat(seat: typeof currentSeat) { currentSeat = seat; syncSeat(); },
     setTurnMode(turnMode: string) { fixture.turnMode = turnMode; syncSeat(); },
     setCatchingUp(catchingUp: boolean) { playback.catchingUp = catchingUp; syncSeat(); },
-    disconnect() { play.active = false; state.onTheBallWaiting = null; state.chargeWaiting = null; state.touchbackWaiting = null; state.kickoffWaiting = null; state.keywordWaiting = null; state.solidDefenceWaiting = null; state.swarmingWaiting = null; state.quickSnapWaiting = null; state.pickMeUpWaiting = null; state.pushWaiting = null; state.reRollWaiting = null; state.useInducementWaiting = null; },
+    disconnect() { play.active = false; state.onTheBallWaiting = null; state.chargeWaiting = null; state.touchbackWaiting = null; state.kickoffWaiting = null; state.keywordWaiting = null; state.solidDefenceWaiting = null; state.swarmingWaiting = null; state.quickSnapWaiting = null; state.pickMeUpWaiting = null; state.pushWaiting = null; state.reRollWaiting = null; state.injuryModificationWaiting = null; state.useInducementWaiting = null; },
     dispose() {
       game.value = priorGame;
       play.active = priorPlay.active; play.coach = priorPlay.coach;
@@ -30999,7 +31076,7 @@ function drivePregameStep() {
   // (ownership, a dialog, the ball in play, a phase change, the setting off), ABOVE every early-return branch below.
   if (state.kickConfirm && !gameStore.kickConfirmLive()) state.kickConfirm = null;
   const g = game.value;
-  if (!g) { state.onTheBallWaiting = null; state.chargeWaiting = null; state.touchbackWaiting = null; state.kickoffWaiting = null; state.keywordWaiting = null; state.solidDefenceWaiting = null; state.swarmingWaiting = null; state.quickSnapWaiting = null; state.pickMeUpWaiting = null; state.pushWaiting = null; state.reRollWaiting = null; state.useInducementWaiting = null; clearSendOffWaiting(); return; }
+  if (!g) { state.onTheBallWaiting = null; state.chargeWaiting = null; state.touchbackWaiting = null; state.kickoffWaiting = null; state.keywordWaiting = null; state.solidDefenceWaiting = null; state.swarmingWaiting = null; state.quickSnapWaiting = null; state.pickMeUpWaiting = null; state.pushWaiting = null; state.reRollWaiting = null; state.injuryModificationWaiting = null; state.useInducementWaiting = null; clearSendOffWaiting(); return; }
   syncOnTheBallWaiting(g);
   syncOpponentSendOffWaiting(g);
   if (!play.active || !play.autoPregame) return;
@@ -32319,7 +32396,7 @@ function replayPresentationReset(_controllerEpoch: number): void {
   setPresentationSpeed(1);
   resetPlayback();
   clearCinematics(true);
-  state.chargeWaiting = null; state.touchbackWaiting = null; state.kickoffWaiting = null; state.keywordWaiting = null; state.solidDefenceWaiting = null; state.swarmingWaiting = null; state.quickSnapWaiting = null; state.pickMeUpWaiting = null; state.pushWaiting = null; state.reRollWaiting = null; state.useInducementWaiting = null; // S48: a seek drops the notice; the next applied frame re-derives it
+  state.chargeWaiting = null; state.touchbackWaiting = null; state.kickoffWaiting = null; state.keywordWaiting = null; state.solidDefenceWaiting = null; state.swarmingWaiting = null; state.quickSnapWaiting = null; state.pickMeUpWaiting = null; state.pushWaiting = null; state.reRollWaiting = null; state.injuryModificationWaiting = null; state.useInducementWaiting = null; // S48: a seek drops the notice; the next applied frame re-derives it
 }
 
 async function waitForReplayPresentation(epoch: number): Promise<void> {
@@ -32417,6 +32494,7 @@ function clearStaleReplayBlockSurfaces(): void {
   }
   if (dlg !== 'opponentBlockSelectionProperties') { state.opponentBlockSelection = null; liveOpponentBlockDialog = null; }
   if (!isReRollForTargetsDialog(dlg)) { state.reRollForTargets = null; liveReRollForTargetsDialog = null; }
+  if (dlg !== INJURY_MODIFICATION_DIALOG) clearInjuryModificationChoice();
 }
 
 function installReplayBundle(bundle: ReplayBundle, preflighted?: PreflightedReplayBundle): void {
@@ -34519,7 +34597,7 @@ export const gameStore = {
       if (pendingSpectatorGoLive?.transport === spectatorTransport) settlePendingSpectatorGoLive(false);
       log('system', `connection closed (${code}${reason ? ` "${reason}"` : ''})`);
       state.waitingForMatch = null; // connection ended — drop the waiting modal
-      state.onTheBallWaiting = null; state.chargeWaiting = null; state.touchbackWaiting = null; state.kickoffWaiting = null; state.keywordWaiting = null; state.solidDefenceWaiting = null; state.swarmingWaiting = null; state.quickSnapWaiting = null; state.pickMeUpWaiting = null; state.pushWaiting = null; state.reRollWaiting = null; state.useInducementWaiting = null;
+      state.onTheBallWaiting = null; state.chargeWaiting = null; state.touchbackWaiting = null; state.kickoffWaiting = null; state.keywordWaiting = null; state.solidDefenceWaiting = null; state.swarmingWaiting = null; state.quickSnapWaiting = null; state.pickMeUpWaiting = null; state.pushWaiting = null; state.reRollWaiting = null; state.injuryModificationWaiting = null; state.useInducementWaiting = null;
       retireSpectatorNotices(); // the published HUD value shadows the writes above while the frozen board stands
       clearSendOffWaiting();
       clearGettingEvenSplash(); clearHitAndRunSplash(); clearSwarmingSplash(); // Sol r1: no toast timer / queued splash outlives the socket
@@ -36841,6 +36919,26 @@ export const gameStore = {
     return sent;
   },
 
+  /** FFB 3.7.0 `injuryModificationChoice`: use the option at `index` (the server's order), or decline with null (an empty
+   *  skillArray). Only for the exact armed raise, my team, unanswered. A refused send leaves the card up. */
+  resolveInjuryModificationChoice(index: number | null): boolean {
+    const offer = state.injuryModificationChoice;
+    const g = game.value;
+    if (!offer || !play.active || !g || !liveInjuryModificationDialog) return false;
+    const dp = g.dialogParameter as object | null | undefined;
+    if (!dp || dp !== liveInjuryModificationDialog || !dialogInstanceLive(offer.instanceKey) || dialogAlreadyAnswered()) return false;
+    if (offer.teamId !== String((myPlayTeam(g) as { teamId?: string } | undefined)?.teamId ?? '')) return false;
+    const option = index === null ? null : offer.options[index];
+    if (option === undefined) return false;
+    const sent = sendAnsweredDialogCommand(buildInjuryModificationCommand(option), offer.instanceKey, dp);
+    if (sent) {
+      clearInjuryModificationChoice();
+      armInjuryModificationRecovery(dp, offer.instanceKey);
+      log('system', option ? `play: injury modification: ${option.name}` : 'play: no injury modification');
+    }
+    return sent;
+  },
+
   /** BB2025 Foul Appearance in a Multiple Block (reRollForTargets): reroll ONE failed target with an offered source, or
    *  decline with source null (the No Reroll close sends target and source null, AbstractDialogForTargets.java:28-37). */
   resolveReRollForTargets(source: string | null, targetId: string | null = null): boolean {
@@ -37997,7 +38095,7 @@ export const gameStore = {
     withdrawConnectDeclaredSeat(); // owner 10-08: the seat declaration belongs to one connection
     state.waitingForMatch = null; // drop any "waiting for the other coach" modal
     swarmingAmountByTeam.clear(); clearPlayerCountLatches(); // Sol r1 P2-2
-    state.onTheBallWaiting = null; state.chargeWaiting = null; state.touchbackWaiting = null; state.kickoffWaiting = null; state.keywordWaiting = null; state.solidDefenceWaiting = null; state.swarmingWaiting = null; state.quickSnapWaiting = null; state.pickMeUpWaiting = null; state.pushWaiting = null; state.reRollWaiting = null; state.useInducementWaiting = null;
+    state.onTheBallWaiting = null; state.chargeWaiting = null; state.touchbackWaiting = null; state.kickoffWaiting = null; state.keywordWaiting = null; state.solidDefenceWaiting = null; state.swarmingWaiting = null; state.quickSnapWaiting = null; state.pickMeUpWaiting = null; state.pushWaiting = null; state.reRollWaiting = null; state.injuryModificationWaiting = null; state.useInducementWaiting = null;
     clearSendOffWaiting();
     play.coach = '';
     pregameHandled.clear();
