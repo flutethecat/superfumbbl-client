@@ -11,6 +11,7 @@ import {
 } from '../model';
 import type { UpstreamPrinter } from '../printer';
 import { neededRollText, type UpstreamRendererSet } from '../registry';
+import { armourModifierRows, injuryModifierRows, skipParts } from '../injuryParts';
 import { agilityResult, playerStateDescription } from './common';
 
 type Rules = UpstreamRules;
@@ -287,19 +288,6 @@ function injuryTypeString(type: string, attacker: PlayerJson | null, defender: P
   }
 }
 
-/** SkipInjuryParts (report/logcontrol): which parts an injury report leaves to its twin. */
-function skipParts(value: unknown): { armour: boolean; injury: boolean; cas: boolean } {
-  switch (value) {
-    case 'ARMOUR': return { armour: true, injury: false, cas: false };
-    case 'ARMOUR_AND_CAS': return { armour: true, injury: false, cas: true };
-    case 'ARMOUR_AND_INJURY': return { armour: true, injury: true, cas: true };
-    case 'EVERYTHING_BUT_CAS': return { armour: true, injury: true, cas: false };
-    case 'INJURY': return { armour: false, injury: true, cas: true };
-    case 'CAS': return { armour: false, injury: false, cas: true };
-    default: return { armour: false, injury: false, cas: false };
-  }
-}
-
 function injury(rules: Rules) {
   const fallback = rules === 'BB2025'
     ? ' but that stat cannot be reduced any further. The result counts as Miss Next Game instead.'
@@ -308,7 +296,6 @@ function injury(rules: Rules) {
     const defender = playerById(game, r.defenderId);
     const attacker = playerById(game, r.attackerId);
     const skip = skipParts(r.skipInjuryParts);
-    const tables = tablesOf(game);
     const typeString = injuryTypeString(String(r.injuryType ?? ''), attacker, defender);
     if (typeString.length > 0) out.printlnT(out.getIndent() + 1, typeString);
 
@@ -318,8 +305,7 @@ function injury(rules: Rules) {
       const rolledTotal = armorRoll[0]! + (armorRoll[1] ?? 0);
       let status = `Rolled Total of ${rolledTotal}`;
       let total = 0;
-      const names = strings(r.armorModifiers);
-      const rows = names.map((name) => ({ name, row: tables.armourModifiers[name] }));
+      const rows = armourModifierRows(r, game);
       const usingClaws = rows.some((m) => !!m.row?.registeredTo && skillHasProperty(game, m.row.registeredTo, 'reducesArmourToFixedValue'));
       const cancelling: string[] = [];
       for (const m of rows) {
@@ -328,7 +314,7 @@ function injury(rules: Rules) {
           .some((p) => skillHasProperty(game, skill, p))) cancelling.push(skill);
       }
       for (const m of rows) {
-        const value = !m.row ? 0 : m.row.kind === 'variableAttacker' ? skillIntValue(game, attacker, m.row.registeredTo ?? null) : num(m.row.value);
+        const value = m.value;
         if (value !== 0) {
           total += value;
           status += value > 0 ? ' + ' : ' - ';
@@ -367,12 +353,7 @@ function injury(rules: Rules) {
       const rolledTotal = injuryRoll[0]! + (injuryRoll[1] ?? 0);
       let status = `Rolled Total of ${rolledTotal}`;
       let total = 0;
-      for (const name of strings(r.injuryModifiers)) {
-        const row = tables.injuryModifiers[name];
-        const value = !row ? 0
-          : row.kind === 'variableAttacker' ? skillIntValue(game, attacker, row.registeredTo ?? null)
-          : row.kind === 'variableDefender' ? skillIntValue(game, defender, row.registeredTo ?? null)
-          : num(row.value);
+      for (const { name, row, value } of injuryModifierRows(r, game)) {
         total += value;
         if (value === 0) {
           thickSkullUsed ||= !!row?.registeredTo && skillHasProperty(game, row.registeredTo, 'convertKOToStunOn8');

@@ -72,6 +72,7 @@ import { multiBlockDieButtonState, multiBlockDieClick, type MultiBlockDieArm, ty
 import DisplayCaps from '../components/DisplayCaps.vue';
 import { createPlayerCardGeometry, isPrimaryCardPointer } from '../game/playerCardGeometry';
 import D6Face from '../components/D6Face.vue';
+import InjuryRollPanel from '../components/InjuryRollPanel.vue';
 import D16Face from '../components/D16Face.vue';
 import RerollInfoMarker from '../components/RerollInfoMarker.vue';
 import ProTrrBlendIcon from '../components/ProTrrBlendIcon.vue';
@@ -635,6 +636,7 @@ import givethanksRaw from '../assets/givethanks.csv?raw';
 import signSayingsRaw from '../assets/signsayings.csv?raw';
 import { $t, data, lt, terms, useLiveSet } from '../i18n';
 import { injuryModificationKeyAnswer, injuryModificationMessage, injuryModificationResult, injuryModificationTitle } from '../game/injuryModificationChoice';
+import { injuryRollPanel } from '../game/injuryRollSoFar';
 import { reRollActionName } from '../game/reRollDecisionProjection';
 /** i18n live-switch registrations owned by this component (released on unmount; src/i18n LIVE-SWITCH POLICY). */
 const liveSetHere = useLiveSet();
@@ -5499,6 +5501,19 @@ const injuryModificationCard = computed(() => {
     })),
   };
 });
+/** The roll the card is about, as the server reported it; null = no report for this defender (the card stands alone). */
+const injuryModificationRoll = computed(() => {
+  const card = gameStore.state.injuryModificationChoice;
+  return card ? injuryRollPanel(card.roll, card, gameStore.game.value) : null;
+});
+const injuryModificationEl = ref<HTMLElement | null>(null);
+const injuryModificationSquare = () => {
+  const id = gameStore.state.injuryModificationChoice?.defenderId;
+  const p = id ? renderer?.playerScreenPos(id) : null;
+  if (!id || !p) return null;
+  const half = Math.max(24, Number(renderer?.playerFeetScreenPos(id)?.y) - p.y || 0);
+  return { left: p.x - half, top: p.y - half, right: p.x + half, bottom: p.y + half };
+};
 const swoopCardCopy = computed(() => swoopChoiceCopy(gameStore.game.value, gameStore.state.skillChoice?.skill));
 // Owner W36: Juggernaut copy override — display only, generic "Use <skill>?" template unchanged for all other skills.
 const isJuggernautCard = computed(() => gameStore.state.skillChoice?.skill === 'Juggernaut');
@@ -19289,7 +19304,7 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
              coach; a 20%-opacity player silhouette behind. Spectators see the
              same tooltip (no buttons) until the coach resolves it. -->
         <!-- FFB 3.7.0 injuryModificationChoice: the asked coach picks one optional armour / injury modification, or None. -->
-        <div v-if="gameStore.state.injuryModificationChoice && injuryModificationCard" :key="`injury-modification-${gameStore.state.injuryModificationChoice.seq}`" v-pad-focus="{ close: 'answer' }" class="skill-choice" data-testid="injury-modification"
+        <div v-if="gameStore.state.injuryModificationChoice && injuryModificationCard" :key="`injury-modification-${gameStore.state.injuryModificationChoice.seq}`" ref="injuryModificationEl" v-pad-focus="{ close: 'answer' }" class="skill-choice" data-testid="injury-modification"
           v-prompt-dodge="promptDodge('injuryModification', gameStore.state.injuryModificationChoice.seq, injuryModificationPos.ready)"
           :style="reactivePromptStyle('injuryModification', injuryModificationPos.ready ? { x: injuryModificationPos.x, y: injuryModificationPos.y } : undefined)"
           :title="$t('hud.dragToMove')" @pointerdown="startReactivePromptDrag('injuryModification', $event)">
@@ -19309,6 +19324,8 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
             </button>
           </div>
         </div>
+        <InjuryRollPanel v-if="injuryModificationCard && injuryModificationRoll" :key="`injury-roll-${gameStore.state.injuryModificationChoice?.seq}`"
+          :panel="injuryModificationRoll" :card="() => injuryModificationEl" :square="injuryModificationSquare" />
         <!-- #237 (owner-fg 07-29): body drag; answer controls are excluded in the shared pointer guard. -->
         <div v-if="gameStore.state.skillChoice?.mine" v-pad-focus="{ close: 'answer' }" class="skill-choice"
           v-prompt-dodge="promptDodge('skillChoice', gameStore.state.skillChoice.seq, skillChoicePos.ready)"

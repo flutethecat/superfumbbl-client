@@ -2339,7 +2339,7 @@ function graphicalFromLine(line: ReportDisplay, indent: 0 | 1 | 2 | 3): Graphica
 
 /** The defender's armour value, the 2D6 total that breaks it: AV N breaks on N+ in BB2020/25 (the server's
  *  DiceInterpreter: AV = defender.getArmourWithModifiers(); Claws in the modifier list lowers AV above 8 to 8). */
-function armourBreakTarget(game: GameJson | null, playerId: unknown, modifiers: unknown): number | null {
+export function armourBreakTarget(game: GameJson | null, playerId: unknown, modifiers: unknown): number | null {
   if (!game || typeof playerId !== 'string') return null;
   const player = [...game.teamHome.playerArray, ...game.teamAway.playerArray].find((p) => p.playerId === playerId);
   if (!player) return null;

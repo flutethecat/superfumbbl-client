@@ -136,6 +136,7 @@ import { endActionConfirmText, actingTeamBlitzUsed } from './logic/blitzConsumed
 import { availableActions, actingHasActed, declaresAllowed, movesRandomly, playerPinned, adjacentDownEnemyIds, handOffCatcherAllowed, isBallCarrier, passTargetAllowed, passAnySquareAvailable, PASS_CLICK_THROWS_AT_ANY_PLAYER_SQUARE, throwMateCanPickUp, blitzBlockMoveAvailable, blitzBlockMoveVerdict, blitzBlockFitsAfterSteps, rushPromptBeforeAttack, BALL_AND_CHAIN_PREVENTED_DECLARES, moveSquareInfo, blockAlternativeOffers, BLOCK_KIND_LABEL, chompAvailableAgainst, canBeBlocked, catchOfTheDayAvailable, goredByTheBullAvailable, hasUnusedSkillNamed, highKickNomineeIds, incorporealAvailable, incorporealIsActive, onTheBallReactionAvailability, serverMoveSquares, sameSquare, normSquare, ttmRangeSquares, kickEmCommitAllowed, kickEmTargetIds, blastinTargetIds, hasWideRailActivationRuleForAction, wideRailActivationOptions, zoatBlitzTargetStageHeld, zoatBlitzTargetAcked, zoatBlitzGazeSendable, adjacentStandingEnemyIds, handOffReceiverIdsFrom, squigActingPlayerRefusal, squigOutboundCommandRefusal, hasSquigRage, squigRefusalText, squigBlockForced, squigChangeActionAvailable, squigRollRequired, squigActivationBlocks, squigAwaitingDeclaration, squigBlitzTargetSelfClickReturns, type SquigRefusal, type WideRailActivationOption } from './logic/availableActions';
 import { dialogInstanceKey } from './logic/dialogDispatch';
 import { INJURY_MODIFICATION_DIALOG, buildInjuryModificationCommand, injuryModificationOffer, injuryModificationWaitingFromGame, type InjuryModificationOffer } from './injuryModificationChoice';
+import { noteInjuryRolls, type InjuryRollSoFar } from './injuryRollSoFar';
 import { RE_ROLL_FOR_TARGETS_PROPERTIES, buildOpponentBlockSelectionCommand, buildReRollForTargetsCommand, opponentBlockSelectionRows, opponentBlockSelectionTeamId, reRollForTargetsOptions, reRollForTargetsPropertiesOptions, reRollForTargetsTargets } from './multiBlockTargetDialogs';
 /** reRollForTargets and its current-server form reRollForTargetsProperties share one card, answer and decline. */
 const isReRollForTargetsDialog = (id: unknown): boolean => id === 'reRollForTargets' || id === RE_ROLL_FOR_TARGETS_PROPERTIES;
@@ -888,7 +889,7 @@ const legacyState = reactive({
   /** FFB 3.7.0 `injuryModificationChoice`: the server asks MY team (dialog `teamId`) which optional armour / injury
    *  modification to use, or none. Armed once per dialog OBJECT (the next decision can follow at once, even with the same
    *  content); options stay in the server's order. Never armed for another seat (injuryModificationWaiting). */
-  injuryModificationChoice: null as (InjuryModificationOffer & { seq: number; instanceKey: string | null }) | null,
+  injuryModificationChoice: null as (InjuryModificationOffer & { seq: number; instanceKey: string | null; roll: InjuryRollSoFar | null }) | null,
   /** #39 (Meero SR-59): SERVER game clock — RAW mirror of the 1000ms SERVER_GAME_TIME tick (no modelChanges). Display smooths gameTime but RAW-SNAPS turnTime (server stops it during dialogs, no running flag on wire — GC-1). ⚖ GC-2: timeout/WHISTLE are the SERVER's via syncGameModel, NEVER derived from this clock. Presentation-only. */
   gameClock: null as { gameTime: number; turnTime: number; syncAt: number; frozen?: boolean } | null,
   /** `skillUse` dialog: zoom + tooltip; `mine` = acting coach (real YES/NO), spectators see it informationally; minimumRoll<=0 = no roll needed. */
@@ -9762,6 +9763,7 @@ export function installOfferTransportTestHarness(): { lose(): void; alive(): boo
  *  test seam, so a test drives the real path). Frames still draining afterwards see offerTransportAlive false. */
 function teardownPassiveSurfacesOnTransportClose(): void {
   retireOfferHoldsOnTransportLoss(); // Astra r3: a dropped socket never echoes the offer's end (auto-reconnect too)
+  injuryRollsSoFar.clear();
   clearInjuryModificationChoice(); // cannot be answered on this socket; the next snapshot raises it again
   state.waitingForMatch = null; // connection ended — drop the waiting modal
   state.onTheBallWaiting = null; state.chargeWaiting = null; state.touchbackWaiting = null; state.kickoffWaiting = null; state.keywordWaiting = null; state.solidDefenceWaiting = null; state.swarmingWaiting = null; state.quickSnapWaiting = null; state.pickMeUpWaiting = null; state.pushWaiting = null; state.reRollWaiting = null; state.injuryModificationWaiting = null; state.useInducementWaiting = null;
@@ -15981,6 +15983,7 @@ function resetPlayback() {
   state.blitzBlockChoice = null; // #111: drop a held block-choice on fresh game / disconnect (fail-safe)
   state.multiBlockSel = null; // #58: no stale multi-block target selection across games / reconnects (ML-7 hygiene)
   state.multiBlockResolution = null; // #58: no stale multi-block resolution surface across games / reconnects
+  injuryRollsSoFar.clear();
   clearInjuryModificationChoice();
   clearMultiBlockTargetDialogs(); // no stale opponent-block / reroll-for-targets surface across games / reconnects
   state.gameClock = null; // #39: fresh game / disconnect — drop the server clock mirror (re-syncs on the next tick)
@@ -16039,6 +16042,7 @@ function clearCinematics(hardGameBoundary = false) {
   dropDeferredPassiveSkillCard(); // owner 11-01: game change / resync - a held passive skill card never shows
   clearPassiveSkillCardLinger();
   dropPublishedSkillCardPresentation();
+  injuryRollsSoFar.clear();
   clearInjuryModificationChoice(); // a dialog still live arms its card again on the next frame
   dodgySnackGen += 1;
   state.blockTargetCue = null; state.foulTargetCue = null; state.pushArrows = null;
@@ -27378,6 +27382,9 @@ function surfaceMultiBlockResolution(dp: Record<string, unknown>, reports: reado
   });
   state.multiBlockResolution = { blockerId, rolls, seq: (state.multiBlockResolution?.seq ?? 0) + 1 };
 }
+/** The armour / injury roll each defender's open exchange has reported so far (game/injuryRollSoFar.ts), for the panel beside
+ *  the card. Dropped with the presentation: after a resync the card stands alone until the server reports a roll again. */
+const injuryRollsSoFar = new Map<string, InjuryRollSoFar>();
 function clearInjuryModificationChoice(): void {
   if (state.injuryModificationChoice) state.injuryModificationChoice = null;
   liveInjuryModificationDialog = null;
@@ -27390,7 +27397,7 @@ function surfaceInjuryModificationChoice(g: GameJson, dp: object): void {
   const offer = injuryModificationOffer(dp);
   if (!offer) { clearInjuryModificationChoice(); return; }
   liveInjuryModificationDialog = dp;
-  state.injuryModificationChoice = { ...offer, seq: ++injuryModificationSeq, instanceKey: dialogInstanceKey(g) };
+  state.injuryModificationChoice = { ...offer, seq: ++injuryModificationSeq, instanceKey: dialogInstanceKey(g), roll: injuryRollsSoFar.get(offer.defenderId ?? '') ?? null };
 }
 /** Monotonic, so a card armed after an answered one (state null in between) is still a new `seq` for the view. */
 let injuryModificationSeq = 0;
@@ -28395,6 +28402,7 @@ function resolvePlayFollowups(reports: readonly Record<string, unknown>[] = []) 
   // nothing; a card that recorded no occurrence (instanceKey) keeps its lifecycle.
   if (state.reRollPrompt?.mine && state.reRollPrompt.instanceKey && !dialogInstanceLive(state.reRollPrompt.instanceKey)) state.reRollPrompt = null;
   if (!play.active) return;
+  noteInjuryRolls(injuryRollsSoFar, reports); // before the dialog of the same frame is surfaced below
   const g = game.value;
   if (!g) return;
   const initialDialogId = String((g.dialogParameter as { dialogId?: unknown } | null)?.dialogId ?? '');

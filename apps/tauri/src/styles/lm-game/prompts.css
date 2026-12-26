@@ -33,6 +33,7 @@
 .sf-lm.lm-game .pitch-confirm-panel:not(.ind-lock-panel),
 .sf-lm.lm-game .yesno-card:not(.prayer-choice-wait),
 .sf-lm.lm-game .skill-choice:not(.reroll-bar),
+.sf-lm.lm-game .injury-roll-panel,
 .sf-lm.lm-game .setup-panel.setup-card,
 .sf-lm.lm-game .setup-template-panel,
 .sf-lm.lm-game .player-pick-bar,
@@ -64,6 +65,7 @@
 /* ---- band titles: the band title face in the heading ink, uppercase; no retro drop shadow. */
 .sf-lm.lm-game .pitch-confirm-panel:not(.ind-lock-panel) .pitch-confirm-title,
 .sf-lm.lm-game .skill-choice:not(.reroll-bar) .sc-title,
+.sf-lm.lm-game .injury-roll-panel .irp-title,
 .sf-lm.lm-game .on-the-ball-waiting h2,
 .sf-lm.lm-game .setup-panel.setup-card .setup-title,
 .sf-lm.lm-game .setup-template-panel .setup-template-title,
@@ -98,6 +100,8 @@
 /* owner 11-06: the setup tag grows with its title; base.css's band-title overflow-wrap: anywhere would split a word */
 .sf-lm.lm-game .pitch-confirm-panel.opponent-setup-notice:not(.ind-lock-panel) .pitch-confirm-title { overflow-wrap: break-word; }
 .sf-lm.lm-game .pitch-confirm-panel:not(.ind-lock-panel) .pick-count,
+.sf-lm.lm-game .injury-roll-panel .irp-label { color: var(--lmg-ink-2); }
+.sf-lm.lm-game .injury-roll-panel .irp-line + .irp-line { border-top-color: var(--sf-panel-line); }
 .sf-lm.lm-game .player-pick-bar .pick-count { color: var(--lmg-ink-2); font-family: var(--sf-band-font); letter-spacing: .06em; }
 .sf-lm.lm-game .player-pick-bar .pick-prompt { color: var(--ui-heading); }
 .sf-lm.lm-game .pitch-confirm-panel:not(.ind-lock-panel) .setup-confirm-referee { color: var(--ui-danger); }
