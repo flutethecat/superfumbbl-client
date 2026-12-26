@@ -1,3 +1,4 @@
+import { injuryModificationWaitingFromGame } from './injuryModificationChoice';
 import { blastinChoosingText } from './blastinSecondBeat';
 import { playerHasSkill, type GameJson } from '@fumbbl40k/ffb-protocol';
 import { interceptors } from '@fumbbl40k/ffb-pitch';
@@ -412,6 +413,7 @@ export function passiveSpectatorProjection(checkpoint: SpectatorCheckpoint) {
     pickMeUpWaiting: pickMeUpWaitingFromGame(g, null),
     pushWaiting: pushWaitingFromGame(g, null),
     reRollWaiting: reRollWaitingFromGame(g, null),
+    injuryModificationWaiting: offered ? injuryModificationWaitingFromGame(g, null) : null,
     useInducementWaiting: useInducementWaitingFromGame(g, null),
     keywordWaiting: keywordWaitingFromGame(g, null),
     onTheBallWaiting: projectOnTheBallWaiting({ audience: 'spectator', turnMode: String(g.turnMode ?? ''), homePlaying: !!g.homePlaying, teamHome: g.teamHome, teamAway: g.teamAway }),

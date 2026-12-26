@@ -114,6 +114,8 @@ export const DIALOG_REGISTRY = {
   // c66198ac4: Java-client-local dialogs; no server sends them (AbstractReRollDialogHandler, DialogSkillSettings).
   reRollFallback: d('client-local-only', 'AbstractReRollDialogHandler / DialogReRollFallback'),
   skillSettings: d('client-local-only', 'DialogSkillSettings'),
+  // FFB 3.7.0: BB2025 optional armour / injury modifications -> clientInjuryModificationChoice (store.ts).
+  injuryModificationChoice: d('existing-dialog', 'DialogInjuryModificationChoiceHandler'),
 } satisfies Record<DialogId, DialogDescriptor>;
 
 export function dialogDescriptor(value: string): DialogDescriptor | null {

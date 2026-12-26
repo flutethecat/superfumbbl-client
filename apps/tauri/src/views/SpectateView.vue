@@ -562,6 +562,7 @@ function confirmHighKick() {
   if (!gameStore.highKickConfirm()) gameStore.playerEndTurn(); // pre-projection frame: keep the plain decline
 }
 import { parseJnlp } from '../game/jnlpCompat';
+import FumbblServerNotice from '../components/FumbblServerNotice.vue';
 import {
   clearFumbblLobby,
   fumbblAsset,
@@ -614,7 +615,7 @@ import { anchorPanelPosition, beginScaledPanelResize, bindPointerCompletion, cap
 import { createHudClearanceSync, createHudDragEnds, measureHudTopDom, plateLayoutBox, originOffsetY } from '../game/hudTopClearance';
 import { hudBottomClearance } from '../game/hudBottomClearance';
 import { autoDirectorBadgeState, bindAutoDirectorManualHold } from '../game/autoDirectorBadge';
-import { appShellModalOwnsKeyboard } from '../game/settingsDialog';
+import { appShellModalOwnsKeyboard, shellOverlayOpen } from '../game/settingsDialog';
 import { onReportOwnedKey } from '../game/reportModalKeys';
 import { kickConfirmEnter } from '../game/kickConfirmKeys';
 import { decisionCardOpen, effectivePlayerCardMode, gameKeyDecision, middleClickDecision, playerCardsToggleBlocked, textFieldOwnsInput, togglePlayerCardMode, type DecisionCardStoreState } from '../game/playerCards';
@@ -633,6 +634,7 @@ import { createScoringChanceFeed } from '../game/scoringChance/scoringChanceFeed
 import givethanksRaw from '../assets/givethanks.csv?raw';
 import signSayingsRaw from '../assets/signsayings.csv?raw';
 import { $t, data, lt, terms, useLiveSet } from '../i18n';
+import { injuryModificationKeyAnswer, injuryModificationMessage, injuryModificationResult, injuryModificationTitle } from '../game/injuryModificationChoice';
 import { reRollActionName } from '../game/reRollDecisionProjection';
 /** i18n live-switch registrations owned by this component (released on unmount; src/i18n LIVE-SWITCH POLICY). */
 const liveSetHere = useLiveSet();
@@ -4919,6 +4921,25 @@ watchDecisionSurface(
     follow();
   },
 );
+// FFB 3.7.0: the armour / injury modification card sits over the player being injured, like the skill card.
+const injuryModificationPos = reactive({ x: 0, y: 0, ready: false });
+let injuryModificationRaf = 0;
+watchDecisionSurface(
+  () => gameStore.state.injuryModificationChoice?.seq,
+  () => {
+    cancelAnimationFrame(injuryModificationRaf);
+    injuryModificationPos.ready = false;
+    const follow = () => {
+      const card = gameStore.state.injuryModificationChoice;
+      if (!card?.defenderId || !renderer) { injuryModificationPos.ready = false; return; }
+      const p = renderer.playerScreenPos(card.defenderId);
+      if (p && reactivePromptHeld.value !== 'injuryModification') { injuryModificationPos.x = p.x; injuryModificationPos.y = p.y - 54; injuryModificationPos.ready = true; }
+      injuryModificationRaf = requestAnimationFrame(follow);
+    };
+    follow();
+  },
+);
+onBeforeUnmount(() => cancelAnimationFrame(injuryModificationRaf));
 // Owner 09-08: the passive "<coach> is deciding…" pill (Shadowing / opponent skill decisions) parks at the deciding
 // player's token like the other reactive pills; without an on-screen anchor it keeps the top-centre fallback.
 const opponentPendingPos = reactive({ x: 0, y: 0, ready: false });
@@ -5355,7 +5376,7 @@ watchDecisionSurface(
 
 // #237 (owner-fg 07-29): reactive prompt cards keep a per-instance manual position once dragged.
 type ReactivePromptDragKey =
-  | 'skillChoice' | 'bloodlust' | 'reroll' | 'playerPick' | 'pickMeUp' | 'sendOff' | 'wideRailActivation'
+  | 'skillChoice' | 'injuryModification' | 'bloodlust' | 'reroll' | 'playerPick' | 'pickMeUp' | 'sendOff' | 'wideRailActivation'
   | 'apothecaryChoice' | 'apothecaryD16' | 'selectSkill' | 'endTurnWarn' | 'endActConfirm'
   | 'blitzMove' | 'keywordChoice' | 'cardChoice' | 'cardBuy' | 'coinChoice' | 'receiveChoice'
   | 'yesNo' | 'blockAlternative' | 'followup' | 'blockPartial' | 'multiBlock'
@@ -5363,6 +5384,7 @@ type ReactivePromptDragKey =
 type ReactivePromptDragPos = { x: number; y: number };
 const reactivePromptDragPos = reactive<Record<ReactivePromptDragKey, ReactivePromptDragPos | null>>({
   skillChoice: null,
+  injuryModification: null,
   bloodlust: null,
   reroll: null,
   playerPick: null,
@@ -5459,6 +5481,24 @@ function startReactivePromptDrag(key: ReactivePromptDragKey, event: PointerEvent
   window.addEventListener('pointerup', up);
 }
 watch(() => gameStore.state.skillChoice?.seq, () => { reactivePromptDragPos.skillChoice = null; });
+watch(() => gameStore.state.injuryModificationChoice?.seq, () => { reactivePromptDragPos.injuryModification = null; });
+/** FFB 3.7.0: the card's copy. Options keep the server's order; owners are named only when they differ. */
+const injuryModificationCard = computed(() => {
+  const card = gameStore.state.injuryModificationChoice;
+  if (!card) return null;
+  const nameOf = (id: string | null) => (id && playerSideById(id)?.player.playerName) || null;
+  const severalOwners = new Set(card.options.flatMap((option) => option.playerIds)).size > 1;
+  return {
+    title: injuryModificationTitle(card),
+    message: injuryModificationMessage(card, nameOf(card.defenderId)),
+    options: card.options.map((option) => ({
+      label: option.name === option.skillArray.join(' + ') ? option.skillArray.map((skill) => terms(skill)).join(' + ') : data(option.name),
+      who: severalOwners ? [...new Set(option.playerIds)].map(nameOf).filter(Boolean).join(', ') : '',
+      result: injuryModificationResult(option.text),
+      icons: option.skillArray.map((skill, i) => playerOwnedSkillIconUrl(skill, effectiveIconStyle.value, playerSideById(option.playerIds[i] ?? ''))).filter(Boolean),
+    })),
+  };
+});
 const swoopCardCopy = computed(() => swoopChoiceCopy(gameStore.game.value, gameStore.state.skillChoice?.skill));
 // Owner W36: Juggernaut copy override — display only, generic "Use <skill>?" template unchanged for all other skills.
 const isJuggernautCard = computed(() => gameStore.state.skillChoice?.skill === 'Juggernaut');
@@ -10822,10 +10862,11 @@ function rootedBlitzReadyLive(): boolean {
 // Focus an owned off-turn prompt when it arms; never focus spectator/opponent prompts.
 const offTurnPromptActive = computed(() =>
   !!actionLock.value && actionLock.value.permitted.includes('answerOwnDialog'));
-/** Use type+target only as a prompt-change detector; repeated identical dialogs are not distinct instances. */
+/** Use type+target only as a prompt-change detector; repeated identical dialogs are not distinct instances, except the
+ *  injury modification card: it comes back to back for armour and injury, and its `seq` is one per raise. */
 const promptIdentity = computed(() => {
   const dp = gameStore.game.value?.dialogParameter as { dialogId?: unknown; playerId?: unknown } | null | undefined;
-  return dp ? `${String(dp.dialogId ?? '')}:${String(dp.playerId ?? '')}` : '';
+  return dp ? `${String(dp.dialogId ?? '')}:${String(dp.playerId ?? '')}:${gameStore.state.injuryModificationChoice?.seq ?? ''}` : '';
 });
 /** Reactive-prompt cards in PRIORITY order — scanned one family at a time. A single grouped `querySelector('.a, .b')`
  *  would return the first match in TREE order, not the first family, so the priority the name implies would be a
@@ -10856,9 +10897,11 @@ watch([offTurnPromptActive, promptIdentity], ([on]) => {
     const active = document.activeElement as HTMLElement | null;
     const typing = !!active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable);
     if (typing) return;                             // guard: never yank focus out of the chat box
-    const btn = card.querySelector('button:not([disabled])') as HTMLElement | null;
+    // The injury modification card has no default answer, so the card itself takes the focus: Tab reaches the options.
+    const btn = card.matches('[data-testid="injury-modification"]') ? null : card.querySelector('button:not([disabled])') as HTMLElement | null;
     // keyboard-focus half. A prompt with no button (a pick-list) falls back to the card, which needs a tabindex
     // first — focus() on a plain div is a SILENT no-op, so without this the fallback would look wired and do nothing.
+    tabPressed = false; tabReachedElement = null; // this focus is the client's, not the coach's Tab
     if (!btn && card.tabIndex < 0 && !card.hasAttribute('tabindex')) card.tabIndex = -1;
     (btn ?? card).focus({ preventScroll: true });
   });
@@ -11021,7 +11064,7 @@ const refusedEndRearmFor = ref<string | null>(null);
  *  the special-ability election, a server square / player pick). Movement is never re-armed under one of them. */
 function pitchPromptOpen(): boolean {
   return pitchHeldByConfirmation() || confirmCardLocked() || !!wideRailActivationPrompt.value
-    || !!gameStore.state.skillChoice?.mine || !!gameStore.state.reRollPrompt?.mine
+    || !!gameStore.state.skillChoice?.mine || !!gameStore.state.injuryModificationChoice || !!gameStore.state.reRollPrompt?.mine
     || !!gameStore.state.squarePick || !!gameStore.state.playerPick;
 }
 /** Astra 10-19 (P2): a cancel that sends an end cues only when nothing else of mine is unanswered (a declaration still in
@@ -12120,21 +12163,38 @@ function keyboardFocusedOutsideButton(target: EventTarget | null): boolean {
 /** The button the coach last pressed with the pointer (null after any Tab). Captured on window, so it is recorded
  *  before any component handler runs. */
 let lastPointerFocusedButton: HTMLElement | null = null;
+/** The element the coach reached with Tab, while it keeps the focus (a click or a programmatic focus is not it). */
+let tabReachedElement: EventTarget | null = null;
+let tabPressed = false;
+function trackTabReached(event: FocusEvent) {
+  if (tabPressed) tabReachedElement = event.target;
+  else if (event.target !== tabReachedElement) tabReachedElement = null;
+  tabPressed = false;
+}
+function clearTabPressed() { tabPressed = false; }
 function trackPointerFocus(event: PointerEvent) {
+  tabPressed = false; tabReachedElement = null;
   const button = event.target instanceof HTMLElement ? event.target.closest('button') : null;
   lastPointerFocusedButton = button instanceof HTMLElement ? button : null;
 }
 function trackKeyboardFocus(event: KeyboardEvent) {
+  tabPressed = event.key === 'Tab';
+  // The browser moves the focus within the Tab keydown's own task; a Tab that moved nothing must not mark a later focus.
+  if (tabPressed) window.setTimeout(clearTabPressed, 0);
   if (event.key === 'Tab') lastPointerFocusedButton = null;
 }
 onMounted(() => {
   window.addEventListener('pointerdown', trackPointerFocus, true);
   window.addEventListener('keydown', trackKeyboardFocus, true);
+  window.addEventListener('focusin', trackTabReached, true);
+  window.addEventListener('keyup', clearTabPressed, true);
 });
 onBeforeUnmount(() => {
   window.removeEventListener('pointerdown', trackPointerFocus, true);
   window.removeEventListener('keydown', trackKeyboardFocus, true);
-  lastPointerFocusedButton = null;
+  window.removeEventListener('focusin', trackTabReached, true);
+  window.removeEventListener('keyup', clearTabPressed, true);
+  lastPointerFocusedButton = null; tabReachedElement = null;
 });
 /** Astra pass 3 (10-04): the on-screen Confirm Move / Foul / Gaze buttons. They used to call o66ConfirmPending, the
  *  keyboard dispatcher that answers whichever prompt is open - so "Confirm Move" (Tab + Space, or a click) confirmed
@@ -12174,6 +12234,8 @@ function o66ConfirmPending(): boolean {
   if (gameStore.state.followupChoice) { answerFollowup(true); return true; }
   // S40: with a modifying skill there are three answers and no default: Space is consumed without a wire.
   if (gameStore.state.skillChoice?.mine) { if (!gameStore.state.skillChoice.modifyingSkill) gameStore.resolveSkillUse(true); return true; }
+  // FFB 3.7.0: several answers and no default, so Space is consumed without a wire (1-9 / N answer).
+  if (gameStore.state.injuryModificationChoice) return true;
   // Meero SR-235 M-2/M-4: one option is binary, so Space invokes that row's exact click action. With 2+ options
   // there is no server default: consume Space without a wire so it never half-works as a hidden planner confirm
   // under the open decision menu; the coach must pick an option with the mouse.
@@ -12649,6 +12711,17 @@ function escO66Cascade(allowed?: ReadonlySet<string>) {
     hasSelection: hasSelection.value,
   });
 
+  // FFB 3.7.0: under the armour / injury modification card Esc neither answers nor reaches an end-activation or deselect
+  // step; it closes what is open on top, else opens the Game Menu (the pad's B is the card's None).
+  if (gameStore.state.injuryModificationChoice
+      && ['undeclare', 'ask-end-activation', 'cancel-hit-and-run', 'clear-selection'].includes(decision.kind)) {
+    if (ctxMenu.visible) ctxMenu.visible = false;
+    else if (ui.gameMenuOpen || ui.settingsOpen) { ui.gameMenuOpen = false; ui.settingsOpen = false; }
+    else if (popup.visible) popup.visible = false;
+    else if (allowed) padCascadeRefused = true;
+    else ui.gameMenuOpen = true;
+    return;
+  }
   // Owner 12-03 item 5: on a Squig awaiting its declaration, Esc never sends on its own (an end would spend the
   // activation); it closes local UI only. End Activation stays the explicit menu row.
   if ((decision.kind === 'undeclare' || decision.kind === 'clear-selection'
@@ -12808,6 +12881,13 @@ function unknownPanelUp(): boolean {
  *  pad (owner 10-13). */
 function padFocusGuardForView(): boolean {
   return appShellModalOwnsKeyboard(ui.settingsOpen, ui.setupWizardRerunOpen) || ctxMenu.visible || ui.gameMenuOpen || reportOpen.value;
+}
+/** The injury modification card's 1-9 / N keys stand down whenever anything else owns the keyboard or can cover the card:
+ *  the pad's own guard, every app-shell overlay, and this view's panels, cards and confirmations. */
+function injuryModificationKeysHeld(): boolean {
+  return padFocusGuardForView() || shellOverlayOpen() || rosterPopoutOpen.value || touchQuickOpen.value
+    || unknownPanelUp() || confirmationKeysHeld() || !!passConfirmCard.value || !!wideRailActivationPrompt.value || !!concedeOffer.value
+    || viewOverlayOpen.value || !!gameStore.state.adminMessage || serverNoticeVisible.value;
 }
 function controllerInputBlocked(): boolean {
   if (reportOpen.value) return true; // Astra P1 (owner 10-13): the open report owns every pad input too
@@ -14160,6 +14240,18 @@ function onKeydownInner(event: KeyboardEvent) {
   if (keyOwner === 'textOwns') return; // owner 10-13: typing in a text field never reaches confirm / chat / hotbar / pan
   // Owner 10-02: Esc closes the Helmet roster pop-out first (and does nothing else) — the first step of the gameMenu action.
   if (event.key === 'Escape' && rosterPopoutOpen.value) { event.preventDefault(); runAction('gameMenu', 'keyboard'); return; }
+  // FFB 3.7.0: 1-9 / N answer the armour / injury modification card (upstream's keys), ahead of every other binding.
+  if (gameStore.state.injuryModificationChoice && !injuryModificationKeysHeld()) {
+    const answer = injuryModificationKeyAnswer(event, gameStore.state.injuryModificationChoice.options.length);
+    if (answer !== null) { event.preventDefault(); gameStore.resolveInjuryModificationChoice(answer === 'none' ? null : answer); return; }
+  }
+  // That card has no default: Enter / Space press one of its buttons only when the coach reached it with Tab.
+  if (gameStore.state.injuryModificationChoice && (event.key === 'Enter' || event.key === ' ')
+      && event.target instanceof HTMLElement && event.target.closest('[data-testid="injury-modification"]')) {
+    if (injuryModificationKeysHeld()) { event.preventDefault(); return; } // something is over the card: the key does nothing
+    if (event.target.tagName === 'BUTTON' && event.target === tabReachedElement && !event.repeat) return;
+    event.preventDefault(); // no native click; the key keeps its own meaning below (confirm is consumed, Enter opens chat)
+  }
   // FUMBBL keyboard shortcuts (owner 11-03, either control layer): ahead of the bindings table and the WASD pan.
   if (fumbblKeyDown(event)) return;
   // Controller support P1 (owner 10-07): every REBINDABLE keyboard binding (Settings > Controls) runs through runAction,
@@ -18225,7 +18317,8 @@ watch(() => [
 });
 // Sol r2 P1 (input trail): the game view's own keyboard-owning surfaces, published as one flag the App gate reads
 // (game/inputTrail.ts setGameOverlayOwner). Registered last: it reads view state declared throughout this script.
-watchEffect(() => setGameOverlayOwner('spectate', !!(
+// The injury modification card's keys stand down on the same list (injuryModificationKeysHeld).
+const viewOverlayOpen = computed(() => !!(
   ctxMenu.visible
   || betaNoticeOpen.value
   || (switchWatcherCard.value && !reportOpen.value)
@@ -18238,7 +18331,8 @@ watchEffect(() => setGameOverlayOwner('spectate', !!(
   || createGameOpen.value
   || (liveSpectatorsExpanded.value && gameStore.state.spectatorCount > 0)
   || markLabelField.value
-)));
+));
+watchEffect(() => setGameOverlayOwner('spectate', viewOverlayOpen.value));
 onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
 </script>
 
@@ -18364,6 +18458,7 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
         <!-- FUMBBL live-play LOBBY (owner 2026-07-09): shown after opening a FUMBBL player JNLP.
              Enter a game name to create/join a match by name, or Join a live game from the list. -->
         <div v-if="fumbblLobby" class="gb-entry gb-fumbbl-lobby">
+          <FumbblServerNotice />
           <p class="hint">{{ $t('hud.fumbblPlayingAs') }} <strong>{{ fumbblLobby.coach }}</strong>{{ $t('hud.with') }} <strong>{{ fumbblLobby.teamName }}</strong>{{ $t('hud.enterAGameName') }} <em>{{ $t('hud.same') }}</em>{{ $t('hud.nameThe2ndTo') }}</p>
           <form class="gb-entry-row" @submit.prevent="fumbblJoinByName()">
             <input v-model="fumbblLobbyGameName" type="text" :placeholder="$t('hud.gbEntryRow.gameName')" size="16" autofocus />
@@ -19193,6 +19288,27 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
              needed, else icon + skill name; Nuffle-font YES/NO for the acting
              coach; a 20%-opacity player silhouette behind. Spectators see the
              same tooltip (no buttons) until the coach resolves it. -->
+        <!-- FFB 3.7.0 injuryModificationChoice: the asked coach picks one optional armour / injury modification, or None. -->
+        <div v-if="gameStore.state.injuryModificationChoice && injuryModificationCard" :key="`injury-modification-${gameStore.state.injuryModificationChoice.seq}`" v-pad-focus="{ close: 'answer' }" class="skill-choice" data-testid="injury-modification"
+          v-prompt-dodge="promptDodge('injuryModification', gameStore.state.injuryModificationChoice.seq, injuryModificationPos.ready)"
+          :style="reactivePromptStyle('injuryModification', injuryModificationPos.ready ? { x: injuryModificationPos.x, y: injuryModificationPos.y } : undefined)"
+          :title="$t('hud.dragToMove')" @pointerdown="startReactivePromptDrag('injuryModification', $event)">
+          <div class="sc-title">{{ injuryModificationCard.title }}</div>
+          <div v-if="injuryModificationCard.message" class="sc-subtext">{{ injuryModificationCard.message }}</div>
+          <div class="sc-actions sc-actions-three sc-actions-options sc-actions-list">
+            <button v-for="(option, i) in injuryModificationCard.options" :key="i" class="sc-yes sc-opt" @click="gameStore.resolveInjuryModificationChoice(i)">
+              <span class="sc-opt-head">
+                <img v-for="(icon, k) in option.icons" :key="k" class="sc-btn-icon" :src="icon" alt="" />
+                <span class="sc-opt-label">{{ i < 9 ? `${i + 1}. ` : '' }}{{ option.label }}</span>
+              </span>
+              <span v-if="option.who" class="sc-opt-who">{{ option.who }}</span>
+              <span v-if="option.result" class="sc-opt-hint">{{ option.result }}</span>
+            </button>
+            <button class="sc-no sc-opt" data-pad-cancel @click="gameStore.resolveInjuryModificationChoice(null)">
+              <span class="sc-opt-head"><span class="sc-opt-label">{{ $t('hud.none') }} (N)</span></span>
+            </button>
+          </div>
+        </div>
         <!-- #237 (owner-fg 07-29): body drag; answer controls are excluded in the shared pointer guard. -->
         <div v-if="gameStore.state.skillChoice?.mine" v-pad-focus="{ close: 'answer' }" class="skill-choice"
           v-prompt-dodge="promptDodge('skillChoice', gameStore.state.skillChoice.seq, skillChoicePos.ready)"
@@ -20231,6 +20347,11 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
         <!-- Owner 10-07: the other coach's reroll decision on a failed pass / catch (incl. a scattered ball's catch). -->
         <OnTheBallWaitingModal v-if="gameStore.state.reRollWaiting" :title="$t('hud.reroll')" notice-id="reroll-waiting"
           :message="gameStore.state.reRollWaiting.message"
+          :position-style="onTheBallWaitingStyle" draggable
+          @drag-start="startReactivePromptDrag('onTheBallWaiting', $event)" />
+        <!-- FFB 3.7.0: a coach choosing an optional armour / injury modification; every other seat waits on them. -->
+        <OnTheBallWaitingModal v-if="gameStore.state.injuryModificationWaiting" :title="gameStore.state.injuryModificationWaiting.title" notice-id="injury-modification-waiting"
+          :message="gameStore.state.injuryModificationWaiting.message"
           :position-style="onTheBallWaitingStyle" draggable
           @drag-start="startReactivePromptDrag('onTheBallWaiting', $event)" />
         <!-- S57 (owner 09-30): Touchback — the receiving coach nominates the ball carrier; every other seat waits on them. -->
@@ -22356,6 +22477,9 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
 .sc-opt-head { display: inline-flex; align-items: center; gap: 5px; }
 .sc-opt-who { font-family: var(--font-body, inherit); font-size: max(var(--ui-min-text-size, 12px), 0.66rem); opacity: .85; text-transform: none; letter-spacing: normal; }
 .sc-opt-hint { font-family: var(--font-body, inherit); font-size: max(var(--ui-min-text-size, 12px), 0.66rem); line-height: 1.2; text-transform: none; letter-spacing: normal; white-space: normal; }
+/* FFB 3.7.0: any number of options, one per row, scrolling when they outgrow the pitch. */
+.sc-actions-list { flex-direction: column; flex-wrap: nowrap; justify-content: flex-start; max-height: 50vh; overflow-y: auto; }
+.sc-actions-list .sc-opt { flex: 0 0 auto; }
 .sc-yes { background: #2c5232; }
 .sc-yes:hover { background: #3a6a42; }
 .sc-no { background: #55282a; }

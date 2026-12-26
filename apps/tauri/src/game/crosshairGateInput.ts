@@ -17,6 +17,8 @@ type Maybe<T> = T | null | undefined;
 /** The store slice the gate reads (shapes as in game/store.ts state). */
 export interface CrosshairGateStoreState {
   reRollPrompt?: Maybe<{ mine: boolean }>;
+  /** FFB 3.7.0: armed only for the asked coach; its None is the pad's B. */
+  injuryModificationChoice?: Maybe<object>;
   skillChoice?: Maybe<{ mine: boolean; using?: boolean }>;
   blockPartial?: Maybe<{ mine: boolean; pickable: boolean }>;
   multiBlockResolution?: Maybe<{ rolls: { isOwnChoice: boolean | null; pickable: boolean }[] }>;
@@ -83,7 +85,7 @@ export function crosshairGateInput(snap: CrosshairGateSnapshot): CrosshairGateIn
   const nonDeclinablePick = !!st.playerPick && !st.playerPick.declinable;
   // Cards the pad's B can answer (a real decline / cancel): with one of these up an open dialog is not "mandatory".
   const kickConfirm = !!v.kickoffSquareConfirm;
-  const declinableCard = kickConfirm || !!st.reRollPrompt?.mine || (!!st.skillChoice?.mine && !st.skillChoice?.using) || !!st.followupChoice
+  const declinableCard = kickConfirm || !!st.reRollPrompt?.mine || !!st.injuryModificationChoice || (!!st.skillChoice?.mine && !st.skillChoice?.using) || !!st.followupChoice
     || !!st.yesNo || !!st.blitzBlockChoice || !!st.foulChoiceHold || v.wideRailPrompt || v.endActivationConfirm || v.endTurnWarn
     || (!!st.playerPick && st.playerPick.declinable) || bloodlustCard;
   const cardOpen = declinableCard || blockCard || multiBlockPick || listChoice || teamChooser || apothecary || !!st.kickSkill

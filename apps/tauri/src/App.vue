@@ -49,6 +49,7 @@ import type { ClientTourHost } from './game/clientTourController';
 import FirstLaunchSetup from './components/FirstLaunchSetup.vue';
 import { completeSetupWizard, setupWizardNeeded } from './game/setupWizard';
 import { openExternal } from './game/openExternal';
+import { checkFumbblServer, closeServerVersionStop, holdFumbblStopWhile } from './game/fumbblServerCheck';
 import { fumbblPlayUrl, launchSuspensionActive, launchSuspensionBlock, serverVersionBlock } from './game/serverVersionGate';
 import { bareAppVersion, clientVersionBlock, clientVersionBlockStillApplies } from './game/clientVersionGate';
 import { UI_FONTS } from './game/uiFonts';
@@ -718,6 +719,7 @@ import {
   settingsEscapeAction,
   settingsTransactionSnapshot,
   trapDialogFocus,
+  setShellOverlayProbe,
   type SettingsTab,
 } from './game/settingsDialog';
 import {
@@ -1170,17 +1172,19 @@ function launchBlockedByRequiredUpdate(): boolean {
 setJnlpLaunchGate(() => launchBlockedByRequiredUpdate()); // the shared router refuses under a required update
 // Owner 10-17: the server-version hard stop. The session refused the join (serverVersionGate); the modal says why and
 // points at the main FUMBBL client. Spectating is not blocked, so the modal only ever follows a coach's join.
-function dismissServerVersionBlock(): void { serverVersionBlock.value = null; }
+function dismissServerVersionBlock(): void { closeServerVersionStop(); }
 // Owner 11-21: while a server version is suspended, the stop is shown once per run, before any connection. It is raised
 // only when the shell is on screen (never under the beta splash / legal notice / setup wizard, where the modal does not
 // render and its key ownership would swallow those screens' keys) and only after the launch flags answered: a run with
 // fork features (the FORK edition, or --fork-server) gets no launch stop; its FUMBBL joins are still gated at the join.
+holdFumbblStopWhile(() => joinOrGameInProgress() || gameStore.replay.loading); // never over a game, a replay, or a spectate / join / rejoin on its way in
 let launchSuspensionOffered = false;
 watch([firstOpenGateOpen, launchFlagsSettled], () => {
   if (launchSuspensionOffered || firstOpenGateOpen.value || !launchFlagsSettled.value) return;
   launchSuspensionOffered = true;
   const suspended = launchSuspensionActive() ? launchSuspensionBlock(!forkFeaturesEnabled()) : null;
   if (suspended && !serverVersionBlock.value) serverVersionBlock.value = suspended;
+  void checkFumbblServer(); // ask FUMBBL's game server for its version now, not at the first join (fumbblServerCheck.ts)
 }, { immediate: true });
 function openFumbblToPlay(): void { void openExternal(fumbblPlayUrl(serverVersionBlock.value?.coach ?? null)); }
 const serverVersionBlockRoot = ref<HTMLElement | null>(null);
@@ -1897,6 +1901,7 @@ const SETTINGS_OVERLAYS: readonly { key: string; shown: () => boolean }[] = [
   { key: 'splashOpen', shown: () => splashOpen.value },
   { key: 'guideOpen', shown: () => guideOpen.value },
 ];
+setShellOverlayProbe(() => SETTINGS_OVERLAYS.some((overlay) => overlay.shown()));
 /** Settings itself has the keyboard: it is open, no overlay above sits on it (SETTINGS_OVERLAYS), no key or button is
  *  being captured, and focus has not moved to a surface outside Settings (a child view's own card or dialog that took
  *  it, e.g. a bug-report list or an in-game notice). The Settings search's Ctrl+F and its Escape step answer only
@@ -3144,7 +3149,7 @@ onBeforeUnmount(() => {
     <!-- Owner 10-17: FUMBBL's game server moved to a version this build has not been vetted against: no coach seat until a patch approves it. -->
     <!-- Astra 10-17: an update prompt (the way out) renders INSTEAD of this modal while it is up; the block returns when it closes. -->
     <div v-if="serverVersionBlockShown && serverVersionBlock" class="modal-backdrop save-prompt-backdrop" data-testid="server-version-block" @click.self="dismissServerVersionBlock()">
-      <div ref="serverVersionBlockRoot" class="save-prompt" role="dialog" aria-modal="true" aria-labelledby="server-version-block-title" @keydown="onServerVersionBlockKeydown">
+      <div ref="serverVersionBlockRoot" class="save-prompt server-version-stop" role="dialog" aria-modal="true" aria-labelledby="server-version-block-title" @keydown="onServerVersionBlockKeydown">
         <template v-if="serverVersionBlock.reason === 'pastries'">
           <!-- Owner 12-10: a 3.6.0 game with Bretonnian Pastries enabled (serverVersionGate.pastriesSeatRefusal). -->
           <h3 id="server-version-block-title">{{ $t('app.savePrompt.pastriesGameTitle') }}</h3>
@@ -3153,7 +3158,7 @@ onBeforeUnmount(() => {
         <template v-else>
           <h3 id="server-version-block-title">{{ $t('app.savePrompt.fumbblUpdatedItsGame') }}</h3>
           <p class="hint">{{ $t('app.savePrompt.fumbblSGameServer', { serverVersion: serverVersionBlock.serverVersion, appVersion: versionName(appVersion), p2: serverVersionBlock.approved.join(', ') }) }}</p>
-          <p class="hint">{{ $t('app.savePrompt.playingIsDisabledUntil') }}</p>
+          <p class="hint">{{ $t(serverVersionBlock.gameId === null ? 'app.savePrompt.playingIsDisabledNoGame' : 'app.savePrompt.playingIsDisabledUntil') }}</p>
         </template>
         <div class="save-prompt-actions">
           <button class="primary" @click="openFumbblToPlay()">{{ $t('app.savePrompt.playWithTheFumbbl') }}</button>
@@ -6542,6 +6547,10 @@ input, textarea, [contenteditable="true"], .log-panel {
 }
 .save-prompt:not(.sf-lm) .save-prompt-actions button:hover { background: color-mix(in srgb, var(--ui-primary) 25%, var(--ui-surface-2)); }
 .save-prompt:not(.sf-lm) .save-prompt-actions .primary { color: var(--ui-text-on-primary); background: var(--ui-primary); border-color: var(--ui-primary); }
+/* The server-version stop has three long buttons: wide enough for them in a row, and they wrap when it is not. */
+.save-prompt.server-version-stop { box-sizing: border-box; width: min(560px, 92vw); }
+.server-version-stop .save-prompt-actions { flex-wrap: wrap; }
+.save-prompt.server-version-stop .save-prompt-actions button { flex: 1 1 auto; white-space: normal; }
 .sf-lm.save-prompt {
   box-sizing: border-box; width: min(364px, 92vw);
   border: 2px solid var(--sf-panel-line); border-radius: 2px;

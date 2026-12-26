@@ -194,6 +194,13 @@ export function appShellModalOwnsKeyboard(settingsOpen: boolean, setupWizardOpen
   return settingsOpen || setupWizardOpen || ui.loginWindowOpen;
 }
 
+/** Every other overlay the app shell can draw over the game (guide, login / registration, onboarding, prompts, notices).
+ *  App.vue owns the one list (SETTINGS_OVERLAYS, held to its template by test/settingsKeyboardOwners.test.ts) and installs
+ *  it here, so a view can ask without a second list. */
+let shellOverlayProbe: () => boolean = () => false;
+export function setShellOverlayProbe(probe: () => boolean): void { shellOverlayProbe = probe; }
+export function shellOverlayOpen(): boolean { return shellOverlayProbe(); }
+
 export type SettingsEscapeAction = 'cancel-key-capture' | 'close-registration' | 'close-credentials' | 'cancel-settings' | null;
 export function settingsEscapeAction(state: {
   settingsOpen: boolean; credentialsOpen: boolean; registrationOpen: boolean; capturingKey: boolean;

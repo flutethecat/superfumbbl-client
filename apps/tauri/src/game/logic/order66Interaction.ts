@@ -1273,6 +1273,12 @@ function liveDialogOwner(game: GameJson, myIsHome: boolean): 'me' | 'opponent' |
     if (!myTid) return 'unknown';
     return dp.choosingTeamId === myTid ? 'me' : 'opponent';
   }
+  // FFB 3.7.0: injuryModificationChoice is addressed by `teamId` alone.
+  if ((dp as { dialogId?: unknown }).dialogId === 'injuryModificationChoice') {
+    const myTid = ((myIsHome ? game.teamHome : game.teamAway) as { teamId?: string } | undefined)?.teamId;
+    const asked = String((dp as { teamId?: unknown }).teamId ?? '');
+    if (myTid && asked) return asked === String(myTid) ? 'me' : 'opponent';
+  }
   // FO-1a (Meero): a live dialog carrying NEITHER owner key lands here and silently joins the permitted set.
   // Make it observable, so a dialog type added later is visible instead of quietly widening the fail-open.
   // Deduped by dialogId so a per-frame re-derive can't spam the console.

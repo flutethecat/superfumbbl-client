@@ -30,6 +30,8 @@ import {
   startHomeJoinWatch,
   stepHomeZoom,
 } from '../game/fumbblHome';
+import { checkFumbblServer } from '../game/fumbblServerCheck';
+import FumbblServerNotice from '../components/FumbblServerNotice.vue';
 import { $t } from '../i18n';
 
 
@@ -143,6 +145,7 @@ function toggleFloating(): void {
 
 onMounted(() => {
   mounted = true;
+  void checkFumbblServer(); // Gamefinder / Blackbox games are made on this page
   window.addEventListener('keydown', onHistoryKey);
   if (!host.value) return;
   release = homeSurface.attach('pane', host.value, {
@@ -230,6 +233,8 @@ onBeforeUnmount(() => {
       @click="toggleFloating()"
     >{{ ui.fumbblFloating ? $t('home.fumbblHomeBlade.keepingQueueOpen') : $t('home.fumbblHomeBlade.keepQueueOpen') }}</button>
   </div>
+  <!-- Above the pane element, never over it (as the strip above): the site's bounds follow the pane's own rect. -->
+  <FumbblServerNotice />
   <section ref="host" class="fumbbl-home-pane" aria-label="FUMBBL.COM" :data-showing="showing">
     <div v-if="shell === 'detecting'" class="fumbbl-home-note" role="note">
       <p class="hint">{{ $t('home.fumbblHomeBlade.loadingFumbbl') }}</p>

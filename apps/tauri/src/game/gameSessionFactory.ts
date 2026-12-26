@@ -6,6 +6,7 @@ import { isForkServerUrl } from './forkAccess';
 import { withEntropy } from './mouseEntropy';
 import { clientIdentityForServer } from './clientIdentity';
 import { APPROVED_FFB_SERVER_VERSIONS, lastServerVersion, serverVersionBlock, serverVersionRefusal } from './serverVersionGate';
+import { noteFumbblServerVersion } from './fumbblServerCheck';
 import { fumbblChallengeAnswerer } from './fumbblLogin';
 import { FUMBBL_WS_URL } from './settings';
 import { clientVersionBlock, clientVersionJoinGate, noteSeatTaken } from './clientVersionGate';
@@ -30,6 +31,7 @@ export function serverVersionJoinGate(version: ServerCommandVersion, join: GateJ
   } else {
     serverVersionBlock.value = null; // Astra 10-17: a later allowed launch (a spectate, a replay) supersedes an old block
   }
+  if (serverUrl === FUMBBL_WS_URL) noteFumbblServerVersion(version.serverVersion);
   if (refusal) { clientVersionBlock.value = null; return refusal; } // the server stop explains this join; one modal
   // Owner 10-26: the client version gate - an outdated public build takes no coach seat (clientVersionGate.ts).
   // Synchronous: it reads the regular update check's record and never waits on the network (fails open). The lobby's

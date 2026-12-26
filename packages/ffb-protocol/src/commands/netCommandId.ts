@@ -146,6 +146,9 @@ export const NetCommandId = {
   /** Upstream master e7f9858a1 NetCommandId.java:24 (S36): the coach's pick of one offered modifier option of a
    *  `reRollModifierChoice` dialog (ClientCommandReRollModifierChoice: playerId, skillArray, reRolledAction). */
   CLIENT_RE_ROLL_MODIFIER_CHOICE: 'clientReRollModifierChoice',
+  /** FFB 3.7.0: the answer to an `injuryModificationChoice` dialog (ClientCommandInjuryModificationChoice: skillArray;
+   *  an empty array declines every option). */
+  CLIENT_INJURY_MODIFICATION_CHOICE: 'clientInjuryModificationChoice',
 } as const;
 
 export type NetCommandIdKey = keyof typeof NetCommandId;
