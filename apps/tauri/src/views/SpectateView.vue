@@ -5507,8 +5507,20 @@ const injuryModificationRoll = computed(() => {
   return card ? injuryRollPanel(card.roll, card, gameStore.game.value) : null;
 });
 const injuryModificationEl = ref<HTMLElement | null>(null);
-const injuryModificationSquare = () => {
-  const id = gameStore.state.injuryModificationChoice?.defenderId;
+const injuryModificationSquare = () => playerSquareBox(gameStore.state.injuryModificationChoice?.defenderId);
+/** The same panel beside the single-option question, which arrives as a plain skillUse card (e.g. Mighty Blow alone). */
+const skillChoiceRoll = computed(() => {
+  const card = gameStore.state.skillChoice;
+  const roll = card?.mine ? card.injuryRoll : null;
+  return roll ? injuryRollPanel(roll, { defenderId: roll.defenderId, title: '' }, gameStore.game.value) : null;
+});
+const skillChoiceEl = ref<HTMLElement | null>(null);
+const skillChoiceRollShown = ref(false);
+/** The panel on screen states the injury result: the card's own "Current injury" line steps aside. */
+const skillChoiceRollSaysInjury = computed(() => skillChoiceRollShown.value && !!skillChoiceRoll.value?.injury?.outcome);
+const skillChoiceRollSquare = () => playerSquareBox(gameStore.state.skillChoice?.injuryRoll?.defenderId);
+/** The player's square on screen, relative to the pitch host. */
+const playerSquareBox = (id: string | null | undefined) => {
   const p = id ? renderer?.playerScreenPos(id) : null;
   if (!id || !p) return null;
   const half = Math.max(24, Number(renderer?.playerFeetScreenPos(id)?.y) - p.y || 0);
@@ -19327,14 +19339,14 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
         <InjuryRollPanel v-if="injuryModificationCard && injuryModificationRoll" :key="`injury-roll-${gameStore.state.injuryModificationChoice?.seq}`"
           :panel="injuryModificationRoll" :card="() => injuryModificationEl" :square="injuryModificationSquare" />
         <!-- #237 (owner-fg 07-29): body drag; answer controls are excluded in the shared pointer guard. -->
-        <div v-if="gameStore.state.skillChoice?.mine" v-pad-focus="{ close: 'answer' }" class="skill-choice"
+        <div v-if="gameStore.state.skillChoice?.mine" v-pad-focus="{ close: 'answer' }" class="skill-choice" ref="skillChoiceEl"
           v-prompt-dodge="promptDodge('skillChoice', gameStore.state.skillChoice.seq, skillChoicePos.ready)"
           :style="reactivePromptStyle('skillChoice', skillChoicePos.ready ? { x: skillChoicePos.x, y: skillChoicePos.y } : undefined)"
           :title="$t('hud.dragToMove')" @pointerdown="startReactivePromptDrag('skillChoice', $event)">
           <img v-if="skillSilhouette" class="sc-silhouette" :src="skillSilhouette" alt="" />
           <div class="sc-title">{{ swoopBullseyeCopy?.title ?? modifierSkillCardCopy?.title ?? bullseyeSkillCardCopy?.title ?? hmpScatterSkillCardCopy?.title ?? passSkillCardCopy?.title ?? (swoopCardCopy?.title ?? (isJuggernautCard ? $t('hud.useJuggernautToPush') : $t('hud.useLabel', { label: gameStore.state.skillChoice.label }))) }}</div>
           <div v-if="kaboomHolderLine" class="sc-subtext" data-testid="kaboom-holder">{{ kaboomHolderLine }}</div>
-          <div v-if="gameStore.state.skillChoice.injuryResult" class="sc-subtext">{{ $t('hud.currentInjuryInjuryresult', { injuryResult: gameStore.state.skillChoice.injuryResult }) }}</div>
+          <div v-if="gameStore.state.skillChoice.injuryResult && !skillChoiceRollSaysInjury" class="sc-subtext">{{ $t('hud.currentInjuryInjuryresult', { injuryResult: gameStore.state.skillChoice.injuryResult }) }}</div>
           <!-- Owner 10-26: server explanation lines override our sub-text (title, dice and buttons stay). -->
           <ServerExplanation :lines="skillUseServerLines">
             <template #line="{ line }"><div class="sc-subtext" data-server-explanation>{{ line }}</div></template>
@@ -19419,6 +19431,8 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
           role="status" aria-live="polite">
           <div class="fu-title">{{ passiveSkillDecisionText }}</div>
         </div>
+        <InjuryRollPanel v-if="skillChoiceRoll" :key="`skill-roll-${gameStore.state.skillChoice?.seq}`"
+          :panel="skillChoiceRoll" :card="() => skillChoiceEl" :square="skillChoiceRollSquare" @shown="skillChoiceRollShown = $event" />
 
         <PitchConfirmationPanel v-if="wideRailActivationPrompt" v-pad-focus="{ priority: PAD_FOCUS_PRIORITY.confirmation, close: 'answer' }" :title="$t('hud.specialAbility')"
           v-prompt-dodge="promptDodge('wideRailActivation', wideRailActivationPrompt.seq)"

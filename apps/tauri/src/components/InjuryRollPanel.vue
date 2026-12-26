@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** The roll so far beside the injury modification card (FFB 3.7.0). Read-only: no controls, no keys, no focus, and the
  *  pointer passes through it. It follows the card (anchor, dodge, drag) and never moves it. */
-import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import D6Face from './D6Face.vue';
 import { $t, terms } from '../i18n';
 import { injuryRollPanelSpot, rollPanelDieFace, type InjuryRollLine, type InjuryRollPanel, type PanelRect } from '../game/injuryRollSoFar';
@@ -12,6 +12,8 @@ const props = defineProps<{
   /** The injured player's square, relative to the pitch host. */
   square: () => PanelRect | null;
 }>();
+/** Whether the panel is on screen (it hides when no side of the card has room). */
+const emit = defineEmits<{ shown: [shown: boolean] }>();
 const root = ref<HTMLElement | null>(null);
 const spot = ref<{ left: number; top: number } | null>(null);
 /** The die face that reads on the panel as it is painted now (color preset, light / dark scheme, high contrast). */
@@ -36,8 +38,9 @@ function follow() {
   }
   raf = requestAnimationFrame(follow);
 }
+watch(() => !!spot.value, (shown) => emit('shown', shown), { flush: 'sync' });
 onMounted(follow);
-onBeforeUnmount(() => cancelAnimationFrame(raf));
+onBeforeUnmount(() => { cancelAnimationFrame(raf); emit('shown', false); });
 
 /** "+1 Mighty Blow"; a foul assist's name brings its own count: "+2 Offensive Assists". */
 const modifierText = ({ name, value, counted }: InjuryRollLine['modifiers'][number]): string =>

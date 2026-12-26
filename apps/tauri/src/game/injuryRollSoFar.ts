@@ -16,8 +16,9 @@ import { luminance } from './theme';
 import { armourModifierRows, injuryModifierRows, skipParts, type InjuryReportModifier } from './upstreamLog/injuryParts';
 
 type Report = Readonly<Record<string, unknown>>;
-/** The reports that last showed this defender's armour roll and injury roll. */
-export interface InjuryRollSoFar { defenderId: string; armour: Report | null; injury: Report | null }
+/** The reports that last showed this defender's armour roll and injury roll. `open` = nothing after them belongs to
+ *  another exchange: no injury, block or foul report on somebody else. */
+export interface InjuryRollSoFar { defenderId: string; armour: Report | null; injury: Report | null; open?: boolean }
 
 const dicePair = (value: unknown): [number, number] | null =>
   Array.isArray(value) && value.length === 2 && value.every((die) => Number.isInteger(die) && die >= 1 && die <= 6)
@@ -29,16 +30,50 @@ export function noteInjuryRolls(rolls: Map<string, InjuryRollSoFar>, reports: re
     if (report.reportId === 'turnEnd') { rolls.clear(); continue; }
     const defenderId = typeof report.defenderId === 'string' ? report.defenderId : '';
     if (!defenderId) continue;
-    if (report.reportId === 'block' || report.reportId === 'foul') { rolls.delete(defenderId); continue; }
-    if (report.reportId !== 'injury') continue;
+    const starts = report.reportId === 'block' || report.reportId === 'foul';
+    if (!starts && report.reportId !== 'injury') continue;
     const skip = skipParts(report.skipInjuryParts);
+    if (!starts && skip.armour && skip.injury && skip.cas) continue; // shows nothing
+    // the server works through one exchange at a time: any roll kept for somebody else is a finished one from here on
+    for (const [id, roll] of rolls) if (id !== defenderId && roll.open) rolls.set(id, { ...roll, open: false });
+    if (starts) { rolls.delete(defenderId); continue; }
     if (!skip.cas) { rolls.delete(defenderId); continue; } // the casualty part is the exchange's last report: no question follows
-    if (skip.armour && skip.injury) continue;
     const showsInjury = !skip.injury && report.armorBroken === true && !!dicePair(report.injuryRoll);
     if (!skip.armour || showsInjury) {
-      rolls.set(defenderId, { defenderId, armour: dicePair(report.armorRoll) ? report : null, injury: showsInjury ? report : null });
+      rolls.set(defenderId, { defenderId, armour: dicePair(report.armorRoll) ? report : null, injury: showsInjury ? report : null, open: true });
     }
   }
+}
+
+/**
+ * The skills upstream/Live can offer alone for an armour / injury roll (skillbehaviour/bb2025: every behaviour that
+ * registers a ChainableInjuryModification), by the side that owns them (ChainableInjuryModification.ownerSide). No other
+ * server step raises a skillUse dialog for one of them. Left out: Old Pro and Crushing Blow, whose own card already
+ * shows the armour dice. 'Dwarfen Scourge' is the BB2020 spelling: there step/bb2020/StepHandleDropPlayerContext reports
+ * the roll and asks for the one modification the same way, naming the acting player.
+ */
+const OFFERED_ALONE: ReadonlyMap<string, 'attacker' | 'defender'> = new Map([
+  ...['A Sneaky Pair', 'Claws', 'Dirty Player', 'Dwarven Scourge', 'Dwarfen Scourge', 'Krump and Smash', 'Lethal Flight', 'Lone Fouler', 'Master Assassin',
+    'Mighty Blow', 'Ram', 'Savage Mauling', 'Slayer', 'Toxin Connoisseur'].map((name) => [name.toLowerCase(), 'attacker'] as const),
+  ['dwarfen grit', 'defender'],
+]);
+
+/**
+ * The roll a `skillUse` dialog is about, or null. A question with ONE option of ONE skill is not an
+ * injuryModificationChoice: StepHandleDropPlayerContext.showDialog sends DialogSkillUseParameter(owner, skill, 0), which
+ * names no defender. The owner is a party of the exchange, though: DecisionGroupService asks the attacker (the defender
+ * for a self-inflicted chainsaw or vomit injury, reported without an attacker) or, for Dwarfen Grit, the defender.
+ * Exactly one kept roll must name the owner in that role and it must be the exchange reported last; else no roll.
+ */
+export function skillUseInjuryRoll(rolls: ReadonlyMap<string, InjuryRollSoFar>, dialog: Report | null | undefined): InjuryRollSoFar | null {
+  if (dialog?.dialogId !== 'skillUse' || dialog.minimumRoll !== 0 || typeof dialog.playerId !== 'string' || !dialog.playerId) return null;
+  const side = OFFERED_ALONE.get(String(dialog.skill ?? '').toLowerCase());
+  if (!side) return null;
+  const mine = [...rolls.values()].filter((roll) => {
+    const attackerId = (roll.injury ?? roll.armour)?.attackerId;
+    return (side === 'defender' ? roll.defenderId : attackerId || roll.defenderId) === dialog.playerId;
+  });
+  return mine.length === 1 && mine[0]!.open ? mine[0]! : null;
 }
 
 export interface InjuryRollLine {
