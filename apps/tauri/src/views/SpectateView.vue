@@ -454,7 +454,7 @@ function o66SendStandaloneBlock(attackerId: string, defenderId: string, kind: Bl
   o66ExplicitBlockChoice.value = null; // consumed at the send (a 0-offer direct send clears it too — harmless)
   // Owner 11-03 (option A): a picked alternative (kind) sends at once; a plain Block — clicked, or picked from the menu
   // — raises the "Stab or Block?" chooser whenever the attacker has an alternative against this defender.
-  gameStore.sendStandaloneBlockOrChoose(attackerId, defenderId, kind);
+  gameStore.sendStandaloneBlockOrChoose(attackerId, defenderId, kind, fumbblControls());
 }
 // Block and Blitz terminals share a 2-click confirm: first target click previews, second click/Confirm sends.
 const o66PendingBlock = ref<string | null>(null);
@@ -14736,8 +14736,6 @@ onMounted(async () => {
         // refunded, still activated). Nothing is lost, so no card; the gesture's own repeat latch applies.
         if (playerId === clickActingId && clickState === 'SELECT_BLITZ_TARGET' && gameStore.iControl(clickActingId)
             && squigBlitzTargetSelfClickReturns(g)) { cancelSelectBlitzTargetGesture(); return; }
-        // FUMBBL Controls: the acting player's click opens its menu, or deselects when it has none (MoveLogicModule).
-        if (playerId === clickActingId && requiresBlitzEndConfirmation(clickState) && !fumbblControls()) return;
         // Squig Rage (PR #369 SelectLogicModule.playerInteraction / isActivationBlocked): while the Squig awaits its
         // declaration another own player is neither selected nor switched to; the Squig stays selected, with the notice.
         if (clickActingId && gameStore.iControl(playerId) && squigActivationBlocks(g, playerId)) {
@@ -15367,7 +15365,9 @@ onMounted(async () => {
             if (o66PendingMove.value) { o66PendingMove.value = null; renderer?.setO66Path([]); }
             o66AggroStage.value = null;
           }
-          if (ix.playerId === acting && deriveClientState(g, o66Ctx()) !== 'SELECT_PLAYER' && fumbblControls()) {
+          // A Blitz self left-click opens the same assembled menu as right-click (JLeav 12-27: Jump / Bounding Leap mid-Blitz).
+          if (ix.playerId === acting && deriveClientState(g, o66Ctx()) !== 'SELECT_PLAYER'
+              && (fumbblControls() || requiresBlitzEndConfirmation(deriveClientState(g, o66Ctx())))) {
             // FUMBBL Controls (Sol r1 #7): the acting player's menu is the assembled one (Pass Ball (any square),
             // Bounding Leap and the Blitz flavors included), in FFB's order.
             const actingTarget = renderer?.contextTargetFor(ix.playerId);

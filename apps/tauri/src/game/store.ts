@@ -36786,7 +36786,7 @@ export const gameStore = {
    * has a block alternative against this defender ("Stab or Block?"). An explicit non-plain context-menu flavor
    * bypasses the chooser and keeps its existing using* flag; a plain Block (clicked or picked) is chooser-eligible,
    * while zero offers preserve the plain direct send. */
-  sendStandaloneBlockOrChoose(attackerId: string, defenderId: string, blockKind?: string | null) {
+  sendStandaloneBlockOrChoose(attackerId: string, defenderId: string, blockKind?: string | null, fumbblControls = false) {
     if (!game.value) return;
     // Owner 12-07 (option A): a block forced by a failed Squig Rage roll sends a plain CLIENT_BLOCK at once, every
     // special flag false and no "Stab or Block?" chooser, as bb2025 BlockLogicModule.block() does. Checked first (Neon
@@ -36824,7 +36824,10 @@ export const gameStore = {
       return;
     }
     // The chooser is for an UNDECIDED Block only (any other Block-family action is already the attack).
-    const offers = expectedAction === 'block' ? blockChoiceAlternatives(game.value, attackerId, defenderId) : [];
+    // Owner 12-28: under FUMBBL Controls a BB2025 Block is a plain block, as bb2025 BlockLogicModule.block() sends it
+    // (Stab and the rest are their own declared actions there); the Super FUMBBL layer keeps the chooser.
+    const plainOnly = fumbblControls && batchingRulesActive(game.value);
+    const offers = expectedAction === 'block' && !plainOnly ? blockChoiceAlternatives(game.value, attackerId, defenderId) : [];
     if (offers.length >= 1) {
       if (!state.blitzBlockChoice) {
         // Sol r1 #4 / r4: tied to the requested Block (armedAction 'block' even while Move → Block awaits its echo). If
