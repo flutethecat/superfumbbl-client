@@ -248,7 +248,7 @@ const ARMOUR_DICE_CLEARANCE_PX = 30;
 import { actingHasBlocked, blitzBlockRefused, blitzBlockTargetAllowed, blitzTargetOutcome, storedBlitzRouteDisposition, storedBlitzRouteOutlived, endActivationPromptKind, endRowClearsArmsBeforeEnding, movementSurfaceReselectsActing, isBlitzMovementState, requiresBlitzEndConfirmation, friendlyActivationSwitchDisposition, onSquareClick as o66SquareClick, passFamilyTileRoute, reactingMovePlanClick, swoopCoordinateSquares, blitzTerminalShouldTryHold, blitzAdjacentTerminalDecision, tileClickDuringChooserHold, playerClickDuringChooserHold, activationUntouched, blitzEndRefunds } from '../game/logic/order66Interaction';
 import { receivedTransitionClearsSelection, receivedTurnEndedForMySeat, selectionAfterTargetConfirm } from '../game/logic/selectionClearOnTransition';
 import { syncTtmPassRailSurface, useTtmPassRailBoundaries } from '../game/logic/ttmPassRailLifecycle';
-import { passRangeSquares, passTargetAllowed, handOffCatcherAllowed, PASS_CLICK_THROWS_AT_ANY_PLAYER_SQUARE, ttmRangeSquares, throwRollSurface, adjacentStandingEnemyIds, handOffReceiverIdsFrom, handOffCatchTargetAt, normSquare, highKickNomineeIds, serverMoveSquares, movesRandomly, BLOCK_KIND_LABEL, blockAlternativeOffers, blockAlternativeArmourTarget, blockAttackPreview, chompAvailableAgainst, blitzBlockFlavorKinds, pickupTargetAtBall, foulArmourTargetAt, passDestinationRollPreview, canBeBlocked, jumpVerbForPlayer, boundingLeapOffer, kegTargetIds, skillTargetMarkIds, vomitLatchAfterSend, blastinPickLatched, vomitMarksHidden, vomitWatchSource, availableActions, giveAndGoGranted, hasSkill, BIG_GUY_ACTIVATE_RULE_ID, hasWideRailActivationRule, zoatBlitzGazeSendable, furiousOutburstCoordinatePrompt, allYouCanEatSecondBombPrompt, caughtBombThrowPrompt, type CoachAction, type BlockKind, type WideRailActivationOption } from '../game/logic/availableActions';
+import { passRangeSquares, passTargetAllowed, handOffCatcherAllowed, PASS_CLICK_THROWS_AT_ANY_PLAYER_SQUARE, ttmRangeSquares, throwRollSurface, adjacentStandingEnemyIds, handOffReceiverIdsFrom, handOffCatchTargetAt, normSquare, highKickNomineeIds, serverMoveSquares, movesRandomly, BLOCK_KIND_LABEL, blockAlternativeOffers, blockAlternativeArmourTarget, blockAttackPreview, chompAvailableAgainst, blitzBlockFlavorKinds, pickupTargetAtBall, foulArmourTargetAt, passDestinationRollPreview, canBeBlocked, jumpVerbForPlayer, boundingLeapOffer, kegTargetIds, skillTargetMarkIds, vomitLatchAfterSend, blastinPickLatched, vomitMarksHidden, vomitWatchSource, availableActions, giveAndGoGranted, giveAndGoLive, hasSkill, BIG_GUY_ACTIVATE_RULE_ID, hasWideRailActivationRule, zoatBlitzGazeSendable, furiousOutburstCoordinatePrompt, allYouCanEatSecondBombPrompt, caughtBombThrowPrompt, type CoachAction, type BlockKind, type WideRailActivationOption } from '../game/logic/availableActions';
 import { wideRailPreActionRule, type WideRailPreActionRuleId } from '../game/logic/wideRailPreAction';
 import { leftClickBlitzContactRoute, plannedContactStep, routeEndsBeside, type PlannedContactStep } from '../game/logic/leftClickBlitzPlanner';
 import { createMoveClickGate } from '../game/logic/moveClickGate';
@@ -11128,7 +11128,7 @@ function endActivationFromMenu() {
   // g1951755 (Elyod 10-09): when the end ASKS first, the prompt owns the cleanup (Confirm clears, Go back keeps the
   // selection + movement overlay). Clearing here left a blitzer with movement remaining and no way to use it.
   const endGame = gameStore.game.value;
-  const endPromptKind = endActivationPromptKind({ clientState: endGame ? deriveClientState(endGame, o66Ctx()) : '', gazeIntentLive: !!gameStore.state.gazeIntent });
+  const endPromptKind = endActivationPromptKind({ clientState: endGame ? deriveClientState(endGame, o66Ctx()) : '', gazeIntentLive: endAsksGeneric() });
   // Astra 10-10: the same holds for a store plan already executing - with a prompt pending it is cancelled on Confirm only.
   const clearsArms = endRowClearsArmsBeforeEnding({ promptKind: endPromptKind, promptEnabled: !!endPromptKind && endActivationConfirmEnabled(endPromptKind, settings) });
   if (clearsArms) { clearO66Arms(); gameStore.cancelPlan(); }
@@ -18154,7 +18154,7 @@ function cancelGestureOnEmptyPitch(): void {
     // Owner 10-04 (g1949714): Hand-off and Pass join them - a right-click that missed the receiver's token
     // ended the hand-off with the ball in hand.
     // Owner 10-07: a declared Foul joins them.
-    if (requiresBlitzEndConfirmation(rcState) || rcState === 'PUNT' || declaredActionEndConfirmKind(rcState) || gameStore.state.gazeIntent) {
+    if (requiresBlitzEndConfirmation(rcState) || rcState === 'PUNT' || declaredActionEndConfirmKind(rcState) || endAsksGeneric()) {
       requestEndActivation();
       return;
     }
@@ -18220,7 +18220,7 @@ function padDeselectInput(): PadDeselectInput {
     actingId,
     hasPlan: o66HasPlan(),
     untouched: padDeselectUntouched(g), // send behaviour unchanged by 11-12 (see padDeselectUntouched)
-    endNeedsConfirm: requiresBlitzEndConfirmation(st) || st === 'PUNT' || !!declaredActionEndConfirmKind(st) || !!gameStore.state.gazeIntent,
+    endNeedsConfirm: requiresBlitzEndConfirmation(st) || st === 'PUNT' || !!declaredActionEndConfirmKind(st) || endAsksGeneric(),
     cardOpen: crosshairGateInput().cardOpen || padFocusOwnsInput.value, // P2b: any card that owns the pad answers first
   };
 }
@@ -18264,6 +18264,11 @@ function padDeselectUntouched(g: GameJson | null | undefined): boolean {
   const ap = g?.actingPlayer as { currentMove?: number; hasMoved?: boolean; hasBlocked?: boolean } | null | undefined;
   return !!ap && !(ap.hasMoved ?? false) && !(ap.hasBlocked ?? false) && Number(ap.currentMove ?? 0) === 0;
 }
+/** The End Activation card for a plain end: a pending Gaze, or Give and Go still live (owner 12-28). */
+function endAsksGeneric(): boolean {
+  const g = gameStore.game.value;
+  return !!gameStore.state.gazeIntent || (!!g && giveAndGoLive(g, deriveClientState(g, o66Ctx())));
+}
 function requestEndActivation() {
   const g = gameStore.game.value;
   const st = g ? deriveClientState(g, o66Ctx()) : '';
@@ -18273,7 +18278,7 @@ function requestEndActivation() {
   if (requiresBlitzEndConfirmation(st)) askEndActivation('blitz');
   else if (st === 'PUNT') askEndActivation('punt');
   else if (ballAction) askEndActivation(ballAction);
-  else if (gameStore.state.gazeIntent) askEndActivation('generic', 'explicit');
+  else if (endAsksGeneric()) askEndActivation('generic', 'explicit');
   else {
     // owner 10-19: ending an untouched activation backs it out (a held Big Guy Activate intent ROLLS here instead)
     const cancels = endingCancelsAction() && !gameStore.bigGuyActivateRollPlayerId();

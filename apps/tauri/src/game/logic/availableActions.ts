@@ -55,6 +55,15 @@ export function giveAndGoGranted(before: GiveAndGoActor, now: GiveAndGoActor): b
     && GIVE_AND_GO_FROM.has(String(before?.playerAction ?? ''));
 }
 
+/** Owner 12-28 ("If Give and Go fires, have a confirm card"): the thrower is still in the Move Give and Go granted -
+ *  a Give and Go carrier, action move with hasPassed, and the server still offers him squares. Every End gesture asks
+ *  first while this holds (it stays true after he steps, until his squares run out). */
+export function giveAndGoLive(game: GameJson | null | undefined, state: string): boolean {
+  const a = game?.actingPlayer as GiveAndGoActor;
+  return !!game && state === 'MOVE' && !!a?.playerId && a.playerAction === 'move' && a.hasPassed === true
+    && hasSkill(game, a.playerId, 'Give and Go') && serverMoveSquares(game).length > 0;
+}
+
 export interface CoachAction {
   /** Wire playerAction for ordinary declares; synthetic control verbs (for example `jump`) are intercepted by
    *  both views before the generic clientActingPlayer sender. Empty string is reserved for end-move. */

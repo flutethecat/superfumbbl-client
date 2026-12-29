@@ -465,7 +465,8 @@ async function finishSetupWizard(): Promise<void> {
  *  live / last known stored value (B&C unset = Always, what clientMove then carries; Dodge unset = '' = "Not set", the
  *  server then uses Sideline & chain push). A refused pick keeps the shown value. */
 function skillPromptValue(name: FumbblSkillSetting): string {
-  return gameStore.fumbblSkillPromptValue(name) ?? (name === 'ballAndChain' ? 'reRollBallAndChainAlways' : '');
+  // A missing value is what the server does then: Ball & Chain asks Always; Mighty Blow is applied automatically.
+  return gameStore.fumbblSkillPromptValue(name) ?? (name === 'ballAndChain' ? 'reRollBallAndChainAlways' : name === 'mightyBlow' ? 'optionalModifierAlways' : '');
 }
 function saveSkillPrompt(name: FumbblSkillSetting, event: Event): void {
   const select = event.target as HTMLSelectElement;
@@ -4319,6 +4320,25 @@ onBeforeUnmount(() => {
             <!-- Owner 11-21: never greyed out; a pick made while not seated waits for the next seated game. -->
             <p v-if="gameStore.fumbblSkillPromptPending()" class="settings-immediate-note" data-testid="skill-prompts-pending">{{ $t('settings.skillPrompts.savedNextGame') }}</p>
             <p v-else class="settings-immediate-note" data-testid="skill-prompts-note">{{ $t('settings.skillPrompts.savedToAccount') }}</p>
+          </fieldset>
+          <!-- Owner 12-28: upstream's optional-modifier settings (FFB 3.7.0, BB2025), stored the same way. Mighty Blow only. -->
+          <fieldset class="settings-group" data-testid="automatic-skill-settings">
+            <legend>{{ $t('settings.automaticSkills.legend') }}</legend>
+            <div class="row" data-setting-id="skills.mightyBlow">
+              <label class="row-main">
+                <span>{{ $t('settings.automaticSkills.mightyBlow') }}</span>
+                <span class="row-ctl">
+                  <select :value="skillPromptValue('mightyBlow')"
+                    data-testid="automatic-skill-mighty-blow" @change="saveSkillPrompt('mightyBlow', $event)">
+                    <option value="optionalModifierAlways">{{ $t('settings.automaticSkills.alwaysUse') }}</option>
+                    <option value="optionalModifierAsk">{{ $t('settings.automaticSkills.askWhenItChanges') }}</option>
+                  </select>
+                </span>
+              </label>
+              <SettingInfo :text="$t('settings.automaticSkills.mightyBlowInfo')" :def="$t('settings.automaticSkills.alwaysUse')" />
+            </div>
+            <p v-if="gameStore.fumbblSkillPromptPending()" class="settings-immediate-note">{{ $t('settings.skillPrompts.savedNextGame') }}</p>
+            <p v-else class="settings-immediate-note">{{ $t('settings.skillPrompts.savedToAccount') }}</p>
           </fieldset>
 
           <fieldset class="settings-group">

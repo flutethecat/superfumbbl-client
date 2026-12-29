@@ -68,6 +68,8 @@ import {
   BALL_AND_CHAIN_RE_ROLL_VALUES,
   DODGE_BLOCK_SETTING_KEY,
   DODGE_BLOCK_VALUES,
+  MIGHTY_BLOW_SETTING_KEY,
+  MIGHTY_BLOW_VALUES,
   GameSession,
   ModelChangeId,
   NetCommandId,
@@ -32032,10 +32034,11 @@ function handleGameShutdown(code: number) {
 /** The coach's "Ask for Whirling Dervish" / "Ask for Dodge on Stumble" values as FUMBBL stored them (serverUserSettings
  *  at join, then each save from Settings); null = none stored. Memory only: the last game's values stay visible after
  *  it ends. Upstream keeps both in its Game Play menu ("Skill settings", c66198ac4 GamePlayMenu:118-120, 487-511). */
-const fumbblSkillSettings = reactive<{ ballAndChain: string | null; dodgeBlock: string | null }>({ ballAndChain: null, dodgeBlock: null });
+const fumbblSkillSettings = reactive<{ ballAndChain: string | null; dodgeBlock: string | null; mightyBlow: string | null }>({ ballAndChain: null, dodgeBlock: null, mightyBlow: null });
 const FUMBBL_SKILL_SETTINGS = {
   ballAndChain: { key: BALL_AND_CHAIN_RE_ROLL_SETTING_KEY, values: BALL_AND_CHAIN_RE_ROLL_VALUES as readonly string[] },
   dodgeBlock: { key: DODGE_BLOCK_SETTING_KEY, values: DODGE_BLOCK_VALUES as readonly string[] },
+  mightyBlow: { key: MIGHTY_BLOW_SETTING_KEY, values: MIGHTY_BLOW_VALUES as readonly string[] },
 } as const;
 export type FumbblSkillSetting = keyof typeof FUMBBL_SKILL_SETTINGS;
 /** The account a server target's stored settings belong to: 'fumbbl' for an official FUMBBL host, else the game
