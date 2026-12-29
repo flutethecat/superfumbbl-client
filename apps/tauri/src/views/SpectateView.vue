@@ -3569,6 +3569,9 @@ const latchedBlockChoosingTeamId = ref<unknown>(null);
 watch(liveBlockChoosingTeamId, (id) => { if (id != null && id !== '') latchedBlockChoosingTeamId.value = id; }, { immediate: true });
 watch(() => gameStore.state.blockPartial, (bp) => { if (!bp) latchedBlockChoosingTeamId.value = null; });
 const blockChooserCaptionTeamId = computed(() => liveBlockChoiceDialog.value ? liveBlockChoosingTeamId.value : latchedBlockChoosingTeamId.value);
+/** The wait line's coach: the same latched chooser as the caption, so it keeps the name while the dialog closes. */
+const latchedBlockChooserName = computed(() => projectBlockChooser(
+  gameStore.game.value, blockChooserCaptionTeamId.value, blockChooserSeat.value, blockChooserSpectator.value).coachName);
 /** Owner 10-13: the displayed side of the block card's dice - the server-declared chooser's team (the card's own
  *  choosingTeamId, else the live / latched dialog chooser). Null = unknown: the side-less faces. */
 const blockPartialSide = computed<BlockDieSide | null>(() => diceSideOfTeam(gameStore.state.blockPartial?.choosingTeamId ?? blockChooserCaptionTeamId.value));
@@ -21064,18 +21067,9 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
               <img :src="blockFaceUrl(d, blockPartialSide)" :alt="blockFaceLabel(d)" />
             </button>
           </div>
-          <!-- #38 (owner tester): "Waiting for reroll decision" BELOW the dice while the opponent's re-roll
-               decision is pending on an uphill block. Consumes Tarkin's `opponentRerollPending` (fef6e22c). -->
-          <div v-if="gameStore.state.blockPartial.opponentRerollPending" class="bp-uphill-wait">{{ $t('hud.waitingForRerollDecision') }}</div>
-          <!-- Owner 09-07: watcher-side cue — the chooser still holds a TEAM re-roll (same art as the live button,
-               display-only), so a spectator/opponent reads a pause as a re-roll debate. -->
-          <div v-if="!blockDialogMine && gameStore.state.blockPartial.chooserTeamRerollAvailable" class="bp-actions bp-actions--watch"
-            :title="$t('hud.theChoosingCoachMay')">
-            <span class="bp-team bp-team--watch">
-              <img :src="resourceIcon('re_roll')" :alt="$t('hud.teamRerollAvailable')" />
-              <span v-if="blockPartialTeamReRolls !== null" class="rr-trr-num bp-trr-num">{{ blockPartialTeamReRolls }}</span>
-            </span>
-          </div>
+          <!-- #38 (owner tester): the wait line BELOW the dice while the opponent's re-roll decision is pending on an
+               uphill block. Owner 12-29 (itswal g1978079): it names the coach who holds that decision. -->
+          <div v-if="gameStore.state.blockPartial.opponentRerollPending" class="bp-uphill-wait" data-testid="bp-uphill-wait">{{ $t('hud.waitingForCoachReroll', { coach: latchedBlockChooserName }) }}</div>
           <div v-if="blockDialogMine && !mascotAskOpen('block')" class="bp-actions">
             <!-- Owner 09-28 (Spec S8, UAT #8): every skill / source-map option's NAME is always visible text —
                  icon-only hid Lord Borak's Lord of Chaos from the coach who used it unaware. The icon (when
@@ -26802,9 +26796,6 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
 .bp-opt-icon-label .bp-opt-label { font-size: max(var(--ui-min-text-size, 10px), 0.62rem); }
 .bp-opt[data-active="true"] { border-color: var(--ui-accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ui-accent) 33%, transparent); }
 .bp-opt:hover { border-color: #6f9ede; }
-/* Owner 09-07: the watcher's read-only team re-roll cue — the live button's art, no interaction. */
-.bp-actions--watch { pointer-events: none; opacity: 0.92; }
-.bp-team--watch { display: inline-flex; align-items: center; position: relative; }
 .bp-team { background: transparent; border: none; cursor: pointer; padding: 2px; position: relative; }
 .bp-team img { width: 37px; height: 37px; object-fit: contain; image-rendering: pixelated; filter: drop-shadow(0 5px 6px #000d) drop-shadow(0 1px 2px #0009); }
 /* #205: the acting coach's team-reroll count, a compact numeral badge on the block chooser's team-RR die
