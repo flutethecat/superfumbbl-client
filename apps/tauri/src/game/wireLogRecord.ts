@@ -20,6 +20,11 @@ export function railDiagnosticWireRecord(seq: number, t: number, diagnostic: Rea
  *  carried a team): `join-accepted` (how many PLAYER seats the server's serverJoin lists) and `team-list` (the server
  *  asked for a team — row count only). */
 export type ConnectionWireEvent = 'state' | 'close' | 'error' | 'pong' | 'pong-overdue' | 'join-start' | 'join-error' | 'join-accepted' | 'team-list' | 'server-join' | 'game-time' | 'long-frame';
+/** Owner 12-28 (g1977859: an activation ended and the in-memory client log had already rolled past it): every client
+ *  log line rides the per-game JSONL too, so the full text log of a game survives on disk next to its frames. */
+export function clientLogWireRecord(seq: number, t: number, kind: string, text: string) {
+  return { seq, t, dir: 'client' as const, kind, text };
+}
 /** Owner 09-27: a join that never reaches a game has no per-game wire file — its connection records go to a dated
  *  connection log instead, so a failed rejoin leaves evidence. */
 export function connectionLogFileName(now: Date): string {

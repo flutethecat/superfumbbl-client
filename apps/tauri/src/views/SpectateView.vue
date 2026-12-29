@@ -248,7 +248,7 @@ const ARMOUR_DICE_CLEARANCE_PX = 30;
 import { actingHasBlocked, blitzBlockRefused, blitzBlockTargetAllowed, blitzTargetOutcome, storedBlitzRouteDisposition, storedBlitzRouteOutlived, endActivationPromptKind, endRowClearsArmsBeforeEnding, movementSurfaceReselectsActing, isBlitzMovementState, requiresBlitzEndConfirmation, friendlyActivationSwitchDisposition, onSquareClick as o66SquareClick, passFamilyTileRoute, reactingMovePlanClick, swoopCoordinateSquares, blitzTerminalShouldTryHold, blitzAdjacentTerminalDecision, tileClickDuringChooserHold, playerClickDuringChooserHold, activationUntouched, blitzEndRefunds } from '../game/logic/order66Interaction';
 import { receivedTransitionClearsSelection, receivedTurnEndedForMySeat, selectionAfterTargetConfirm } from '../game/logic/selectionClearOnTransition';
 import { syncTtmPassRailSurface, useTtmPassRailBoundaries } from '../game/logic/ttmPassRailLifecycle';
-import { passRangeSquares, passTargetAllowed, handOffCatcherAllowed, PASS_CLICK_THROWS_AT_ANY_PLAYER_SQUARE, ttmRangeSquares, throwRollSurface, adjacentStandingEnemyIds, handOffReceiverIdsFrom, handOffCatchTargetAt, normSquare, highKickNomineeIds, serverMoveSquares, movesRandomly, BLOCK_KIND_LABEL, blockAlternativeOffers, blockAlternativeArmourTarget, blockAttackPreview, chompAvailableAgainst, blitzBlockFlavorKinds, pickupTargetAtBall, foulArmourTargetAt, passDestinationRollPreview, canBeBlocked, jumpVerbForPlayer, boundingLeapOffer, kegTargetIds, skillTargetMarkIds, vomitLatchAfterSend, blastinPickLatched, vomitMarksHidden, vomitWatchSource, availableActions, BIG_GUY_ACTIVATE_RULE_ID, hasWideRailActivationRule, zoatBlitzGazeSendable, furiousOutburstCoordinatePrompt, allYouCanEatSecondBombPrompt, caughtBombThrowPrompt, type CoachAction, type BlockKind, type WideRailActivationOption } from '../game/logic/availableActions';
+import { passRangeSquares, passTargetAllowed, handOffCatcherAllowed, PASS_CLICK_THROWS_AT_ANY_PLAYER_SQUARE, ttmRangeSquares, throwRollSurface, adjacentStandingEnemyIds, handOffReceiverIdsFrom, handOffCatchTargetAt, normSquare, highKickNomineeIds, serverMoveSquares, movesRandomly, BLOCK_KIND_LABEL, blockAlternativeOffers, blockAlternativeArmourTarget, blockAttackPreview, chompAvailableAgainst, blitzBlockFlavorKinds, pickupTargetAtBall, foulArmourTargetAt, passDestinationRollPreview, canBeBlocked, jumpVerbForPlayer, boundingLeapOffer, kegTargetIds, skillTargetMarkIds, vomitLatchAfterSend, blastinPickLatched, vomitMarksHidden, vomitWatchSource, availableActions, giveAndGoGranted, hasSkill, BIG_GUY_ACTIVATE_RULE_ID, hasWideRailActivationRule, zoatBlitzGazeSendable, furiousOutburstCoordinatePrompt, allYouCanEatSecondBombPrompt, caughtBombThrowPrompt, type CoachAction, type BlockKind, type WideRailActivationOption } from '../game/logic/availableActions';
 import { wideRailPreActionRule, type WideRailPreActionRuleId } from '../game/logic/wideRailPreAction';
 import { leftClickBlitzContactRoute, plannedContactStep, routeEndsBeside, type PlannedContactStep } from '../game/logic/leftClickBlitzPlanner';
 import { createMoveClickGate } from '../game/logic/moveClickGate';
@@ -10320,6 +10320,19 @@ function showMidActivationToast(g: GameJson, actingId: string) {
   const actorName = [...g.teamHome.playerArray, ...g.teamAway.playerArray].find((pl) => pl.playerId === actingId)?.playerName || $t('hud.actorName.yourPlayer');
   showToast($t('hud.text.actornameIsMidActivation', { actorName }), p?.x ?? 200, (p?.y ?? 200) - 20, 2600);
 }
+// Owner 12-28 (g1977859): a small toast at the thrower when the server grants Give and Go, so the walk he still has is seen.
+watch(() => {
+  const a = gameStore.game.value?.actingPlayer as { playerId?: string | null; playerAction?: string | null; hasPassed?: boolean } | undefined;
+  return a ? { playerId: a.playerId, playerAction: a.playerAction, hasPassed: a.hasPassed } : null;
+}, (now, before) => {
+  const g = gameStore.game.value;
+  // BB2020 Running Pass makes the same transition (canMoveAfterQuickPass): only a Give and Go carrier is announced.
+  if (!g || !now?.playerId || !giveAndGoGranted(before, now) || !hasSkill(g, now.playerId, 'Give and Go')) return;
+  const sq = playerSquareById(now.playerId);
+  const p = sq ? renderer?.squareToCanvas(sq) : null;
+  const actorName = [...g.teamHome.playerArray, ...g.teamAway.playerArray].find((pl) => pl.playerId === now.playerId)?.playerName || $t('hud.actorName.yourPlayer');
+  showToast($t('hud.text.actornameUsesGiveAndGo', { actorName }), p?.x ?? 200, (p?.y ?? 200) - 20, 2600);
+});
 function selectO66LocalMover(playerId: string) {
   o66LocalSelection.value = playerId;
   renderer?.selectPlayer(playerId);
@@ -10969,6 +10982,8 @@ function runO66Action(a: CoachAction, playerId: string) {
     gameStore.declarePassAnySquare(); // Task 3: "Pass Ball (any square)" = acting(PASS), MoveLogicModule:96-100
   } else if (a.action === 'toggleHandOverAnyone') {
     gameStore.toggleHandOverAnyone(); // F1-1: acting(HAND_OVER <-> HAND_OVER_MOVE), MoveLogicModule:87-95
+  } else if (a.action === 'giveAndGoMove') {
+    // Give and Go (owner 12-28): the server already offers the walk; the pick only closes the menu, nothing is sent.
   } else if (a.action === 'jump') {
     gameStore.chooseJump(playerId);
   } else if (a.kind === 'declare') {
@@ -15028,6 +15043,8 @@ onMounted(async () => {
           if (touchStageTap({ kind: 'handOverTarget', target: handOffCatcher, label: $t('hud.touch.confirmHandOff'),
             revalidate: () => touchRouterStill(handOffCatcher, 'handOverTarget'),
             commit: () => { gameStore.sendHandOverTarget(handOffCatcher); o66PendingHandOff.value = null; } })) { swallowBlockTargetSelection(handOffCatcher); return; } // preview; Confirm sends
+          // Owner 12-28 (g1977859): the receiver click is the hand-off's; the thrower stays selected (Give and Go may walk him on).
+          swallowBlockTargetSelection(ix.catcherId);
           gameStore.sendHandOverTarget(ix.catcherId); o66PendingHandOff.value = null;
           return;
         }

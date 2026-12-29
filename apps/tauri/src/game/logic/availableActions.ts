@@ -45,6 +45,16 @@ export type BlockAlternativeProperty =
   | 'canPerformArmourRollInsteadOfBlockThatMightFail'
   | 'canPerformArmourRollInsteadOfBlockThatMightFailWithTurnover';
 
+type GiveAndGoActor = { playerId?: string | null; playerAction?: string | null; hasPassed?: boolean } | null | undefined;
+const GIVE_AND_GO_FROM = new Set(['handOver', 'handOverMove', 'pass', 'passMove']);
+/** Owner 12-28 (g1977859): true on the frame the server grants Give and Go - the same thrower's hand-off / pass action
+ *  turns into a plain Move with hasPassed still true (bb2025 StepHandOver canMoveAfterHandOff, StepEndPassing
+ *  canMoveAfterQuickPass). Read off what the server sent; nothing is predicted. */
+export function giveAndGoGranted(before: GiveAndGoActor, now: GiveAndGoActor): boolean {
+  return !!now?.playerId && now.playerId === before?.playerId && now.playerAction === 'move' && now.hasPassed === true
+    && GIVE_AND_GO_FROM.has(String(before?.playerAction ?? ''));
+}
+
 export interface CoachAction {
   /** Wire playerAction for ordinary declares; synthetic control verbs (for example `jump`) are intercepted by
    *  both views before the generic clientActingPlayer sender. Empty string is reserved for end-move. */
@@ -4232,6 +4242,13 @@ function availableActionsRaw(
         kind: 'declare', enabled: true, ffbAction: 'HAND_OVER',
         get reason() { return anyone ? t('hud.actions.reason.regularHandOff') : t('hud.actions.reason.handOffToAnyPlayer'); },
       });
+    }
+    // Owner 12-28 (g1977859): after Give and Go the server turns the thrower's action into a plain Move with hasPassed
+    // still true (bb2025 StepHandOver canMoveAfterHandOff, StepEndPassing canMoveAfterQuickPass). Upstream's menu then
+    // holds End only; this Move row sends nothing and only closes the menu, so a click meant to walk him can't end him.
+    if (state === 'MOVE' && clickedIsActing && actingAction === 'move' && acting?.hasPassed === true
+        && serverMoveSquares(game).length > 0) {
+      out.push({ action: 'giveAndGoMove', get label() { return t('hud.actions.text.move'); }, kind: 'declare', enabled: true, ffbAction: 'MOVE' });
     }
     if (fumblerooskiStates.has(state) && fumblerooskieAvailable(game, actingId)) {
       out.push({ action: 'fumblerooskie', get label() { return t('hud.actions.text.fumblerooskiDropBall'); }, kind: 'declare', enabled: true });

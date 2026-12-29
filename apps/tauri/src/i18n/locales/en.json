@@ -1657,6 +1657,7 @@
   "hud.tentaclesDecision": "Tentacles decision",
   "hud.testbed": "Testbed ▸",
   "hud.text.actornameIsMidActivation": "{actorName} is mid-activation — End Activation first",
+  "hud.text.actornameUsesGiveAndGo": "{actorName} uses Give-and-go!",
   "hud.text.badlyHurt": "Badly Hurt",
   "hud.text.ballAndChainCan": "Ball and Chain can only take a Move action",
   "hud.text.blitzHasAlreadyBeen": "Blitz has already been used this turn",

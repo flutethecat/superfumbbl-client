@@ -297,7 +297,8 @@ export function ffbClientAction(a: Pick<CoachAction, 'action' | 'kind' | 'blockK
  *  our Big Guy "Activate" row (a Move declare that also arms the roll-on-end; FFB offers only Move - rig g1100 #3,
  *  where "Activate M" and "Move M" shared a letter). */
 export function ffbLacksRow(a: Pick<CoachAction, 'action' | 'ruleId'>): boolean {
-  return a.action === 'starRuleNotAvailable' || a.ruleId === 'bigGuyActivate';
+  // giveAndGoMove: Super FUMBBL's no-wire Give and Go row (owner 12-28); FFB's menu holds End only there.
+  return a.action === 'starRuleNotAvailable' || a.ruleId === 'bigGuyActivate' || a.action === 'giveAndGoMove';
 }
 
 /** FFB's popup order: SelectLogicModule (bb2025 / mixed) for a fresh player, then MoveLogicModule's acting rows. */
