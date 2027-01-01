@@ -172,8 +172,10 @@ export function buildBlockDecision(game: GameJson | null, dp: Record<string, unk
   // Derive Pro/Brawler/Consummate from reRollActionToSourceMap; legacy booleans are fallback only.
   const a2s = (dp.reRollActionToSourceMap && typeof dp.reRollActionToSourceMap === 'object')
     ? (dp.reRollActionToSourceMap as Record<string, unknown>) : {};
-  const srcTeam = rr.includes('TRR') || rr.includes('MASCOT') || !!dp.teamReRollOption;
-  const srcPro = rr.includes('PRO') || !!a2s['Single Die Per Activation'] || !!dp.proReRollOption;
+  // The sources the server offered the chooser, read for the watcher cues too (every button below is gated on !readOnly).
+  const offered = Array.isArray(dp.reRollProperties) ? (dp.reRollProperties as unknown[]).map(String) : [];
+  const srcTeam = offered.includes('TRR') || offered.includes('MASCOT') || !!dp.teamReRollOption;
+  const srcPro = offered.includes('PRO') || !!a2s['Single Die Per Activation'] || !!dp.proReRollOption;
   const srcBrawler = !!a2s['Single BothDown'] || !!dp.brawlerOption;
   const srcConsummate = !!a2s['Single Die'] || !!dp.consummateOption;
   const consummateSrc = typeof a2s['Single Die'] === 'string' ? String(a2s['Single Die']) : (dp.consummateOption ? 'Consummate Professional' : null);
@@ -196,8 +198,10 @@ export function buildBlockDecision(game: GameJson | null, dp: Record<string, unk
     pickable: readOnly ? false : (nrOfDice > 0 || !hasAnyReroll),
     // #38: phase-1 of the uphill two-phase — I'm the defender-VIEW (readOnly), it's uphill (nrOfDice<0), and the
     // attacker still has a re-roll to decide (hasAnyReroll). Flips false at the phase-2 flip / downhill / no re-roll.
-    opponentRerollPending: readOnly && nrOfDice < 0 && hasAnyReroll,
-    chooserTeamRerollAvailable: readOnly && srcTeam, // owner 09-07: watcher-side cue only (never a button)
+    // A drive bonus / Leader alone is a reroll decision too (watcher cue only; the chooser path keeps hasAnyReroll).
+    opponentRerollPending: readOnly && nrOfDice < 0 && (hasAnyReroll || hasDriveBonusOrLeader(offered)),
+    // No longer drawn (owner 12-29: the wait line alone); kept because spectator checkpoints validate the exact card shape.
+    chooserTeamRerollAvailable: readOnly && (offered.includes('TRR') || !!dp.teamReRollOption),
     // TRR / MASCOT both re-roll the whole block via CLIENT_USE_RE_ROLL (proven live);
     // LONER just gates TRR with a roll the server applies, so it still shows the button.
     // readOnly: suppress EVERY reroll source (they belong to the chooser — the `dp.*Option` flags read below

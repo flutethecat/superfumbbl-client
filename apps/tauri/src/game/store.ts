@@ -68,6 +68,8 @@ import {
   BALL_AND_CHAIN_RE_ROLL_VALUES,
   DODGE_BLOCK_SETTING_KEY,
   DODGE_BLOCK_VALUES,
+  MIGHTY_BLOW_SETTING_KEY,
+  MIGHTY_BLOW_VALUES,
   GameSession,
   ModelChangeId,
   NetCommandId,
@@ -168,7 +170,7 @@ import { describeUnknownDialog, type UnknownDialogLookup, type UnknownDialogView
 import { playerActionClientState, playerActionDescriptor, playerActionFallbackState, resolvePlayerActionSelection } from './playerActionRegistry';
 import type { RailDiagnosticSink } from './railDiagnostics';
 import { INITIAL_CONNECTION_STATE, overdueSampleDue, settleConnection, stepConnection, type ConnectionQuality, type ConnectionSample, type ConnectionState } from './connectionQuality';
-import { connectionLogFileName, connectionWireRecord, pongOverdueStage, railDiagnosticWireRecord, type ConnectionWireEvent, createIntervalGate, createLongFrameDetector, serverJoinDetail, GAME_TIME_LOG_INTERVAL_MS } from './wireLogRecord';
+import { clientLogWireRecord, connectionLogFileName, connectionWireRecord, pongOverdueStage, railDiagnosticWireRecord, type ConnectionWireEvent, createIntervalGate, createLongFrameDetector, serverJoinDetail, GAME_TIME_LOG_INTERVAL_MS } from './wireLogRecord';
 import {
   actionStateShadowInScope,
   createRefusalDivergenceCounts,
@@ -8086,6 +8088,7 @@ function log(kind: LogEntry['kind'], message: string | LocalText, side?: LogEntr
   const receivedWallAt = activeLogReceipt?.receivedWallAt ?? Date.now();
   appendLogLane(visibleLogLanes, owner, { entry: { time: logTimestamp(new Date(receivedWallAt)), kind, text, ...(local ? { local } : {}), category: sequencingCategory(kind, text), side, d6, blockDice, names, tags, ...(action ? { action } : {}), ...(g !== undefined ? { g } : {}), ...(graphicalOnly ? { graphicalOnly: true as const } : {}), ...(alt ? { alt } : {}), ...(upstream?.u ? { u: upstream.u } : {}), ...(upstream?.upstreamOnly ? { upstreamOnly: true as const } : {}) }, receivedWallAt, order: activeLogReceipt?.order ?? ++nextVisibleLogOrder });
   if (settings.devMode) devLog('log', `[${kind}] ${text}`); // mirror client log fires into the Developer panel
+  if (kind !== 'talk') persistClientLogLine(kind, text); // chat stays out of the file
 }
 /** Owner 10-10: my own follow-up answer as a match log line ("<Player> does not follow the block"), the name tagged
  *  with its team so it takes the seat colour and is clickable like any other name. The server sends no report for it. */
@@ -15479,16 +15482,24 @@ function getTauriInvoke(): Promise<TauriInvoke | null> {
   return tauriInvokeLookup;
 }
 async function writeWireLine(line: string) {
+  const fileName = wireLog.file; // Neon 12-28: the file at call time, so a line never lands in a file that rolled meanwhile
   const invoke = await getTauriInvoke();
-  if (!invoke || !wireLog.file) return;
+  if (!invoke || !fileName) return;
   try {
-    const path = (await invoke('verbose_log_append', { fileName: wireLog.file, line })) as string;
-    if (path && state.wireLogFile !== path) state.wireLogFile = path;
+    const path = (await invoke('verbose_log_append', { fileName, line })) as string;
+    if (path && wireLog.file === fileName && state.wireLogFile !== path) state.wireLogFile = path;
   } catch {
     /* logging must never break the game */
   }
 }
 
+/** Owner 12-28: the client log line, written into the game's wire log (dir "client"). Nothing while no game is logged. */
+function persistClientLogLine(kind: string, text: string): void {
+  try {
+    if (!settings.wireLog || !wireLog.file) return;
+    void writeWireLine(JSON.stringify(clientLogWireRecord(wireLog.seq++, Date.now(), kind, text)));
+  } catch { /* log() can run before this module's wire-log state is initialised; logging must never break the game */ }
+}
 function persistRailDiagnostic(diagnostic: Parameters<RailDiagnosticSink>[0]): void {
   if (!settings.wireLog || !wireLog.file) return;
   const record = railDiagnosticWireRecord(wireLog.seq++, Date.now(), diagnostic);
@@ -32023,10 +32034,11 @@ function handleGameShutdown(code: number) {
 /** The coach's "Ask for Whirling Dervish" / "Ask for Dodge on Stumble" values as FUMBBL stored them (serverUserSettings
  *  at join, then each save from Settings); null = none stored. Memory only: the last game's values stay visible after
  *  it ends. Upstream keeps both in its Game Play menu ("Skill settings", c66198ac4 GamePlayMenu:118-120, 487-511). */
-const fumbblSkillSettings = reactive<{ ballAndChain: string | null; dodgeBlock: string | null }>({ ballAndChain: null, dodgeBlock: null });
+const fumbblSkillSettings = reactive<{ ballAndChain: string | null; dodgeBlock: string | null; mightyBlow: string | null }>({ ballAndChain: null, dodgeBlock: null, mightyBlow: null });
 const FUMBBL_SKILL_SETTINGS = {
   ballAndChain: { key: BALL_AND_CHAIN_RE_ROLL_SETTING_KEY, values: BALL_AND_CHAIN_RE_ROLL_VALUES as readonly string[] },
   dodgeBlock: { key: DODGE_BLOCK_SETTING_KEY, values: DODGE_BLOCK_VALUES as readonly string[] },
+  mightyBlow: { key: MIGHTY_BLOW_SETTING_KEY, values: MIGHTY_BLOW_VALUES as readonly string[] },
 } as const;
 export type FumbblSkillSetting = keyof typeof FUMBBL_SKILL_SETTINGS;
 /** The account a server target's stored settings belong to: 'fumbbl' for an official FUMBBL host, else the game

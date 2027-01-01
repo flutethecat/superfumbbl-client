@@ -248,7 +248,7 @@ const ARMOUR_DICE_CLEARANCE_PX = 30;
 import { actingHasBlocked, blitzBlockRefused, blitzBlockTargetAllowed, blitzTargetOutcome, storedBlitzRouteDisposition, storedBlitzRouteOutlived, endActivationPromptKind, endRowClearsArmsBeforeEnding, movementSurfaceReselectsActing, isBlitzMovementState, requiresBlitzEndConfirmation, friendlyActivationSwitchDisposition, onSquareClick as o66SquareClick, passFamilyTileRoute, reactingMovePlanClick, swoopCoordinateSquares, blitzTerminalShouldTryHold, blitzAdjacentTerminalDecision, tileClickDuringChooserHold, playerClickDuringChooserHold, activationUntouched, blitzEndRefunds } from '../game/logic/order66Interaction';
 import { receivedTransitionClearsSelection, receivedTurnEndedForMySeat, selectionAfterTargetConfirm } from '../game/logic/selectionClearOnTransition';
 import { syncTtmPassRailSurface, useTtmPassRailBoundaries } from '../game/logic/ttmPassRailLifecycle';
-import { passRangeSquares, passTargetAllowed, handOffCatcherAllowed, PASS_CLICK_THROWS_AT_ANY_PLAYER_SQUARE, ttmRangeSquares, throwRollSurface, adjacentStandingEnemyIds, handOffReceiverIdsFrom, handOffCatchTargetAt, normSquare, highKickNomineeIds, serverMoveSquares, movesRandomly, BLOCK_KIND_LABEL, blockAlternativeOffers, blockAlternativeArmourTarget, blockAttackPreview, chompAvailableAgainst, blitzBlockFlavorKinds, pickupTargetAtBall, foulArmourTargetAt, passDestinationRollPreview, canBeBlocked, jumpVerbForPlayer, boundingLeapOffer, kegTargetIds, skillTargetMarkIds, vomitLatchAfterSend, blastinPickLatched, vomitMarksHidden, vomitWatchSource, availableActions, BIG_GUY_ACTIVATE_RULE_ID, hasWideRailActivationRule, zoatBlitzGazeSendable, furiousOutburstCoordinatePrompt, allYouCanEatSecondBombPrompt, caughtBombThrowPrompt, type CoachAction, type BlockKind, type WideRailActivationOption } from '../game/logic/availableActions';
+import { passRangeSquares, passTargetAllowed, handOffCatcherAllowed, PASS_CLICK_THROWS_AT_ANY_PLAYER_SQUARE, ttmRangeSquares, throwRollSurface, adjacentStandingEnemyIds, handOffReceiverIdsFrom, handOffCatchTargetAt, normSquare, highKickNomineeIds, serverMoveSquares, movesRandomly, BLOCK_KIND_LABEL, blockAlternativeOffers, blockAlternativeArmourTarget, blockAttackPreview, chompAvailableAgainst, blitzBlockFlavorKinds, pickupTargetAtBall, foulArmourTargetAt, passDestinationRollPreview, canBeBlocked, jumpVerbForPlayer, boundingLeapOffer, kegTargetIds, skillTargetMarkIds, vomitLatchAfterSend, blastinPickLatched, vomitMarksHidden, vomitWatchSource, availableActions, giveAndGoGranted, giveAndGoLive, hasSkill, BIG_GUY_ACTIVATE_RULE_ID, hasWideRailActivationRule, zoatBlitzGazeSendable, furiousOutburstCoordinatePrompt, allYouCanEatSecondBombPrompt, caughtBombThrowPrompt, type CoachAction, type BlockKind, type WideRailActivationOption } from '../game/logic/availableActions';
 import { wideRailPreActionRule, type WideRailPreActionRuleId } from '../game/logic/wideRailPreAction';
 import { leftClickBlitzContactRoute, plannedContactStep, routeEndsBeside, type PlannedContactStep } from '../game/logic/leftClickBlitzPlanner';
 import { createMoveClickGate } from '../game/logic/moveClickGate';
@@ -3569,6 +3569,9 @@ const latchedBlockChoosingTeamId = ref<unknown>(null);
 watch(liveBlockChoosingTeamId, (id) => { if (id != null && id !== '') latchedBlockChoosingTeamId.value = id; }, { immediate: true });
 watch(() => gameStore.state.blockPartial, (bp) => { if (!bp) latchedBlockChoosingTeamId.value = null; });
 const blockChooserCaptionTeamId = computed(() => liveBlockChoiceDialog.value ? liveBlockChoosingTeamId.value : latchedBlockChoosingTeamId.value);
+/** The wait line's coach: the same latched chooser as the caption, so it keeps the name while the dialog closes. */
+const latchedBlockChooserName = computed(() => projectBlockChooser(
+  gameStore.game.value, blockChooserCaptionTeamId.value, blockChooserSeat.value, blockChooserSpectator.value).coachName);
 /** Owner 10-13: the displayed side of the block card's dice - the server-declared chooser's team (the card's own
  *  choosingTeamId, else the live / latched dialog chooser). Null = unknown: the side-less faces. */
 const blockPartialSide = computed<BlockDieSide | null>(() => diceSideOfTeam(gameStore.state.blockPartial?.choosingTeamId ?? blockChooserCaptionTeamId.value));
@@ -10320,6 +10323,19 @@ function showMidActivationToast(g: GameJson, actingId: string) {
   const actorName = [...g.teamHome.playerArray, ...g.teamAway.playerArray].find((pl) => pl.playerId === actingId)?.playerName || $t('hud.actorName.yourPlayer');
   showToast($t('hud.text.actornameIsMidActivation', { actorName }), p?.x ?? 200, (p?.y ?? 200) - 20, 2600);
 }
+// Owner 12-28 (g1977859): a small toast at the thrower when the server grants Give and Go, so the walk he still has is seen.
+watch(() => {
+  const a = gameStore.game.value?.actingPlayer as { playerId?: string | null; playerAction?: string | null; hasPassed?: boolean } | undefined;
+  return a ? { playerId: a.playerId, playerAction: a.playerAction, hasPassed: a.hasPassed } : null;
+}, (now, before) => {
+  const g = gameStore.game.value;
+  // BB2020 Running Pass makes the same transition (canMoveAfterQuickPass): only a Give and Go carrier is announced.
+  if (!g || !now?.playerId || !giveAndGoGranted(before, now) || !hasSkill(g, now.playerId, 'Give and Go')) return;
+  const sq = playerSquareById(now.playerId);
+  const p = sq ? renderer?.squareToCanvas(sq) : null;
+  const actorName = [...g.teamHome.playerArray, ...g.teamAway.playerArray].find((pl) => pl.playerId === now.playerId)?.playerName || $t('hud.actorName.yourPlayer');
+  showToast($t('hud.text.actornameUsesGiveAndGo', { actorName }), p?.x ?? 200, (p?.y ?? 200) - 20, 2600);
+});
 function selectO66LocalMover(playerId: string) {
   o66LocalSelection.value = playerId;
   renderer?.selectPlayer(playerId);
@@ -10969,6 +10985,8 @@ function runO66Action(a: CoachAction, playerId: string) {
     gameStore.declarePassAnySquare(); // Task 3: "Pass Ball (any square)" = acting(PASS), MoveLogicModule:96-100
   } else if (a.action === 'toggleHandOverAnyone') {
     gameStore.toggleHandOverAnyone(); // F1-1: acting(HAND_OVER <-> HAND_OVER_MOVE), MoveLogicModule:87-95
+  } else if (a.action === 'giveAndGoMove') {
+    // Give and Go (owner 12-28): the server already offers the walk; the pick only closes the menu, nothing is sent.
   } else if (a.action === 'jump') {
     gameStore.chooseJump(playerId);
   } else if (a.kind === 'declare') {
@@ -11113,7 +11131,7 @@ function endActivationFromMenu() {
   // g1951755 (Elyod 10-09): when the end ASKS first, the prompt owns the cleanup (Confirm clears, Go back keeps the
   // selection + movement overlay). Clearing here left a blitzer with movement remaining and no way to use it.
   const endGame = gameStore.game.value;
-  const endPromptKind = endActivationPromptKind({ clientState: endGame ? deriveClientState(endGame, o66Ctx()) : '', gazeIntentLive: !!gameStore.state.gazeIntent });
+  const endPromptKind = endActivationPromptKind({ clientState: endGame ? deriveClientState(endGame, o66Ctx()) : '', gazeIntentLive: endAsksGeneric() });
   // Astra 10-10: the same holds for a store plan already executing - with a prompt pending it is cancelled on Confirm only.
   const clearsArms = endRowClearsArmsBeforeEnding({ promptKind: endPromptKind, promptEnabled: !!endPromptKind && endActivationConfirmEnabled(endPromptKind, settings) });
   if (clearsArms) { clearO66Arms(); gameStore.cancelPlan(); }
@@ -15028,6 +15046,8 @@ onMounted(async () => {
           if (touchStageTap({ kind: 'handOverTarget', target: handOffCatcher, label: $t('hud.touch.confirmHandOff'),
             revalidate: () => touchRouterStill(handOffCatcher, 'handOverTarget'),
             commit: () => { gameStore.sendHandOverTarget(handOffCatcher); o66PendingHandOff.value = null; } })) { swallowBlockTargetSelection(handOffCatcher); return; } // preview; Confirm sends
+          // Owner 12-28 (g1977859): the receiver click is the hand-off's; the thrower stays selected (Give and Go may walk him on).
+          swallowBlockTargetSelection(ix.catcherId);
           gameStore.sendHandOverTarget(ix.catcherId); o66PendingHandOff.value = null;
           return;
         }
@@ -18137,7 +18157,7 @@ function cancelGestureOnEmptyPitch(): void {
     // Owner 10-04 (g1949714): Hand-off and Pass join them - a right-click that missed the receiver's token
     // ended the hand-off with the ball in hand.
     // Owner 10-07: a declared Foul joins them.
-    if (requiresBlitzEndConfirmation(rcState) || rcState === 'PUNT' || declaredActionEndConfirmKind(rcState) || gameStore.state.gazeIntent) {
+    if (requiresBlitzEndConfirmation(rcState) || rcState === 'PUNT' || declaredActionEndConfirmKind(rcState) || endAsksGeneric()) {
       requestEndActivation();
       return;
     }
@@ -18203,7 +18223,7 @@ function padDeselectInput(): PadDeselectInput {
     actingId,
     hasPlan: o66HasPlan(),
     untouched: padDeselectUntouched(g), // send behaviour unchanged by 11-12 (see padDeselectUntouched)
-    endNeedsConfirm: requiresBlitzEndConfirmation(st) || st === 'PUNT' || !!declaredActionEndConfirmKind(st) || !!gameStore.state.gazeIntent,
+    endNeedsConfirm: requiresBlitzEndConfirmation(st) || st === 'PUNT' || !!declaredActionEndConfirmKind(st) || endAsksGeneric(),
     cardOpen: crosshairGateInput().cardOpen || padFocusOwnsInput.value, // P2b: any card that owns the pad answers first
   };
 }
@@ -18247,6 +18267,11 @@ function padDeselectUntouched(g: GameJson | null | undefined): boolean {
   const ap = g?.actingPlayer as { currentMove?: number; hasMoved?: boolean; hasBlocked?: boolean } | null | undefined;
   return !!ap && !(ap.hasMoved ?? false) && !(ap.hasBlocked ?? false) && Number(ap.currentMove ?? 0) === 0;
 }
+/** The End Activation card for a plain end: a pending Gaze, or Give and Go still live (owner 12-28). */
+function endAsksGeneric(): boolean {
+  const g = gameStore.game.value;
+  return !!gameStore.state.gazeIntent || (!!g && giveAndGoLive(g, deriveClientState(g, o66Ctx())));
+}
 function requestEndActivation() {
   const g = gameStore.game.value;
   const st = g ? deriveClientState(g, o66Ctx()) : '';
@@ -18256,7 +18281,7 @@ function requestEndActivation() {
   if (requiresBlitzEndConfirmation(st)) askEndActivation('blitz');
   else if (st === 'PUNT') askEndActivation('punt');
   else if (ballAction) askEndActivation(ballAction);
-  else if (gameStore.state.gazeIntent) askEndActivation('generic', 'explicit');
+  else if (endAsksGeneric()) askEndActivation('generic', 'explicit');
   else {
     // owner 10-19: ending an untouched activation backs it out (a held Big Guy Activate intent ROLLS here instead)
     const cancels = endingCancelsAction() && !gameStore.bigGuyActivateRollPlayerId();
@@ -21042,18 +21067,9 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
               <img :src="blockFaceUrl(d, blockPartialSide)" :alt="blockFaceLabel(d)" />
             </button>
           </div>
-          <!-- #38 (owner tester): "Waiting for reroll decision" BELOW the dice while the opponent's re-roll
-               decision is pending on an uphill block. Consumes Tarkin's `opponentRerollPending` (fef6e22c). -->
-          <div v-if="gameStore.state.blockPartial.opponentRerollPending" class="bp-uphill-wait">{{ $t('hud.waitingForRerollDecision') }}</div>
-          <!-- Owner 09-07: watcher-side cue — the chooser still holds a TEAM re-roll (same art as the live button,
-               display-only), so a spectator/opponent reads a pause as a re-roll debate. -->
-          <div v-if="!blockDialogMine && gameStore.state.blockPartial.chooserTeamRerollAvailable" class="bp-actions bp-actions--watch"
-            :title="$t('hud.theChoosingCoachMay')">
-            <span class="bp-team bp-team--watch">
-              <img :src="resourceIcon('re_roll')" :alt="$t('hud.teamRerollAvailable')" />
-              <span v-if="blockPartialTeamReRolls !== null" class="rr-trr-num bp-trr-num">{{ blockPartialTeamReRolls }}</span>
-            </span>
-          </div>
+          <!-- #38 (owner tester): the wait line BELOW the dice while the opponent's re-roll decision is pending on an
+               uphill block. Owner 12-29 (itswal g1978079): it names the coach who holds that decision. -->
+          <div v-if="gameStore.state.blockPartial.opponentRerollPending" class="bp-uphill-wait" data-testid="bp-uphill-wait">{{ $t('hud.waitingForCoachReroll', { coach: latchedBlockChooserName }) }}</div>
           <div v-if="blockDialogMine && !mascotAskOpen('block')" class="bp-actions">
             <!-- Owner 09-28 (Spec S8, UAT #8): every skill / source-map option's NAME is always visible text —
                  icon-only hid Lord Borak's Lord of Chaos from the coach who used it unaware. The icon (when
@@ -26780,9 +26796,6 @@ onBeforeUnmount(() => setGameOverlayOwner('spectate', false));
 .bp-opt-icon-label .bp-opt-label { font-size: max(var(--ui-min-text-size, 10px), 0.62rem); }
 .bp-opt[data-active="true"] { border-color: var(--ui-accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ui-accent) 33%, transparent); }
 .bp-opt:hover { border-color: #6f9ede; }
-/* Owner 09-07: the watcher's read-only team re-roll cue — the live button's art, no interaction. */
-.bp-actions--watch { pointer-events: none; opacity: 0.92; }
-.bp-team--watch { display: inline-flex; align-items: center; position: relative; }
 .bp-team { background: transparent; border: none; cursor: pointer; padding: 2px; position: relative; }
 .bp-team img { width: 37px; height: 37px; object-fit: contain; image-rendering: pixelated; filter: drop-shadow(0 5px 6px #000d) drop-shadow(0 1px 2px #0009); }
 /* #205: the acting coach's team-reroll count, a compact numeral badge on the block chooser's team-RR die

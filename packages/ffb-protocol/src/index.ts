@@ -27,6 +27,8 @@ export {
   DODGE_BLOCK_SETTING_KEY,
   DODGE_BLOCK_VALUES,
   DODGE_BLOCK_SERVER_DEFAULT,
+  MIGHTY_BLOW_SETTING_KEY,
+  MIGHTY_BLOW_VALUES,
   type ClientIdentity,
   type ChallengeAnswerer,
   type ClientIdentitySource,

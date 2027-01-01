@@ -94,6 +94,13 @@ export const DODGE_BLOCK_SETTING_KEY = 'setting.dodgeBlock';
 export const DODGE_BLOCK_VALUES = ['dodgeBlockAlways', 'dodgeBlockWideZone', 'dodgeBlockSituational', 'dodgeBlockNever'] as const;
 export const DODGE_BLOCK_SERVER_DEFAULT = 'dodgeBlockSituational';
 
+/** Upstream CommonProperty.SETTING_OPTIONAL_MIGHTY_BLOW (FFB 3.7.0): stored remotely, copied into the game state at join
+ *  (_SERVER_GAMEPLAY_SETTINGS). BB2025 OptionalSkillModifierService: only "ask" offers Mighty Blow as an injury-chain
+ *  choice when it changes the result; a missing value applies it automatically. */
+export const MIGHTY_BLOW_SETTING_KEY = 'setting.optionalModifier.mightyBlow';
+/** Its values, in upstream's menu order (GamePlayMenu: "Always use", "Ask when it changes the result"). */
+export const MIGHTY_BLOW_VALUES = ['optionalModifierAlways', 'optionalModifierAsk'] as const;
+
 /** Upstream CommonProperty._SAVED_USER_SETTINGS (c66198ac4 CommonProperty.java:95-115), by key, in that order: the
  *  settings upstream's client puts on clientUserSettings (FantasyFootballClient.saveUserSettings:122-132). */
 export const SAVED_USER_SETTING_KEYS: readonly string[] = [
@@ -113,7 +120,8 @@ export const SAVED_USER_SETTING_KEYS: readonly string[] = [
   'setting.tacklezones.overlap', 'setting.tacklezones.spectatorMode', 'setting.tacklezones.contour', 'setting.tz.color.home',
   'setting.tz.color.away', 'setting.click.startSketch', 'setting.click.addPoint', 'setting.click.endSketch',
   'setting.background.mention', 'setting.font.color.mention', 'setting.autocomplete', 'setting.sound.spectatorCaptions',
-  'setting.dialog.keyDelay', DODGE_BLOCK_SETTING_KEY,
+  'setting.dialog.keyDelay', DODGE_BLOCK_SETTING_KEY, MIGHTY_BLOW_SETTING_KEY, 'setting.optionalModifier.claws',
+  'setting.optionalModifier.dirtyPlayer', 'setting.optionalModifier.sneakyPair', 'setting.optionalModifier.lethalFlight',
 ];
 
 /**

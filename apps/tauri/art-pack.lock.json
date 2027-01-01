@@ -940,5 +940,55 @@
     "url": "https://github.com/flutethecat/superfumbbl-client/releases/download/parts/walk-nightgoblin-93e7ed48.zip",
     "size": 7003010,
     "sha256": "1a55d59b0b10c93c2e46e0b3d2dbb5de88ff332227377585e84acaa46501ad95"
+  },
+  "walk/ajin@b0ba3a7d2d582938": {
+    "url": "https://github.com/flutethecat/superfumbbl-client/releases/download/parts/walk-ajin-b0ba3a7d.zip",
+    "size": 5672391,
+    "sha256": "46c721d966112630255bbed002f2a27839b8ead139a9f873a48ce4546a820a0b"
+  },
+  "walk/cathay@a2511fe0e2ecd305": {
+    "url": "https://github.com/flutethecat/superfumbbl-client/releases/download/parts/walk-cathay-a2511fe0.zip",
+    "size": 4663932,
+    "sha256": "25b0bd26bc7b2684a0ddc6f11c76a5447cf0ee58b9732c81739d53f93693f040"
+  },
+  "walk/collegeofmagic@405edb77f1630e12": {
+    "url": "https://github.com/flutethecat/superfumbbl-client/releases/download/parts/walk-collegeofmagic-405edb77.zip",
+    "size": 8750884,
+    "sha256": "358a6efe58683cb77c31b55bdb1f919d92a33621ca8d30c3edcea19ef1929f7e"
+  },
+  "walk/cultofsotek@636de7db3f90bbcd": {
+    "url": "https://github.com/flutethecat/superfumbbl-client/releases/download/parts/walk-cultofsotek-636de7db.zip",
+    "size": 1782616,
+    "sha256": "e4f5a7feb20ae2eb106996e2465827ce3e068d931c5c25b011ea8b220e879cdd"
+  },
+  "walk/cyborc@72f375b604d53cb6": {
+    "url": "https://github.com/flutethecat/superfumbbl-client/releases/download/parts/walk-cyborc-72f375b6.zip",
+    "size": 3626237,
+    "sha256": "cabdb9d6a04c3a0942a9cc6aee36f41d3f9f1901b83817f31d7a630be569cec3"
+  },
+  "walk/iceelemental@f90a50f0c66af885": {
+    "url": "https://github.com/flutethecat/superfumbbl-client/releases/download/parts/walk-iceelemental-f90a50f0.zip",
+    "size": 1007670,
+    "sha256": "6b2f49eb662faebb36b6c1f906d3111d81bc72dc837d47c961032c830f8c80fd"
+  },
+  "walk/nagakabouros@fafb57e9cf933119": {
+    "url": "https://github.com/flutethecat/superfumbbl-client/releases/download/parts/walk-nagakabouros-fafb57e9.zip",
+    "size": 3163880,
+    "sha256": "fa681e17001502973660ed9d205c80274140d22a54492683e14b87dce5138801"
+  },
+  "walk/orkfreebooterz@7e0cded1b7158f2e": {
+    "url": "https://github.com/flutethecat/superfumbbl-client/releases/download/parts/walk-orkfreebooterz-7e0cded1.zip",
+    "size": 7202703,
+    "sha256": "2cfb4686ebb2a5efe04129854851db030b71146ce3f42f172d1bd19187648dbd"
+  },
+  "walk/sunelf@46c3e136acc6db21": {
+    "url": "https://github.com/flutethecat/superfumbbl-client/releases/download/parts/walk-sunelf-46c3e136.zip",
+    "size": 3518822,
+    "sha256": "31786781c8bc8330f33d1a891a7af97a755f7dc91bbeabc007e8e5b6d8f0bd54"
+  },
+  "walk/tigermen@f5d54c15fa811013": {
+    "url": "https://github.com/flutethecat/superfumbbl-client/releases/download/parts/walk-tigermen-f5d54c15.zip",
+    "size": 4129121,
+    "sha256": "b2291b8f8dc9133b043a063c33d4404a9142bd1fa20a3358a4a65082d17233df"
   }
 }

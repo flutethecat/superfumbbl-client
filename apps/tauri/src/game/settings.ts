@@ -19,7 +19,7 @@ export function sanitizePlayerCardPos(value: unknown): { x: number; y: number } 
 export function sanitizePlayerCardSize(value: unknown): { w: number; h: number } | null {
   return sanitizeFloatSize(value, PLAYER_CARD_MIN_SIZE);
 }
-import { BALL_AND_CHAIN_RE_ROLL_VALUES, DODGE_BLOCK_VALUES, md5Hex } from '@fumbbl40k/ffb-protocol';
+import { BALL_AND_CHAIN_RE_ROLL_VALUES, DODGE_BLOCK_VALUES, MIGHTY_BLOW_VALUES, md5Hex } from '@fumbbl40k/ffb-protocol';
 import { bundledTurfOptions } from '@fumbbl40k/ffb-pitch';
 import { normalizeLegalAcceptanceVersion } from './legalNotice';
 import { CONFIRMATION_DEFAULTS, normalizeConfirmationSettings, type ConfirmationSettings } from './confirmationSettings';
@@ -1285,13 +1285,14 @@ function stampStoredSecret(field: 'password40k', value: string): void {
 /** One setting's latest pick and the server targets it has already been applied to. */
 export interface FumbblSkillPromptPick { value: string; appliedOn: string[] }
 export interface FumbblSkillPromptsState {
-  pending: { ballAndChain?: FumbblSkillPromptPick; dodgeBlock?: FumbblSkillPromptPick };
-  known: Record<string, { ballAndChain: string | null; dodgeBlock: string | null }>;
+  pending: { ballAndChain?: FumbblSkillPromptPick; dodgeBlock?: FumbblSkillPromptPick; mightyBlow?: FumbblSkillPromptPick };
+  known: Record<string, { ballAndChain: string | null; dodgeBlock: string | null; mightyBlow: string | null }>;
 }
 /** The values upstream offers per setting (FumbblSkillPromptPick.value must be one of them). */
-const FUMBBL_SKILL_PROMPT_VALUES: Record<'ballAndChain' | 'dodgeBlock', readonly string[]> = {
+const FUMBBL_SKILL_PROMPT_VALUES: Record<'ballAndChain' | 'dodgeBlock' | 'mightyBlow', readonly string[]> = {
   ballAndChain: BALL_AND_CHAIN_RE_ROLL_VALUES,
   dodgeBlock: DODGE_BLOCK_VALUES,
+  mightyBlow: MIGHTY_BLOW_VALUES,
 };
 /** A server target key as the store writes it (skillPromptTarget): 'fumbbl', or a lower-case host name / IPv4. */
 function isSkillPromptTarget(x: unknown): x is string {
@@ -1312,7 +1313,7 @@ export function normalizeFumbblSkillPrompts(value: unknown): FumbblSkillPromptsS
   const pending: FumbblSkillPromptsState['pending'] = {};
   if (v.pending && typeof v.pending === 'object' && !Array.isArray(v.pending)) {
     const p = v.pending as Record<string, unknown>;
-    for (const name of ['ballAndChain', 'dodgeBlock'] as const) {
+    for (const name of ['ballAndChain', 'dodgeBlock', 'mightyBlow'] as const) {
       const row = p[name];
       if (row === undefined || row === null) continue;
       const r = row && typeof row === 'object' && !Array.isArray(row) ? row as Record<string, unknown> : null;
@@ -1332,7 +1333,7 @@ export function normalizeFumbblSkillPrompts(value: unknown): FumbblSkillPromptsS
     for (const [target, row] of Object.entries(v.known as Record<string, unknown>).slice(0, 8)) {
       if (!str(target) || !row || typeof row !== 'object') continue;
       const r = row as Record<string, unknown>;
-      known[target] = { ballAndChain: str(r.ballAndChain) ?? null, dodgeBlock: str(r.dodgeBlock) ?? null };
+      known[target] = { ballAndChain: str(r.ballAndChain) ?? null, dodgeBlock: str(r.dodgeBlock) ?? null, mightyBlow: str(r.mightyBlow) ?? null };
     }
   }
   return { pending, known };
